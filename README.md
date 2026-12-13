@@ -125,6 +125,10 @@ docker compose up -d
 http://127.0.0.1:3000
 ```
 
+> 只能用 `127.0.0.1` 或 `localhost` 打开：网页客户端需要浏览器的安全上下文，换成其他地址的 HTTP 会提示需要 HTTPS。
+>
+> `compose.yaml` 固定了项目名 `claudebox`。同一台电脑上不要在另一个目录再启动一份，否则会替换掉正在运行的那套容器。确实需要并存时，每条 `docker compose` 命令都加 `-p <其他项目名>`，并在 `.env` 里改用不同的 `DESKTOP_PORT`、`DATA_DIR` 和 `DESKTOP_IMAGE`。
+
 ---
 
 ## 日常操作入口
