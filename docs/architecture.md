@@ -43,6 +43,8 @@
 **流量路径**：desktop 里任何程序发出的连接 → `tun0`（sing-box，gVisor 协议栈，`auto_route` + `strict_route`）→ SOCKS5 → 宿主机 `host.docker.internal:<端口>` → 宿主机代理 → 互联网。
 
 - **DNS**：`/etc/resolv.conf` 以只读方式挂载为 `1.1.1.1 / 8.8.8.8`。sing-box 劫持所有 DNS 查询，改用 1.1.1.1 的 DoH，并经代理发出；只查 IPv4。只有 `host.docker.internal` 用本地解析。
+- **DNS 乐观缓存**（`dns.optimistic`，需要 sing-box 1.14 及以上）：缓存过期的记录先照常返回，同时在后台刷新，最多沿用 1 小时。宿主机代理短暂不可用时，常用域名照样能解析；代理一恢复，连接就能立刻建立，程序不会因为 DNS 失败（`EAI_AGAIN`）而放弃。
+- **改了 `proxy/sing-box.json` 后**：执行 `docker kill -s HUP claudebox-net-1` 就能热加载。不要重启 `net` 容器，桌面容器共用它的网络，重启会把桌面一起断网。
 - **断流保护**：出口只有 `upstream-proxy` 一个，没有 `direct`。宿主机代理一断，容器就断网，不会退回直连暴露真实 IP。
 - **改不了路由**：desktop 容器没有 `NET_ADMIN`，用 sudo 也改不了路由、关不掉 TUN。程序里也没有 `HTTP_PROXY` 之类的明文代理变量。
 - **WebRTC**：Chrome 和 Claude 桌面版的启动参数里带 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`。
@@ -122,9 +124,10 @@ ClaudeBox 防的是：Claude 和它打开的网页通过常见途径读到宿主
 2. **网页桌面没有登录验证。** 端口只绑定 `127.0.0.1`，局域网连不上，但宿主机上任何程序都能连到 3000 端口，操控桌面并通过命令通道执行命令。宿主机浏览器里打开的网页能不能连过来，取决于浏览器自己的本地网络保护。需要时，可以在 `compose.yaml` 的 `desktop.environment` 里设置 `CUSTOM_USER` / `PASSWORD`，把 `SELKIES_ALLOWED_ORIGINS` 限定为 `http://127.0.0.1:3000`，并设 `SELKIES_COMMAND_ENABLED=false`。
 3. **浏览器沙箱是关着的**（`--no-sandbox`）。网页漏洞可以直接在容器里执行代码，容器里 sudo 又不用密码。要恢复沙箱，需要一个允许 user namespace 的 seccomp 配置。
 4. **中文输入在应用卡顿时可能丢字**，见第 7 节。
-5. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
-6. **每次容器启动都会同步执行一次 apt 升级**（`20-update`），网络慢时桌面出来得慢；升级装在容器层里，重建容器后会再升级一次。
-7. **Windows 脚本没有在真机上测过。** macOS（Apple 芯片）是主要测试平台。
+5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
+6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
+7. **每次容器启动都会同步执行一次 apt 升级**（`20-update`），网络慢时桌面出来得慢；升级装在容器层里，重建容器后会再升级一次。
+8. **Windows 脚本没有在真机上测过。** macOS（Apple 芯片）是主要测试平台。
 
 ## 11. 启动与运维流程
 

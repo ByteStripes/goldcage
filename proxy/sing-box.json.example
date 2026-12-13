@@ -25,7 +25,11 @@
       }
     ],
     "final": "remote",
-    "strategy": "ipv4_only"
+    "strategy": "ipv4_only",
+    "optimistic": {
+      "enabled": true,
+      "timeout": "1h"
+    }
   },
   "inbounds": [
     {
