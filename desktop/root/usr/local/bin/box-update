@@ -1,0 +1,84 @@
+#!/bin/bash
+# 一键升级 Claude 全家桶：Claude Desktop、Claude Code CLI、Chrome 及 Claude 浏览器插件策略、Claude Duet
+# 可在桌面点击 "Update Claude" 图标、在终端运行 box-update，或由后台定时任务调用（--quiet）。
+set -uo pipefail
+QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
+log() { [ "$QUIET" = 1 ] || echo "[ClaudeBox] $*"; }
+
+if [ "$(id -u)" != 0 ]; then exec sudo -E "$0" "$@"; fi
+
+EXT_ID="fcoeoabgfenejglbffodgkkbkcdhcgfn"
+EXT_POLICY='{"ApplicationLocaleValue":"en-US","ForcedLanguages":["en-US","en"],"SpellcheckLanguage":["en-US"],"SyncTypesListDisabled":["preferences"],"ExtensionInstallForcelist":["fcoeoabgfenejglbffodgkkbkcdhcgfn;https://clients2.google.com/service/update2/crx"]}'
+
+# 1) 升级 Claude Desktop、Chrome（以及未来若官方 apt 源新增的 claude-duet 包）
+before_desktop="$(dpkg-query -W -f='${Version}' claude-desktop 2>/dev/null || echo '未安装')"
+log "正在检查 Claude Desktop 与浏览器更新..."
+if ! apt-get update -o Dpkg::Use-Pty=0 $([ "$QUIET" = 1 ] && echo "-qq"); then
+  log "无法连接软件源，请检查宿主机代理是否运行"
+  exit 1
+fi
+
+pkgs=()
+dpkg -s claude-desktop >/dev/null 2>&1 && pkgs+=(claude-desktop)
+dpkg -s claude-duet >/dev/null 2>&1 && pkgs+=(claude-duet)
+dpkg -s google-chrome-stable >/dev/null 2>&1 && pkgs+=(google-chrome-stable)
+dpkg -s chromium >/dev/null 2>&1 && pkgs+=(chromium)
+
+if [ "${#pkgs[@]}" -gt 0 ]; then
+  if [ "$QUIET" = 1 ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --only-upgrade "${pkgs[@]}" >/dev/null 2>&1 || {
+      log "apt 升级失败"
+      exit 1
+    }
+  else
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "${pkgs[@]}" || {
+      log "apt 升级失败"
+      exit 1
+    }
+  fi
+fi
+after_desktop="$(dpkg-query -W -f='${Version}' claude-desktop 2>/dev/null || echo '未安装')"
+apt-get clean
+
+# 2) 升级 Claude Code CLI（用户态装在 /config/.local/bin/claude）
+before_cli="$(su -s /bin/bash abc -c 'export PATH="/config/.local/bin:$PATH"; claude --version 2>/dev/null' || echo '未安装')"
+log "正在检查 Claude Code CLI 更新..."
+if [ -x /config/.local/bin/claude ]; then
+  if [ "$QUIET" = 1 ]; then
+    su -s /bin/bash abc -c 'export HOME=/config PATH="/config/.local/bin:$PATH"; /config/.local/bin/claude update' >/dev/null 2>&1 || true
+  else
+    su -s /bin/bash abc -c 'export HOME=/config PATH="/config/.local/bin:$PATH"; /config/.local/bin/claude update' || log "Claude Code CLI 检查更新时出现提示（可忽略）"
+  fi
+else
+  su -s /bin/bash abc -c 'export HOME=/config PATH="/config/.local/bin:$PATH"; curl -fsSL https://claude.ai/install.sh | bash' || log "Claude Code CLI 安装失败"
+fi
+after_cli="$(su -s /bin/bash abc -c 'export PATH="/config/.local/bin:$PATH"; claude --version 2>/dev/null' || echo '未安装')"
+
+# 3) 确保 Chrome / Chromium 托管策略已启用 Claude 官方插件自动安装与自动更新
+for dir in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed; do
+  mkdir -p "$dir"
+  printf '%s\n' "$EXT_POLICY" > "$dir/claudebox-extensions.json"
+done
+ext_ver="$(jq -r '.version' /config/.config/google-chrome/Default/Extensions/"$EXT_ID"/*/manifest.json 2>/dev/null | sort -V | tail -n1 || true)"
+
+# 4) 重新生成启动器并刷新 XFCE 信任校验值（含 Claude Duet 入口）
+/usr/local/bin/box-launchers
+
+echo
+if [ "$before_desktop" != "$after_desktop" ]; then
+  log "Claude Desktop 已更新：$before_desktop → $after_desktop（重新打开 Claude 生效）"
+  touch /config/.claudebox-updated
+else
+  log "Claude Desktop 已是最新：$after_desktop"
+fi
+if [ "$before_cli" != "$after_cli" ]; then
+  log "Claude Code CLI 已更新：$before_cli → $after_cli"
+else
+  log "Claude Code CLI 已是最新：$after_cli"
+fi
+if [ -n "$ext_ver" ]; then
+  log "Claude Chrome 插件（$EXT_ID）：当前 $ext_ver（已启用托管策略自动更新，重启 Chrome 生效）"
+else
+  log "Claude Chrome 插件（$EXT_ID）：已通过托管策略预装，打开 Chrome 后将自动拉取最新版"
+fi
+log "Claude Duet：已提供桌面 Web App 入口（https://claude.ai/duet，云端自动保持最新）"

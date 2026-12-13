@@ -1,0 +1,104 @@
+#!/bin/bash
+# 生成用户级启动器：给 Chrome / Claude 桌面版加 --no-sandbox，并放一个"Claude Code"终端入口。
+# 写在 /config/.local/share/applications，优先级高于系统文件，软件升级不会覆盖。
+H=/config
+APPS="$H/.local/share/applications"
+# 全流量已由 sing-box TUN 透明代理接管，不传明文 --proxy-server；仅保留沙箱、美区语言、HiDPI 与防 WebRTC 泄漏参数
+SCALE="${BOX_SCALE:-2}"
+SCALE_FLAG=""; [ "$SCALE" != "1" ] && SCALE_FLAG=" --force-device-scale-factor=${SCALE}"
+EXTRA_FLAGS="--no-sandbox --lang=en-US --force-webrtc-ip-handling-policy=disable_non_proxied_udp${SCALE_FLAG}"
+# Claude Desktop 在 XFCE 下需显式指定 gnome-libsecret，Electron safeStorage 才会持久化 OAuth token，避免每次重弹 Approve
+CLAUDE_FLAGS="${EXTRA_FLAGS} --password-store=gnome-libsecret"
+# Chrome/Chromium 额外加 --password-store=basic 避免刚开机时弹出 GNOME Keyring 解锁授权窗
+CHROME_FLAGS="${EXTRA_FLAGS} --password-store=basic --no-first-run --no-default-browser-check"
+mkdir -p "$APPS" "$H/Desktop"
+
+for f in /usr/share/applications/*[Cc]laude*.desktop \
+         /usr/share/applications/google-chrome.desktop \
+         /usr/share/applications/com.google.Chrome.desktop \
+         /usr/share/applications/chromium.desktop; do
+  [ -f "$f" ] || continue
+  base="$(basename "$f")"
+  # 已安装 Google Chrome 时不在桌面放多余的 Chromium 图标（仅在无 Chrome 时作为兜底）
+  if [ "$base" = "chromium.desktop" ] && command -v google-chrome-stable >/dev/null 2>&1; then
+    rm -f "$H/Desktop/chromium.desktop"
+    continue
+  fi
+  flags="$EXTRA_FLAGS"
+  case "$base" in
+    *[Cc]laude*) flags="$CLAUDE_FLAGS" ;;
+    *chrome*|*Chrome*|*chromium*) flags="$CHROME_FLAGS" ;;
+  esac
+  # 在每一行 Exec= 的可执行文件后面插入沙箱、语言与防弹窗参数（已有则不重复）
+  sed -E "/--no-sandbox/!s#^(Exec=[^ ]+)#\1 ${flags}#" "$f" > "$APPS/$base"
+  # 避免桌面同时出现 google-chrome.desktop 和 com.google.Chrome.desktop 两个重复图标
+  [ "$base" = "com.google.Chrome.desktop" ] || cp "$APPS/$base" "$H/Desktop/"
+done
+
+cat > "$APPS/claude-code.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Claude Code (Chrome)
+Exec=xfce4-terminal --working-directory=/workspace/code -e "bash -lc '/config/.local/bin/claude --chrome; exec bash'"
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;
+EOF
+cp "$APPS/claude-code.desktop" "$H/Desktop/"
+
+BROWSER_BIN="/usr/bin/google-chrome-stable"
+[ -x "$BROWSER_BIN" ] || BROWSER_BIN="/usr/bin/chromium"
+cat > "$APPS/claude-duet.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Claude Duet
+Comment=Open Claude Duet Workspace (Web App)
+Exec=${BROWSER_BIN} ${CHROME_FLAGS} --app=https://claude.ai/duet
+Icon=web-browser
+Terminal=false
+Categories=Network;Office;
+EOF
+cp "$APPS/claude-duet.desktop" "$H/Desktop/"
+
+cat > "$APPS/claude-update.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Update Claude
+Comment=Upgrade Claude Desktop, Claude Code CLI, Chrome, and Claude Extension
+Exec=xfce4-terminal --title="Update Claude" -e "bash -lc '/usr/local/bin/box-update; echo; read -rp \"Press Enter to close...\" _'"
+Icon=system-software-update
+Terminal=false
+Categories=System;Utility;
+EOF
+cp "$APPS/claude-update.desktop" "$H/Desktop/"
+
+# arm64 上如果只有 Chromium，把 Claude Code 写给 Chrome 的插件连接配置同步一份给 Chromium
+SRC="$H/.config/google-chrome/NativeMessagingHosts"
+if ! command -v google-chrome-stable >/dev/null && command -v chromium >/dev/null && [ -d "$SRC" ]; then
+  mkdir -p "$H/.config/chromium/NativeMessagingHosts"
+  cp -f "$SRC"/*.json "$H/.config/chromium/NativeMessagingHosts/" 2>/dev/null || true
+fi
+
+chmod +x "$H/Desktop/"*.desktop 2>/dev/null || true
+# 清理旧的桌面图标坐标缓存，让 XFCE 自动按整齐顺序重新排列桌面图标
+rm -f "$H/.config/xfce4/desktop"/icons.screen*.yaml "$H/.config/xfce4/desktop"/icons.screen*.rc 2>/dev/null || true
+chown -R 1000:1000 "$H/.local" "$H/Desktop" "$H/.config" 2>/dev/null || true
+
+# 若桌面会话已启动，立即把所有 .desktop 标记为 XFCE 信任启动器并刷新桌面图标排序
+if command -v gio >/dev/null 2>&1; then
+  su -s /bin/bash abc -c '
+    pid="$(pgrep -n xfce4-session 2>/dev/null || true)"
+    [ -n "$pid" ] || exit 0
+    eval "$(tr "\0" "\n" <"/proc/$pid/environ" 2>/dev/null | grep -E "^(DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS)=" | sed "s/^/export /")"
+    [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || exit 0
+    for f in /config/Desktop/*.desktop /config/.local/share/applications/*.desktop; do
+      [ -f "$f" ] || continue
+      sum="$(sha256sum "$f" | awk "{print \$1}")"
+      gio set -t string "$f" metadata::xfce-exe-checksum "$sum" 2>/dev/null || true
+    done
+    xfdesktop --quit >/dev/null 2>&1 || true
+    sleep 1
+    rm -f /config/.config/xfce4/desktop/icons.screen*.yaml /config/.config/xfce4/desktop/icons.screen*.rc 2>/dev/null || true
+    nohup xfdesktop >/dev/null 2>&1 </dev/null &
+  ' || true
+fi

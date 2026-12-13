@@ -1,0 +1,71 @@
+#!/bin/bash
+# ClaudeBox 自检：以 root 身份把容器里常见的探测点都查一遍。
+# 把输出和真机信息对比：序列号、MAC、WiFi、蓝牙都不应该和真机一致。
+if [ "$(id -u)" != 0 ]; then exec sudo "$0" "$@"; fi
+
+ok()   { echo "  [√] $*"; }
+warn() { echo "  [!] $*"; }
+hdr()  { echo; echo "== $* =="; }
+
+hdr "1. 机器信息（DMI）"
+for f in sys_vendor product_name product_serial product_uuid board_serial chassis_serial bios_vendor; do
+  v="$(cat "/sys/class/dmi/id/$f" 2>/dev/null || echo '(不存在)')"
+  printf '  %-16s %s\n' "$f" "$v"
+done
+if command -v dmidecode >/dev/null; then
+  dmidecode -s system-serial-number 2>&1 | sed 's/^/  dmidecode: /' | head -2
+fi
+[ -r /sys/firmware/dmi/tables/DMI ] && warn "可读取原始 SMBIOS 表 /sys/firmware/dmi/tables" || ok "原始 SMBIOS 表不可读"
+[ -e /proc/device-tree/serial-number ] && warn "设备树序列号可见: $(tr -d '\0' </proc/device-tree/serial-number)" || ok "设备树序列号不可见"
+echo "  machine-id       $(cat /etc/machine-id)"
+echo "  主机名           $(hostname)"
+
+hdr "2. 网卡 / MAC 地址"
+for i in /sys/class/net/*; do
+  n="$(basename "$i")"; printf '  %-10s %s\n' "$n" "$(cat "$i/address" 2>/dev/null)"
+done
+if ls -d /sys/class/net/*/wireless >/dev/null 2>&1 || grep -q ':' /proc/net/wireless 2>/dev/null; then
+  warn "检测到无线网卡"
+else
+  ok "没有无线网卡（看不到 WiFi）"
+fi
+if [ -d /sys/class/bluetooth ] && [ -n "$(ls -A /sys/class/bluetooth 2>/dev/null)" ]; then
+  warn "检测到蓝牙设备"
+else
+  ok "没有蓝牙设备"
+fi
+
+hdr "3. 硬件设备"
+echo "  PCI 设备数: $(ls /sys/bus/pci/devices 2>/dev/null | wc -l)   USB 设备数: $(ls /sys/bus/usb/devices 2>/dev/null | wc -l)"
+echo "  CPU: $(grep -m1 -E 'model name|Hardware|CPU part' /proc/cpuinfo | cut -d: -f2- | xargs)  （CPU 型号可见属正常）"
+echo "  内核: $(uname -r)"
+
+hdr "4. 挂载路径（不应出现真机用户名）"
+awk '{print $4" -> "$5}' /proc/self/mountinfo | grep -vE '^/ -> /(proc|sys|dev)|^/ -> /$' \
+  | grep -E '/Users/|/home/|[A-Za-z]:|/mnt/|/run/host' | sed 's/^/  /' || true
+grep -E ' /(workspace/|skills )' /proc/self/mountinfo | awk '{print "  "$5" 来源: "$4}' || true
+
+hdr "5. 权限"
+bnd=$(( 16#$(awk '/^CapBnd/{print $2}' /proc/self/status) ))
+(( bnd >> 21 & 1 )) && warn "容器拥有 SYS_ADMIN 能力！" || ok "没有 SYS_ADMIN：sudo 也无法卸载伪造的机器信息"
+if umount /sys/devices/virtual/dmi/id 2>/dev/null; then warn "竟然能卸载 DMI 覆盖层！"; else ok "卸载 DMI 覆盖层失败（符合预期）"; fi
+
+hdr "6. 时间 / 地区 / 语言"
+echo "  TZ               ${TZ:-（未设置）}"
+echo "  /etc/timezone    $(cat /etc/timezone 2>/dev/null || echo '(无)')"
+echo "  date             $(date)"
+echo "  LANG / LC_ALL    ${LANG:-（未设置）} / ${LC_ALL:-（未设置）}"
+
+hdr "7. 网络与透明代理"
+echo "  DNS              $(grep -E '^nameserver' /etc/resolv.conf 2>/dev/null | awk '{print $2}' | paste -sd ', ' -)"
+echo "  明文代理变量     ${HTTP_PROXY:-（无，纯透明网关模式）}"
+ipinfo="$(curl -s -m 8 https://ipinfo.io/json 2>/dev/null || true)"
+if [ -n "$ipinfo" ]; then
+  ok "国外出口: $(echo "$ipinfo" | jq -r '"\(.ip) | \(.city), \(.region), \(.country) | \(.timezone)"' 2>/dev/null || echo "$ipinfo")"
+else
+  warn "无法访问 ipinfo.io"
+fi
+cnip="$(curl -s -m 8 https://myip.ipip.net 2>/dev/null || true)"
+[ -n "$cnip" ] && ok "国内测速出口: $cnip" || warn "无法访问 myip.ipip.net"
+
+echo; echo "自检完成。请把第 1、2 部分和真机信息对比（Mac：关于本机；Windows：Get-CimInstance Win32_BIOS / ipconfig /all）。"

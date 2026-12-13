@@ -1,0 +1,16 @@
+{
+  "ApplicationLocaleValue": "en-US",
+  "ForcedLanguages": [
+    "en-US",
+    "en"
+  ],
+  "SpellcheckLanguage": [
+    "en-US"
+  ],
+  "SyncTypesListDisabled": [
+    "preferences"
+  ],
+  "ExtensionInstallForcelist": [
+    "fcoeoabgfenejglbffodgkkbkcdhcgfn;https://clients2.google.com/service/update2/crx"
+  ]
+}

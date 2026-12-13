@@ -1,0 +1,103 @@
+# ClaudeBox —— 隔离的 Claude 桌面工作环境
+# Linux 桌面 + Claude 桌面版 + Claude Code + Chrome，在本机浏览器里打开使用。
+# sudo 免密开放；容器没有 SYS_ADMIN / NET_ADMIN 能力，sudo 也卸不掉伪造的机器信息。
+
+name: claudebox
+
+services:
+  # 透明代理网关：通过 TUN 强制把 desktop 的全部流量（TCP/UDP/DNS、含忽略 HTTP_PROXY 的程序）
+  # 转发到宿主机上游 SOCKS5 代理（端口在 proxy/sing-box.json 中配置）。
+  # desktop 容器本身仍无 NET_ADMIN / SYS_ADMIN / SYS_TIME 权限。
+  net:
+    image: ghcr.io/sagernet/sing-box:latest
+    hostname: ${BOX_HOSTNAME:-debian-desktop}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - ./proxy/sing-box.json:/etc/sing-box/config.json:ro
+      - ./proxy/resolv.conf:/etc/resolv.conf:ro
+    command: ["run", "-c", "/etc/sing-box/config.json"]
+    ports:
+      # 只绑定本机回环地址，局域网其他设备连不上这个桌面
+      - "127.0.0.1:${DESKTOP_PORT:-3000}:3000"
+    restart: unless-stopped
+
+  desktop:
+    build:
+      context: ./desktop
+      args:
+        HTTP_PROXY: ${PROXY_URL:-}
+        HTTPS_PROXY: ${PROXY_URL:-}
+        http_proxy: ${PROXY_URL:-}
+        https_proxy: ${PROXY_URL:-}
+        NO_PROXY: localhost,127.0.0.1,::1
+        no_proxy: localhost,127.0.0.1,::1
+    image: ${DESKTOP_IMAGE:-claudebox-desktop:latest}
+    network_mode: "service:net"
+    depends_on:
+      - net
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      # 固定为美国洛杉矶时间、地区、语言，禁止变动
+      TZ: America/Los_Angeles
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      LANGUAGE: en_US:en
+      # 运行期由 net(sing-box TUN) 透明代理全部流量，不注入明文 HTTP_PROXY 环境变量
+      # 显示清晰度与 HiDPI 缩放（Mac Retina / 4K 屏用 BOX_SCALE=2 + SELKIES_USE_CSS_SCALING=false 获 1:1 物理像素锐利度；普通 1080p 屏改为 BOX_SCALE=1）
+      SELKIES_USE_CSS_SCALING: ${SELKIES_USE_CSS_SCALING:-false}
+      SELKIES_SCALING_DPI: "96"
+      BOX_SCALE: ${BOX_SCALE:-2}
+      GDK_SCALE: ${BOX_SCALE:-2}
+      QT_SCALE_FACTOR: ${BOX_SCALE:-2}
+      # 本机回环低延迟 + 2x Retina 流畅滚动优化：
+      # 原生浏览器光标（0ms跟手）+ 多线程 x264（支持垂直滚动帧间运动补偿，大幅降低 3K 屏滚动卡顿）+ 4:4:4 锐利文字 + 60fps
+      SELKIES_USE_BROWSER_CURSORS: "true"
+      SELKIES_ENCODER: "h264enc,jpeg"
+      SELKIES_VIDEO_CRF: "20,5-50"
+      SELKIES_VIDEO_PAINTOVER_CRF: "12,5-50"
+      SELKIES_VIDEO_FULLCOLOR: "true"
+      SELKIES_JPEG_QUALITY: "92,1-100"
+      SELKIES_PAINT_OVER_JPEG_QUALITY: "100,1-100"
+      SELKIES_CPU_ENCODE_THREADING: "true"
+      SELKIES_FRAMERATE: "60,8-120"
+      SELKIES_MAC_CMD_AS_CTRL: "true"
+      TITLE: ClaudeBox
+      # 伪造的机器信息（容器里任何人、包括 sudo 读到的都是这些值）
+      BOX_VENDOR: ${BOX_VENDOR:-ClaudeBox}
+      BOX_MODEL: ${BOX_MODEL:-ClaudeBox Workstation}
+      BOX_SERIAL: ${BOX_SERIAL:-CB-000001}
+      HOST_SKILLS_DIR: ${SKILLS_DIR:-}
+      HOST_DESKTOP_DIR: ${DESKTOP_DIR:-}
+      HOST_DOWNLOADS_DIR: ${DOWNLOADS_DIR:-}
+      HOST_CODE_DIR: ${CODE_DIR:-}
+    # 不使用 privileged，不挂 docker.sock，不直通任何设备；
+    # 默认能力集里没有 SYS_ADMIN / NET_ADMIN。
+    shm_size: "2gb"
+    # DMI 硬件信息目录的伪造覆盖层在 compose.dmi.yaml 里：
+    # 启动脚本检测到 Docker 虚拟机里有 DMI 信息时，会自动启用它（复制为 compose.override.yaml）。
+    volumes:
+      # 强制 DNS 走 1.1.1.1 / 8.8.8.8（被 sing-box tun0 劫持走远端 DoH，绕过 Docker 127.0.0.11）
+      - ./proxy/resolv.conf:/etc/resolv.conf:ro
+      # 用户数据（Chrome 资料、Claude 登录状态、Claude Code）。
+      # DATA_DIR 是真机路径时直接存在真机磁盘上；不设置时存在 Docker 虚拟磁盘的命名卷里。
+      - ${DATA_DIR:-claudebox-home}:/config
+      # 可选：宿主机工作目录与 skill 库映射（配合 box-hostrun-setup 自动换算到宿主机满血执行）
+      - ${SKILLS_DIR:-/Users/Shared/claudebox-empty/skills}:/skills
+      - ${DESKTOP_DIR:-/Users/Shared/claudebox-empty/Desktop}:/workspace/Desktop
+      - ${DOWNLOADS_DIR:-/Users/Shared/claudebox-empty/Downloads}:/workspace/Downloads
+      - ${CODE_DIR:-/Users/Shared/claudebox-empty/code}:/workspace/code
+    mem_limit: ${MEM_LIMIT:-8g}
+    restart: unless-stopped
+
+volumes:
+  # 设为 external 保护关键数据（登录态、Chrome 资料、Claude Code、SSH 密钥、machine-id），
+  # 即使误执行 docker compose down -v 也不会被删除。首次手动部署前执行：docker volume create claudebox-home
+  claudebox-home:
+    name: claudebox-home
+    external: true

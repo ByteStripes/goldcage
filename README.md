@@ -1,0 +1,229 @@
+# ClaudeBox
+
+> **许可：[PolyForm Noncommercial 1.0.0](LICENSE)（非商用）**。可以免费用于个人、学习、研究和非营利用途，**禁止任何商业用途**。详见文末"许可证"一节。
+
+ClaudeBox 是一个面向开发者的**极致纯净隔离桌面 + 物理宿主机满血算力调度**方案：用轻量 Docker 容器（Debian + XFCE + Selkies Web 桌面）隔离出 100% 纯美区、零设备特征暴露的运行环境承载 Claude 全家桶，同时通过 `hostrun` 将重活无缝交回物理宿主机执行。
+
+> 技术架构、各层隔离的做法和**已知限制**（例如开启 `hostrun` 后容器对宿主机有完整 shell 权限、网页桌面默认不需登录）见 [docs/architecture.md](docs/architecture.md)。部署前请先读第 10 节"安全模型与已知限制"。
+
+## 为什么选择 ClaudeBox（对比传统虚拟机）
+
+传统方案通常把 Claude 塞进 Parallels / VMware / UTM 等完整虚拟机里，但存在三个老大难问题：**磁盘与内存占用极大、无法发挥宿主机真实硬件性能、且容易因手动装中文环境/代理配置疏漏暴露环境特征**。ClaudeBox 从架构上解决了这三点：
+
+| 维度 | 传统虚拟机方案 | ClaudeBox（Docker 隔离大脑 + 宿主机身体） |
+|---|---|---|
+| **空间与内存占用** | 动辄占用 30–60 GB 磁盘，且常驻切走大块内存 | 镜像仅 ~5.7 GB，CPU/内存按需动态占用，空闲极低，数据卷 `external: true` 防误删 |
+| **算力与硬件性能** | 受限于虚拟化层，编译、渲染、本地工具严重缩水 | 通过内置 `hostrun` + 目录映射（`/workspace/*`、`/skills`），重活直接交给物理机 100% 满血跑 |
+| **网络与 DNS 防泄漏** | 依赖手工设代理，易遗漏裸 TCP/UDP/DNS 或分流直连 | 独立 `sing-box` TUN 透明网关接管全流量与远端 DoH，无明文代理变量，**宿主机断代理自动硬断流（Kill-Switch）** |
+| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、错误时区 | 锁死 `America/Los_Angeles` / `en_US.UTF-8`、无输入法进程、Chrome 策略锁纯英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、独立随机 `machine-id` |
+| **开箱即用与维护** | 手工装桌面版、CLI、插件，升级繁琐 | 预装 Claude Desktop + Claude Code + Claude Duet + Chrome 官方插件，一键 `Update Claude` 全家桶同步升级 |
+
+## 特性一览
+
+- **开箱即用的 Claude 全家桶**
+  - **Claude Desktop**：官方 Linux 桌面端（支持 `arm64` / `amd64`）
+  - **Claude Code CLI**：原生命令行版，预置 `Claude Code (Chrome)` 桌面快捷方式
+  - **Claude Duet**：桌面独立 Web App 入口（`https://claude.ai/duet`）
+  - **Google Chrome + 官方 Claude 插件**：通过 Chrome 托管策略（`ExtensionInstallForcelist`）自动预装官方 **Claude in Chrome** 插件（`fcoeoabgfenejglbffodgkkbkcdhcgfn`）并随 Chrome 自动保持最新
+  - **一键升级（`Update Claude`）**：桌面图标 / 应用菜单 / 终端 `box-update` 同步检查升级 Claude Desktop、Claude Code CLI、Chrome 及插件托管策略
+- **零泄漏透明全局代理 + 断流保护（Kill-Switch）**
+  - 独立 `net` sidecar（`sing-box` TUN）接管全部出站流量与 DoH DNS，容器内无需暴露明文 `HTTP_PROXY` 环境变量
+  - 强制锁死 `/etc/resolv.conf` 走 `tun0` 远端 DoH，防止裸 DNS 泄漏
+  - 无 `direct` 兜底出站：宿主机代理异常中断时，容器直接断网，**不会回退直连泄露真实 IP**
+  - `desktop` 容器本身无 `NET_ADMIN` / `SYS_ADMIN` / `SYS_TIME` 权限，即便容器内使用 `sudo` 也无法改路由、绕过代理或篡改系统时钟
+- **环境与显示优化**
+  - 默认固定美国洛杉矶时区与美区英文环境（`America/Los_Angeles` / `en_US.UTF-8`）
+  - 每次安装独立生成持久化随机 `machine-id`
+  - 针对 macOS Retina 屏与本机回环优化：原生 2x HiDPI 物理像素（`BOX_SCALE=2`，1080p 屏可改为 `1`）+ 浏览器原生光标 + 多线程 x264 4:4:4 编码 `60fps`（滚动帧间压缩更跟手）
+
+---
+
+## 目录结构
+
+```text
+claudebox/
+├─ compose.yaml                 容器编排（net 透明代理网关 + desktop 桌面）
+├─ compose.dmi.yaml             DMI 硬件信息伪造覆盖层（按需自动启用）
+├─ LICENSE                      许可证：PolyForm Noncommercial 1.0.0（禁止商用）
+├─ .env.example                 环境变量模板（复制为 .env 使用）
+├─ proxy/
+│  ├─ sing-box.json.example     sing-box 透明代理配置模板（复制为 sing-box.json）
+│  └─ resolv.conf               只读 DNS 配置（配合 tun0 走远端 DoH）
+├─ desktop/                     桌面镜像 Dockerfile 与初始化 / 工具脚本
+│  └─ keysync/                  GTK 输入法模块源码（防中文丢字，构建镜像时编译）
+├─ docs/
+│  ├─ architecture.md           技术架构、隔离做法与已知限制
+│  └─ input-drop.md             中文输入丢字的原因、证据与修复
+├─ tools/
+│  └─ input-repro/              丢字复现与回归测试工具（在桌面容器里运行）
+├─ mac/                         macOS 双击脚本（start / stop / update / check / config / rebuild）
+└─ windows/                     Windows 双击脚本与 .wslconfig 示例（未在真机实测）
+```
+
+---
+
+## 快速部署
+
+### 1. 环境要求
+
+- **macOS**（Apple Silicon / Intel）或 **Windows 10/11 64 位**（WSL 2）。主要在 macOS（Apple 芯片）上测试；Windows 脚本还没有在真机上验证过。
+- 建议宿主机内存 **16 GB+**，Docker Desktop 默认推荐分配 **10 核 CPU / 8 GB 内存**（容器 `MEM_LIMIT=6g` 留出 2 GB 余量防 OOM；按需动态占用），磁盘剩余 **15 GB+**
+- 已安装 **Docker Desktop** 和本机代理软件（Clash / Mihomo / sing-box / Karing 等支持 SOCKS5 的客户端）
+- 本机浏览器建议使用 **Chrome** 或 **Edge**
+
+> **拉取镜像提示**：如果宿主机网络无法直连 `lscr.io` / `ghcr.io`，请在 **Docker Desktop → Settings → Resources → Proxies** 中填写本机代理地址后重启 Docker Desktop。
+
+### 2. 配置代理（必做）
+
+复制模板文件并填入你宿主机代理的 **SOCKS5 全局端口**（建议在代理软件中使用全局代理端口，避免国内域名被分流直连）：
+
+```bash
+cp .env.example .env
+cp proxy/sing-box.json.example proxy/sing-box.json
+```
+
+1. 编辑 `proxy/sing-box.json`，将 `outbounds[0].server_port` 改为你的宿主机 SOCKS5 代理端口（例如 `7890`）：
+   ```json
+   "outbounds": [
+     {
+       "type": "socks",
+       "tag": "upstream-proxy",
+       "server": "host.docker.internal",
+       "server_port": 7890,
+       "version": "5"
+     }
+   ]
+   ```
+2. 编辑 `.env`，将 `PROXY_URL` 的端口同步改成同一个端口（供首次镜像构建阶段使用）；如需在容器内直接操作宿主机的 skill 库、桌面、下载或代码目录（并由 `hostrun` 自动换算到宿主机满血执行），按需配置以下映射（全部支持自定义目录）：
+   ```env
+   PROXY_URL=http://host.docker.internal:7890
+   # 可选：自定义宿主机目录映射（容器内统一挂载在 /skills 与 /workspace/*）
+   SKILLS_DIR=/Users/yourname/.agents/skills
+   DESKTOP_DIR=/Users/yourname/Desktop
+   DOWNLOADS_DIR=/Users/yourname/Downloads
+   CODE_DIR=/Users/yourname/code
+   ```
+
+> **macOS 快捷方式**：首次直接双击 `mac/start.command` 时，如果未创建 `.env` 和 `proxy/sing-box.json`，脚本会自动从模板复制并交互询问代理端口和共享目录。
+> 若 macOS 15+ 提示无法打开下载的脚本，可在项目目录执行一次：`xattr -dr com.apple.quarantine .`
+
+### 3. 构建并启动
+
+```bash
+docker volume create claudebox-home   # 仅首次需要；已设为 external 卷，防误删
+# 未在 .env 里设置共享目录时，compose 会挂载下面这些空目录（macOS 手动部署时先建好；双击 start.command 会自动创建）
+mkdir -p /Users/Shared/claudebox-empty/{skills,Desktop,Downloads,code}
+docker compose build
+docker compose up -d
+```
+
+> 手动部署不会自动启用 DMI 覆盖层。Docker Desktop for Mac 的虚拟机没有 DMI，不需要它；其他环境可以照 `mac/start.command` 里的检测逻辑，把 `compose.dmi.yaml` 复制为 `compose.override.yaml`。
+
+启动完成后，用 Chrome / Edge 打开：
+
+```text
+http://127.0.0.1:3000
+```
+
+---
+
+## 日常操作入口
+
+| 操作 | 桌面内操作 | Mac 脚本 | Windows 脚本 | 命令行 |
+|---|---|---|---|---|
+| 启动桌面 | — | 双击 `mac/start.command` | 双击 `windows\start.bat` | `docker compose up -d` |
+| 停止桌面 | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
+| **一键升级 Claude 全家桶** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
+| 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
+| 修改共享 / 数据目录 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
+| 改了 `desktop/` 后重建桌面（先自动备份数据卷到 `~/claudebox-backups/`，失败自动回滚） | — | 双击 `mac/rebuild.command`（加 `--check` 只检查） | — | — |
+
+---
+
+## 首次使用
+
+1. 打开 `http://127.0.0.1:3000`，桌面已内置图标：**`Claude`**、**`Claude Code (Chrome)`**、**`Claude Duet`**、**`Google Chrome`**、**`Update Claude`**。
+2. 打开 **Google Chrome**，托管策略会自动拉取安装官方 **Claude in Chrome** 插件，登录后即可使用。
+3. 分别登录你的 **Claude Desktop**、**Claude Code** 和 **Claude Duet** 账号。
+4. 运行一次自检（`box-check`），确认国内外出口 IP、DNS、时区与语言均符合预期。
+
+---
+
+## 可选进阶：对接宿主机满血性能（`hostrun`）
+
+容器镜像已内置 `hostrun` 与一键对接工具 `box-hostrun-setup`（默认未激活，不影响纯隔离模式）。当需要让容器内的 Claude Code 把编译、视频硬件转码（`ffmpeg`）、本地工具等重活交给物理宿主机执行时，可按以下两步开启：
+
+1. 在宿主机开启 SSH（macOS：**系统设置 → 通用 → 共享 → 远程登录**）。
+2. 在容器终端运行：
+   ```bash
+   box-hostrun-setup --host-user <你的宿主机用户名>
+   ```
+   - 首次运行会在容器内生成独立 SSH 密钥并打印公钥；按提示将公钥追加到宿主机 `~/.ssh/authorized_keys` 后，再重跑一次 `box-hostrun-setup` 即可自动完成宿主机 `tmux` 环境快照、`/workspace/*` 与 `/skills` 路径映射、宿主机 skill 全量符号链接同步（`hostrun --sync`）、全局 `CLAUDE.md` 与 skill 写入和端到端自检。
+   - **自定义目录映射**：如需挂载其他自定义目录，可在 `compose.yaml` 中添加挂载并在运行 `box-hostrun-setup` 时追加 `--map 容器路径=宿主机路径`（可多次指定）。
+   - 如需读取宿主机钥匙串（如 `gh` / `lark-cli`），加 `--keychain on`。
+   - 如只需限制宿主机可执行命令，可在宿主机 `authorized_keys` 对应公钥前加上 `restrict,command="<你的白名单脚本>"`。
+
+---
+
+## 安全与注意事项
+
+- **持久化运行与关键数据防误删**：
+  - `net` 与 `desktop` 均已配置 `restart: unless-stopped`，配合 Docker Desktop 开机自启，电脑重启后容器会自动拉起。
+  - `claudebox-home` 数据卷（含所有登录态、Chrome 资料、Claude Code、SSH 密钥与 `machine-id`）已在 `compose.yaml` 设为 `external: true`，即使误执行 `docker compose down -v` **也不会删除该卷**。
+  - 如需备份数据卷到本机压缩包：
+    ```bash
+    docker run --rm -v claudebox-home:/src:ro -v "$PWD":/bak alpine tar czf /bak/claudebox-home-backup.tar.gz -C /src .
+    ```
+- **宿主机代理中断不会泄露 IP（Kill-Switch）**：`proxy/sing-box.json` 仅配置 `upstream-proxy` 出站且无 `direct` 回退；宿主机代理断开时容器会直接断网，待代理恢复后自动恢复连通。
+- **Skill 映射与创建规范**：
+  - 宿主机 skill 库通过 `SKILLS_DIR` 读写挂载到容器 `/skills`，由 `hostrun --sync` 在 `~/.claude/skills/` 内自动建符号链接；**不要直接覆盖挂载 `/config/.claude/skills/`**（会覆盖内置 `claude-vm-hostrun` skill）。
+  - 在容器内新建或安装 skill 时，一律放入 `/skills/<名字>/`（对应宿主机 `~/.agents/skills/<名字>/`）并执行 `hostrun --link-skill <名字>`，确保与物理机始终是同一份。
+- **Claude Code「本地」模式入口**：
+  - 需使用桌面左下角原生 **`Claude`** 图标（Claude Desktop）里的 Code 标签页，或 **`Claude Code (Chrome)`** 终端；在 Chrome 网页版打开 `claude.ai/code` 会提示「本地（仅限桌面应用）」。
+- **Chrome 纯英文环境与开机免弹窗**：
+  - 已通过托管策略锁死 `en-US`、`ForcedLanguages: ["en-US", "en"]` 并禁用 Google `preferences` 偏好同步（防止登录 Google 账号后同步回中文）；同时已启用 `--password-store=basic` 避免刚开机弹出 GNOME Keyring 解锁授权框。
+- **中文输入防丢字（keysync 模块）**：
+  - 原因：键盘布局里没有的字（所有汉字）由 Selkies 临时绑到一个空闲 X 键码上，约 26 ms 后再按下这个键码。Chrome / Claude 桌面版通过 GTK 输入法上下文把按键换成文字，查的是 GTK 自己缓存的键码表；这份缓存要等程序主线程空下来才刷新。主线程一忙（Claude 桌面版同时跑着几个 Claude Code 会话时很常见），按键就按旧表翻译：这个字会丢掉，或者变成该键码上一次绑过的字。所以丢字时有时无，越是 Claude 正在输出时越容易出现。
+  - 修法：镜像里编译并启用了一个很小的 GTK 输入法模块 `keysync`（`desktop/keysync/im-keysync.c`，环境变量 `GTK_IM_MODULE=keysync`）。按键时它直接向 X 服务器查询这个键码**当前**绑定的字符再提交，不依赖过期的缓存；其他按键原样交给 GTK 默认处理。它不是中文输入法，也不起任何进程。
+  - 效果：不再出现"打出上一个字"的错字，丢字减少，但**没有根除**。应用主线程卡顿时，Chrome 偶尔会把轮换中的某个键码错认成 Meta 修饰键，把已经提交的字丢掉；这一步在 Chrome 内部，输入法模块管不到。仍遇到丢字时，补打一次，或者在 Mac 上打好再粘贴。
+  - 桌面启动时仍会预占 `keycode 8 / 93 / 197 / 202`（`30-user-setup`）。实测预占与否对丢字没有明显影响，保留只是为了少改动。
+  - 只对 GTK 3 程序生效（Chrome、Claude 桌面版、xfce4-terminal 等）。密码框不经过输入法模块。
+  - 排查经过、测试数据和回归测试方法见 [docs/input-drop.md](docs/input-drop.md)。
+- **内存分配说明**：
+  - Docker Desktop 与容器 `MEM_LIMIT` 均为**按需动态分配**（启动时仅占几十 MB～1-2 GB，不会直接吃满）。建议 Docker Desktop 虚拟机内存设 **8 GB**、`.env` 里 `MEM_LIMIT=6g`（留 2 GB 余量防虚拟机 OOM）；彻底退出 Docker Desktop 后内存会 100% 归还宿主机。
+- **macOS `Cmd+W` 快捷键说明**：
+  - macOS 原生菜单栏会优先拦截普通浏览器的 `Cmd+W`。建议点击 Chrome 地址栏「安装」将 `http://127.0.0.1:3000` 装为独立 **`ClaudeBox`** App，然后在 **系统设置 → 键盘 → 键盘快捷键 → App 快捷键** 中，单独给 `ClaudeBox` 把 `关闭窗口`（英文 `Close Window`）改绑为其他组合键（如 `⌃⌥⌘W`）；或在窗口模式下直接使用 **`Ctrl+W`**。
+- **时区与地区**：默认锁定 `America/Los_Angeles` / `en_US.UTF-8`；若使用其他地区代理节点，可按需调整 `compose.yaml`、`desktop/Dockerfile` 与 `desktop/root/custom-cont-init.d/05-locale-proxy`。
+- **容器限制**：
+  - Claude Desktop 的 **Cowork**（需 KVM 嵌套虚拟化）在 Docker 容器内不可用，建议直接用桌面里的 **Claude Code** 替代。
+  - Docker Desktop for Mac 无物理 GPU 直通，重度编译或视频硬件转码可通过 `hostrun` 交给物理宿主机执行。
+  - 仅绑定 `127.0.0.1:3000`；如需额外开启网页登录密码，可在 `compose.yaml` 的 `desktop.environment` 中添加 `CUSTOM_USER` 和 `PASSWORD`。
+
+---
+
+## 许可证
+
+Copyright © 2026 [jidouqie](https://github.com/jidouqie)。
+
+本项目自己的代码、脚本、配置和文档，按 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 授权（SPDX：`PolyForm-Noncommercial-1.0.0`）。这是"源码公开、禁止商用"的许可证，不属于 OSI 定义的开源许可证。
+
+**允许（免费）：**
+- 个人使用：个人学习、研究、实验、测试、爱好项目、私人娱乐，前提是没有预期的商业用途；
+- 非营利机构使用：慈善组织、教育机构、公共研究机构、公共安全或卫生机构、环保组织、政府机构；
+- 在上述用途范围内复制、修改、二次分发，但必须附上许可证全文（或其网址），并保留 LICENSE 开头以 `Required Notice:` 开头的版权声明行。
+
+**不允许：**
+- 任何商业用途。例如：公司或个人用它开展业务、拿它做付费服务或付费产品、把它或修改版出售或打包出售。公司内部用于业务也算商业用途。
+
+需要商用授权，请先通过 GitHub 联系作者 [jidouqie](https://github.com/jidouqie)。以上只是通俗说明，一切以 [LICENSE](LICENSE) 原文为准。
+
+### 第三方软件
+
+本仓库只包含 ClaudeBox 自己的脚本、配置和文档，不包含任何第三方程序。构建镜像时，会从各自的官方来源下载并安装下列软件。它们各自遵循自己的许可证或服务条款，不受本项目许可证约束，也不因本项目而获得额外授权：
+- LinuxServer.io 的 `webtop` 底座镜像，以及其中的 Selkies、XFCE、Debian 软件包；
+- `ghcr.io/sagernet/sing-box`；
+- Claude 桌面版、Claude Code（Anthropic）和 Claude in Chrome 插件；
+- Google Chrome（arm64 上可能改装 Chromium）；
+- GTK 等编译 keysync 模块时用到的系统库。
+
+使用 Claude 和 Chrome 时，需要遵守 Anthropic 和 Google 各自的服务条款。

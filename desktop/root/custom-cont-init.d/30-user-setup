@@ -1,0 +1,82 @@
+#!/usr/bin/with-contenv bash
+# 用户环境：sudo、Claude Code（原生安装，可自动更新）、启动器、输入法、钥匙环自动解锁
+U=abc
+H=/config
+
+# 1) sudo 免密码（容器没有 SYS_ADMIN，sudo 也卸不掉伪造的机器信息），保留代理和时区语言变量
+cat > /etc/sudoers.d/claudebox <<'EOF'
+Defaults env_keep += "http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY BOX_PROXY TZ LANG LC_ALL LANGUAGE"
+abc ALL=(ALL) NOPASSWD:ALL
+EOF
+chmod 440 /etc/sudoers.d/claudebox
+
+# 2) Claude Code 命令行版：以普通用户装进 /config/.local（持久卷），这样它能自己后台更新
+if [ ! -x "$H/.local/bin/claude" ]; then
+  echo "[ClaudeBox] 安装 Claude Code..."
+  s6-setuidgid "$U" env HOME="$H" bash -c 'curl -fsSL https://claude.ai/install.sh | bash' \
+    || echo "[ClaudeBox] Claude Code 安装失败，下次启动会重试" >&2
+fi
+grep -q '.local/bin' "$H/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$H/.bashrc"
+grep -q '.local/bin' "$H/.profile" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$H/.profile"
+
+# 3) 启动器：Chrome / Claude 桌面版在容器里需要 --no-sandbox（隔离由容器负责）
+/usr/local/bin/box-launchers
+
+# 4) 自启动：fcitx5 输入法、钥匙环（空密码自动解锁，用于保存 Claude 登录状态）
+mkdir -p "$H/.config/autostart"
+cat > "$H/.config/autostart/claudebox-keyring.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=ClaudeBox Keyring
+Exec=sh -c 'printf "" | gnome-keyring-daemon --replace --unlock --components=secrets,pkcs11'
+X-GNOME-Autostart-enabled=true
+EOF
+cat > "$H/.config/autostart/claudebox-trust-launchers.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=ClaudeBox Trust Launchers
+Exec=bash -c 'trust() { for f in /config/Desktop/*.desktop /config/.local/share/applications/*.desktop; do [ -f "$f" ] || continue; sum="$(sha256sum "$f" | awk "{print \$1}")"; gio set -t string "$f" metadata::xfce-exe-checksum "$sum" 2>/dev/null || true; done; }; trust; sleep 2; trust'
+X-GNOME-Autostart-enabled=true
+EOF
+
+# 预占 X11 保留/功能键槽位（keycode 8=RESERVED, 93=ZENKAKU, 197=F19, 202=F24），
+# 防止 Selkies 把中文 Unicode 动态映射到这些会被 Chrome/Electron 吞掉的键码导致个别汉字打不进去
+cat > "$H/.config/autostart/claudebox-fix-x11-unicode.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=ClaudeBox Fix X11 Unicode Keycodes
+Exec=bash -c 'xmodmap -e "keycode 8 = VoidSymbol" -e "keycode 93 = VoidSymbol" -e "keycode 197 = VoidSymbol" -e "keycode 202 = VoidSymbol" 2>/dev/null || true'
+X-GNOME-Autostart-enabled=true
+EOF
+# 移除后台 fcitx5 自启动（避免东亚输入法进程特征；Mac 宿主机输入法可直接经 Selkies 输入中文）
+rm -f "$H/.config/autostart/org.fcitx.Fcitx5.desktop"
+
+# 5) 按 BOX_SCALE 统一设置 XFCE 原生 HiDPI 缩放（2=Retina 锐利 2x，1=普通 1080p 1x）
+SCALE="${BOX_SCALE:-2}"
+XSETTINGS="$H/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
+XFWM4="$H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
+if [ -f "$XSETTINGS" ]; then
+  CUR_SZ=24; [ "$SCALE" = "2" ] && CUR_SZ=48
+  sed -i -E \
+    -e 's/(name="DPI" type="int" value=)"[0-9]+"/\1"96"/' \
+    -e "s/(name=\"CursorThemeSize\" type=\"int\" value=)\"[0-9]+\"/\1\"${CUR_SZ}\"/" \
+    -e "s|<property name=\"WindowScalingFactor\"[^>]*/>|<property name=\"WindowScalingFactor\" type=\"int\" value=\"${SCALE}\"/>|" \
+    "$XSETTINGS"
+fi
+if [ -f "$XFWM4" ]; then
+  WM_THEME="Default"; [ "$SCALE" = "2" ] && WM_THEME="Default-xhdpi"
+  sed -i -E "s|(name=\"theme\" type=\"string\" value=)\"[^\"]+\"|\1\"${WM_THEME}\"|" "$XFWM4"
+fi
+
+# 5b) 锁定 Chrome Accept-Language 为 en-US,en，清除账号同步带进来的 zh-CN 语言项
+CHROME_PREFS="$H/.config/google-chrome/Default/Preferences"
+if [ -f "$CHROME_PREFS" ] && command -v jq >/dev/null 2>&1; then
+  tmp_prefs="$(mktemp)"
+  if jq '.intl.accept_languages = "en-US,en" | .intl.selected_languages = "en-US,en" | .spellcheck.dictionaries = ["en-US"] | del(.account_values.intl, .account_values.translate_recent_target, .account_values.translate_recent_targets, .translate_blocked_languages, .translate_recent_target)' "$CHROME_PREFS" > "$tmp_prefs" 2>/dev/null; then
+    mv "$tmp_prefs" "$CHROME_PREFS"
+  else
+    rm -f "$tmp_prefs"
+  fi
+fi
+
+chown -R "$U:$U" "$H/.config" "$H/.local" "$H/.bashrc" "$H/Desktop" 2>/dev/null || true

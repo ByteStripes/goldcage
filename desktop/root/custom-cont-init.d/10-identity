@@ -1,0 +1,50 @@
+#!/usr/bin/with-contenv bash
+# 1) 每台安装首次启动生成独立的随机 machine-id 并持久化，避免所有实例共用写死的值
+MID_FILE=/config/.machine-id
+if [ ! -s "$MID_FILE" ]; then
+  od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$MID_FILE"
+  printf '\n' >> "$MID_FILE"
+fi
+cp "$MID_FILE" /etc/machine-id
+mkdir -p /var/lib/dbus
+cp "$MID_FILE" /var/lib/dbus/machine-id
+chmod 444 /etc/machine-id /var/lib/dbus/machine-id
+
+# 2) 往内存盘覆盖的 DMI 目录里写入伪造的机器信息。
+# 容器里没有 SYS_ADMIN 能力，任何人（包括 sudo）都卸不掉这个覆盖层，读到的只能是这些值。
+DMI=/sys/devices/virtual/dmi/id
+VENDOR="${BOX_VENDOR:-ClaudeBox}"
+MODEL="${BOX_MODEL:-ClaudeBox Workstation}"
+SERIAL="${BOX_SERIAL:-CB-000001}"
+
+if [ -w "$DMI" ]; then
+  write() { printf '%s\n' "$2" > "$DMI/$1"; }
+  write sys_vendor      "$VENDOR"
+  write product_name    "$MODEL"
+  write product_family  "$MODEL"
+  write product_version "1.0"
+  write product_sku     "CB"
+  write product_serial  "$SERIAL"
+  write product_uuid    "00000000-0000-4000-8000-000000000001"
+  write board_vendor    "$VENDOR"
+  write board_name      "$MODEL"
+  write board_version   "1.0"
+  write board_serial    "$SERIAL"
+  write board_asset_tag ""
+  write chassis_vendor  "$VENDOR"
+  write chassis_type    "3"
+  write chassis_version "1.0"
+  write chassis_serial  "$SERIAL"
+  write chassis_asset_tag ""
+  write bios_vendor     "$VENDOR"
+  write bios_version    "1.0"
+  write bios_date       "01/01/2026"
+  write modalias        "dmi:bvn${VENDOR// /}:bvr1.0:svn${VENDOR// /}:pn${MODEL// /}:"
+  chmod 444 "$DMI"/*
+  chmod 400 "$DMI"/product_serial "$DMI"/product_uuid "$DMI"/board_serial "$DMI"/chassis_serial
+  echo "[ClaudeBox] 已写入伪造机器信息：$VENDOR / $MODEL / $SERIAL"
+elif [ ! -e "$DMI" ]; then
+  echo "[ClaudeBox] Docker 虚拟机里没有 DMI 硬件信息，无需伪造"
+else
+  echo "[ClaudeBox] 警告：DMI 目录存在但未被覆盖，请用启动脚本启动（它会自动启用 compose.dmi.yaml）" >&2
+fi

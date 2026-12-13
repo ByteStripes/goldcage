@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>t</title>
+<textarea id=t autofocus style="width:90vw;height:80vh;font-size:20px"></textarea>
+<script>
+const t=document.getElementById('t'); window.log=[];
+t.addEventListener('keydown',e=>log.push(['kd',e.key,e.code,e.keyCode]));
+t.addEventListener('input',e=>log.push(['in',e.inputType,e.data]));
+setInterval(()=>{ if(document.activeElement!==t) t.focus(); },200);
+</script>
