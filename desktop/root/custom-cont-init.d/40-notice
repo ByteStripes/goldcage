@@ -1,10 +1,11 @@
 #!/usr/bin/with-contenv bash
-# 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」），禁止商用；花钱买到的请退款。
+# 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）。
 # 每次启动按开关安装或移除：壁纸、桌面说明文件、终端提示、应用菜单"关于"、网页客户端顶部署名条、/etc/motd。
 . /usr/local/lib/notice.sh
 H=/config
 N=/usr/local/share/notice
-DESK_FILE="$H/Desktop/免费开源·禁止商用.txt"
+DESK_FILE="$H/Desktop/关于本桌面·免费开源.txt"
+rm -f "$H/Desktop/免费开源·禁止商用.txt"   # 旧版本的文件名
 AUTOSTART="$H/.config/autostart/desktop-wallpaper.desktop"
 APP="$H/.local/share/applications/about-this-desktop.desktop"
 
@@ -40,4 +41,4 @@ if [ -d "$W" ]; then
   done
   printf '%s' "$W" > /run/s6/container_environment/SELKIES_WEB_ROOT
 fi
-echo "[init] 已安装署名声明（GoldCage · jidouqie · 抖音「吉豆茄」 · 禁止商用）"
+echo "[init] 已安装署名声明（GoldCage · jidouqie · 抖音「吉豆茄」）"

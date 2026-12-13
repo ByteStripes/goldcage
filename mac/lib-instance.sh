@@ -13,7 +13,7 @@ INSTANCES_DIR="instances"
 fail() { echo; echo "✗ $*"; [ -t 0 ] && { echo "按回车关闭"; read -r; }; exit 1; }
 
 # ---------- 署名声明 ----------
-# GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」），禁止商用；花钱买到的请退款。
+# GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）。
 # 作者自用：.env 里 LICENSE_KEY 的 SHA-256 等于下面的值时不显示。其他人请保留署名。
 NOTICE_OWNER_SHA256=2f1792f6f93acdbae1c68d219296b179a6f3851d2bb3b49c6e14f055606a66d7
 show_notice() {
@@ -24,7 +24,6 @@ show_notice() {
   echo "────────────────────────────────────────────────────────────"
   echo " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案"
   echo " 作者 jidouqie · 欢迎抖音关注「吉豆茄」"
-  echo " 禁止商用。如果你是花钱买到的，请立即申请退款。"
   echo " 源码：https://github.com/jidouqie/goldcage"
   echo "────────────────────────────────────────────────────────────"
 }

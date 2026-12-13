@@ -18,7 +18,7 @@ RUN gcc -shared -fPIC -O2 -Wall -Werror -o /src/im-keysync.so /src/im-keysync.c 
 FROM ${BASE_IMAGE}
 
 LABEL org.opencontainers.image.title="GoldCage" \
-      org.opencontainers.image.description="GoldCage 金丝笼：免费、源码公开的 Claude 隔离桌面方案。作者 jidouqie，欢迎抖音关注「吉豆茄」。禁止商用，花钱买到的请退款。" \
+      org.opencontainers.image.description="GoldCage 金丝笼：免费、源码公开的 Claude 隔离桌面方案。作者 jidouqie，欢迎抖音关注「吉豆茄」。" \
       org.opencontainers.image.authors="jidouqie" \
       org.opencontainers.image.source="https://github.com/jidouqie/goldcage" \
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
@@ -94,7 +94,7 @@ COPY root/ /
 RUN find /custom-cont-init.d /custom-services.d /usr/local/bin /defaults/startwm.sh -type f \
         -exec sed -i 's/\r$//' {} + -exec chmod 755 {} +
 
-# 署名声明（GoldCage · jidouqie · 抖音「吉豆茄」 · 禁止商用）：40-notice 按开关决定是否启用
+# 署名声明（GoldCage · jidouqie · 抖音「吉豆茄」）：40-notice 按开关决定是否启用
 # - 网页客户端：复制一份，在页面末尾加上顶部署名条
 # - 交互式终端：bash.bashrc 读取 /etc/profile.d/zz-notice.sh（启用时才存在）
 RUN set -eux; \

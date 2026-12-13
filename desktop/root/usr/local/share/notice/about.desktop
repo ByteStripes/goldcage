@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=关于本桌面（免费开源 · 禁止商用）
+Name=关于本桌面（免费开源）
 Comment=GoldCage by jidouqie · 抖音「吉豆茄」
 Exec=mousepad /usr/local/share/notice/notice.txt
 Icon=help-about

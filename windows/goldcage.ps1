@@ -164,7 +164,7 @@ function Start-Box {
     }
     Start-Process $url
     Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
-    # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」），禁止商用；作者自用（LICENSE_KEY 哈希匹配）时不显示
+    # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）；作者自用（LICENSE_KEY 哈希匹配）时不显示
     $k = Get-EnvValue 'LICENSE_KEY'
     $kh = ''
     if ($k) { $kh = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($k)) | ForEach-Object { $_.ToString('x2') }) }
@@ -172,7 +172,7 @@ function Start-Box {
         Write-Host ""
         Write-Host " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
         Write-Host " 作者 jidouqie · 欢迎抖音关注「吉豆茄」" -ForegroundColor Yellow
-        Write-Host " 禁止商用。如果你是花钱买到的，请立即申请退款。源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
+        Write-Host " 源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
     }
     Start-Sleep -Seconds 5
 }
