@@ -10,11 +10,12 @@ AUTOSTART="$H/.config/autostart/desktop-wallpaper.desktop"
 APP="$H/.local/share/applications/about-this-desktop.desktop"
 
 if notice_hidden; then
-  rm -f "$DESK_FILE" "$AUTOSTART" "$APP" "$H/Desktop/about-this-desktop.desktop" /etc/profile.d/zz-notice.sh
+  rm -f "$DESK_FILE" "$APP" "$H/Desktop/about-this-desktop.desktop" /etc/profile.d/zz-notice.sh
   : > /etc/motd
-  # 以前显示过署名壁纸的话，把这条壁纸设置去掉（恢复桌面默认壁纸）
+  # 以前显示过署名壁纸的话，把这条壁纸设置去掉，登录时换成无字的壁纸
   sed -i '\#/usr/local/share/notice/wallpaper.jpg#d' "$H/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml" 2>/dev/null || true
   WEB=/usr/share/selkies/web-fixed
+  WALL_EXEC="/usr/local/bin/box-wallpaper /usr/share/backgrounds/desktop/wallpaper.jpg"
   echo "[init] 作者自用：不显示署名声明"
 else
 
@@ -23,17 +24,22 @@ cp "$N/notice.txt" "$DESK_FILE"
 cp "$N/notice.txt" /etc/motd
 cp "$N/terminal.sh" /etc/profile.d/zz-notice.sh
 cp "$N/about.desktop" "$APP"
-cat > "$AUTOSTART" <<'EOS'
-[Desktop Entry]
-Type=Application
-Name=Desktop Wallpaper
-Exec=/usr/local/bin/box-wallpaper
-X-GNOME-Autostart-enabled=true
-EOS
-chown abc:abc "$DESK_FILE" "$AUTOSTART" "$APP" 2>/dev/null || true
+chown abc:abc "$DESK_FILE" "$APP" 2>/dev/null || true
+  WALL_EXEC="/usr/local/bin/box-wallpaper --force /usr/local/share/notice/wallpaper.jpg"
   WEB=/usr/share/selkies/web-notice
   echo "[init] 已安装署名声明（GoldCage · jidouqie · 抖音「吉豆茄」）"
 fi
+
+# 桌面壁纸（金丝笼素材压暗后的低调版本）：作者模式用无字版，且不覆盖用户自己换过的壁纸；其他人用带小字署名的版本
+mkdir -p "$H/.config/autostart"
+cat > "$AUTOSTART" <<EOS
+[Desktop Entry]
+Type=Application
+Name=Desktop Wallpaper
+Exec=${WALL_EXEC}
+X-GNOME-Autostart-enabled=true
+EOS
+chown abc:abc "$AUTOSTART" 2>/dev/null || true
 
 # 网页客户端：用固定了像素密度的那份网页目录（像素密度 = 桌面缩放倍率 GDK_SCALE）；
 # 底座初始化时生成的图标和 manifest 也同步过去

@@ -1,6 +1,9 @@
 #!/bin/bash
-# 把桌面壁纸设为署名壁纸。由自启动项在登录时调用（作者自用时不会安装这个自启动项）。
-IMG=/usr/local/share/notice/wallpaper.jpg
+# 设置桌面壁纸（由自启动项在登录时调用）。
+#   box-wallpaper IMG          只在用户没有自己换过壁纸时设置（未设置、XFCE 默认壁纸或本项目的壁纸）
+#   box-wallpaper --force IMG  每次都设置（非作者模式的署名壁纸）
+FORCE=0; [ "${1:-}" = "--force" ] && { FORCE=1; shift; }
+IMG="${1:-/usr/share/backgrounds/desktop/wallpaper.jpg}"
 [ -r "$IMG" ] || exit 0
 mons=""
 for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -12,6 +15,13 @@ done
 for m in $mons; do
   for w in 0 1 2 3; do
     base="/backdrop/screen0/monitor${m}/workspace${w}"
+    cur="$(xfconf-query -c xfce4-desktop -p "$base/last-image" 2>/dev/null)"
+    if [ "$FORCE" = 0 ] && [ -n "$cur" ]; then
+      case "$cur" in
+        /usr/share/backgrounds/xfce/*|/usr/share/backgrounds/desktop/*|/usr/local/share/notice/*) ;;
+        *) continue ;;   # 用户自己换过壁纸，保留
+      esac
+    fi
     xfconf-query -c xfce4-desktop -p "$base/last-image" -n -t string -s "$IMG" 2>/dev/null \
       || xfconf-query -c xfce4-desktop -p "$base/last-image" -s "$IMG"
     xfconf-query -c xfce4-desktop -p "$base/image-style" -n -t int -s 5 2>/dev/null \
