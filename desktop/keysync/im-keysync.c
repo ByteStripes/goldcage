@@ -15,12 +15,22 @@
  *   the app's own JavaScript on it), the key press is translated with the old keymap: the
  *   character is lost when the keycode was spare before, or replaced by whichever character
  *   last used the keycode.
+ *   A second fault: after one such stall Chrome can start reading one spare keycode as the Meta
+ *   modifier, and it keeps doing so until it restarts. Text committed while that key is down is
+ *   discarded, so every character Selkies puts on that keycode is lost, and the same few
+ *   characters fail again and again.
  *
  * What it does
  *   It wraps GTK's default "simple" context. On a key press without Ctrl/Alt/Super it asks the
- *   X server, in one round trip, what the keycode maps to now. If the server binds the keycode
- *   to a single printable character that differs from the keyval GDK computed, the module
- *   commits that character itself. Every other key goes to the simple context unchanged.
+ *   X server, in one round trip, what the keycode maps to now.
+ *   - A spare keycode bound to one Unicode character: the module holds the character back and
+ *     commits it after the key is released and Chrome has finished with the release (an idle
+ *     callback), outside the window in which Chrome discards text. The next ordinary key or
+ *     chord commits held characters first, so order is kept; 300 ms without a release commits
+ *     them anyway.
+ *   - Any other keycode the server binds to a printable character that differs from the keyval
+ *     GDK computed: the module commits that character at once.
+ *   Every other key goes to the simple context unchanged.
  *
  * Use: GTK_IM_MODULE=keysync (the module registers under that id).
  * Debug: KEYSYNC_LOG=/path/file appends one line per key event the module sees.
@@ -43,6 +53,10 @@ __attribute__((used)) static const char goldcage_notice[] =
 typedef struct {
   GtkIMContext parent;
   GtkIMContext *slave;
+  GString *pending;   /* 远程桌面临时键码上的字，等这个键抬起后再提交 */
+  guint flush_id;
+  guint fallback_id;  /* 抬起事件没来时的兜底提交 */
+  guint16 wait_kc;    /* 正在等它抬起的键码 */
 } KeysyncContext;
 
 typedef struct {
@@ -93,31 +107,6 @@ server_single_keysym (GdkWindow *window, guint16 keycode)
   return found;
 }
 
-static gboolean
-keysync_filter_keypress_inner (GtkIMContext *context, GdkEventKey *event)
-{
-  KeysyncContext *self = KEYSYNC_CONTEXT (context);
-  const guint chord = GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK | GDK_HYPER_MASK | GDK_META_MASK;
-
-  if (event->type == GDK_KEY_PRESS && (event->state & chord) == 0)
-    {
-      KeySym now = server_single_keysym (event->window, event->hardware_keycode);
-      if (now != NoSymbol && now != event->keyval)
-        {
-          gunichar ch = gdk_keyval_to_unicode ((guint) now);
-          if (ch != 0 && g_unichar_isprint (ch))
-            {
-              gchar buf[8];
-              buf[g_unichar_to_utf8 (ch, buf)] = '\0';
-              gtk_im_context_reset (self->slave);
-              g_signal_emit_by_name (context, "commit", buf);
-              return TRUE;
-            }
-        }
-    }
-  return gtk_im_context_filter_keypress (self->slave, event);
-}
-
 static FILE *
 debug_log (void)
 {
@@ -132,6 +121,113 @@ debug_log (void)
     }
   return f;
 }
+
+/* 把攒着的字一次提交出去 */
+static void
+flush_pending (KeysyncContext *self)
+{
+  if (self->pending->len > 0)
+    {
+      gchar *text = g_strdup (self->pending->str);
+      FILE *log = debug_log ();
+      g_string_truncate (self->pending, 0);
+      if (log)
+        {
+          fprintf (log, "flush \"%s\"\n", text);
+          fflush (log);
+        }
+      g_signal_emit_by_name (self, "commit", text);
+      g_free (text);
+    }
+}
+
+static gboolean
+flush_idle (gpointer data)
+{
+  KeysyncContext *self = KEYSYNC_CONTEXT (data);
+  self->flush_id = 0;
+  /* 卡顿后事件成批处理时，下一个临时键可能已经按下但还没抬起：这时不交，等它抬起再安排 */
+  if (self->wait_kc == 0)
+    flush_pending (self);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+schedule_flush (KeysyncContext *self)
+{
+  if (self->flush_id == 0)
+    self->flush_id = g_idle_add_full (G_PRIORITY_DEFAULT, flush_idle, g_object_ref (self), g_object_unref);
+}
+
+static gboolean
+fallback_flush (gpointer data)
+{
+  KeysyncContext *self = KEYSYNC_CONTEXT (data);
+  self->fallback_id = 0;
+  self->wait_kc = 0;
+  schedule_flush (self);
+  return G_SOURCE_REMOVE;
+}
+
+/*
+ * Chrome / Electron 在主线程卡顿过一次之后，可能把某个临时键码永久认成修饰键（Meta）：
+ * 从这个键按下到抬起之间提交的文字都会被它扔掉。所以 Unicode 临时键码上的字先攒起来，
+ * 等这个键抬起、Chrome 处理完抬起事件后的空闲时刻再提交；下一个普通按键到来时也先交掉（保证顺序）；
+ * 抬起事件 300 毫秒内没来就强制提交。
+ */
+static gboolean
+keysync_filter_keypress_inner (GtkIMContext *context, GdkEventKey *event)
+{
+  KeysyncContext *self = KEYSYNC_CONTEXT (context);
+  const guint chord = GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK | GDK_HYPER_MASK | GDK_META_MASK;
+
+  if (event->type == GDK_KEY_PRESS && (event->state & chord) == 0)
+    {
+      KeySym now = server_single_keysym (event->window, event->hardware_keycode);
+      if (now >= 0x1000100 && now <= 0x110ffff)
+        {
+          gunichar ch = (gunichar) (now - 0x1000000);
+          if (g_unichar_isprint (ch))
+            {
+              g_string_append_unichar (self->pending, ch);
+              gtk_im_context_reset (self->slave);
+              self->wait_kc = event->hardware_keycode;
+              if (self->fallback_id == 0)
+                self->fallback_id = g_timeout_add_full (G_PRIORITY_DEFAULT, 300, fallback_flush,
+                                                        g_object_ref (self), g_object_unref);
+              return TRUE;
+            }
+        }
+      flush_pending (self);   /* 普通按键：先把攒着的字交掉，顺序不乱 */
+      if (now != NoSymbol && now != event->keyval)
+        {
+          gunichar ch = gdk_keyval_to_unicode ((guint) now);
+          if (ch != 0 && g_unichar_isprint (ch))
+            {
+              gchar buf[8];
+              buf[g_unichar_to_utf8 (ch, buf)] = '\0';
+              gtk_im_context_reset (self->slave);
+              g_signal_emit_by_name (context, "commit", buf);
+              return TRUE;
+            }
+        }
+    }
+  if (event->type == GDK_KEY_PRESS)
+    flush_pending (self);     /* 组合键（如 Ctrl+V）同样先交掉攒着的字 */
+  else if (event->type == GDK_KEY_RELEASE && self->pending->len > 0 && event->hardware_keycode == self->wait_kc)
+    {
+      /* 临时键码抬起了：等 Chrome 处理完这个抬起事件，再在空闲时刻提交 */
+      self->wait_kc = 0;
+      if (self->fallback_id != 0)
+        {
+          g_source_remove (self->fallback_id);
+          self->fallback_id = 0;
+        }
+      schedule_flush (self);
+    }
+  return gtk_im_context_filter_keypress (self->slave, event);
+}
+
 
 static gboolean
 keysync_filter_keypress (GtkIMContext *context, GdkEventKey *event)
@@ -172,13 +268,20 @@ keysync_focus_in (GtkIMContext *context)
 static void
 keysync_focus_out (GtkIMContext *context)
 {
+  if (KEYSYNC_CONTEXT (context)->wait_kc == 0)
+    flush_pending (KEYSYNC_CONTEXT (context));   /* 交给原来有焦点的输入框（正在等临时键抬起时交给抬起事件安排） */
   gtk_im_context_focus_out (KEYSYNC_CONTEXT (context)->slave);
 }
 
 static void
 keysync_reset (GtkIMContext *context)
 {
-  gtk_im_context_reset (KEYSYNC_CONTEXT (context)->slave);
+  KeysyncContext *self = KEYSYNC_CONTEXT (context);
+  /* Chrome 把临时键码当成 Meta 键按下时会顺手重置输入法；这时不能立即提交（会被扔掉）。
+   * 正在等某个临时键抬起时，交给抬起事件去安排；否则安排到空闲时刻提交。 */
+  if (self->pending->len > 0 && self->wait_kc == 0)
+    schedule_flush (self);
+  gtk_im_context_reset (self->slave);
 }
 
 static void
@@ -242,6 +345,10 @@ on_delete_surrounding (GtkIMContext *slave, gint offset, gint n_chars, GtkIMCont
 static void
 keysync_context_init (KeysyncContext *self)
 {
+  self->pending = g_string_new (NULL);
+  self->flush_id = 0;
+  self->fallback_id = 0;
+  self->wait_kc = 0;
   self->slave = gtk_im_context_simple_new ();
   g_signal_connect (self->slave, "commit", G_CALLBACK (on_commit), self);
   g_signal_connect (self->slave, "preedit-changed", G_CALLBACK (on_preedit_changed), self);
@@ -257,6 +364,7 @@ keysync_finalize (GObject *object)
   KeysyncContext *self = KEYSYNC_CONTEXT (object);
   g_signal_handlers_disconnect_by_data (self->slave, self);
   g_object_unref (self->slave);
+  g_string_free (self->pending, TRUE);
   parent_class->finalize (object);
 }
 

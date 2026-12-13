@@ -25,6 +25,7 @@ chrome_pid() {
 }
 
 stop() {
+  [ -f "$LAB/guard.pid" ] && kill "$(cat "$LAB/guard.pid")" 2>/dev/null
   pkill -f -- "--user-data-dir=$LAB/chrome" 2>/dev/null
   pkill -f -- "$SELKIES --addr=127.0.0.1 --port=3099" 2>/dev/null
   sleep 1
@@ -64,14 +65,31 @@ start() {
     --app="file://$HERE/page.html" >"$LAB/chrome.log" 2>&1 &
   sleep 6
   # Chrome 托管策略会自动装 Claude 插件并弹出登录页：关掉测试页以外的标签，只留测试页
-  python3 - <<'EOF'
-import json, urllib.request
-for t in json.load(urllib.request.urlopen("http://127.0.0.1:9399/json")):
-    if t["type"] == "page" and "page.html" not in t["url"]:
-        urllib.request.urlopen("http://127.0.0.1:9399/json/close/" + t["id"]).read()
-EOF
+  # Chrome 托管策略装的 Claude 插件会反复弹出登录页、抢走焦点：测试台运行期间在后台一直守着，
+  # 关掉多余页面并把测试页保持在前台（lab.sh stop 时结束）
+  cat > "$LAB/guard.py" <<'GUARD'
+import json, time, urllib.request
+base = "http://127.0.0.1:9399/json"
+while True:
+    try:
+        pages = [t for t in json.load(urllib.request.urlopen(base, timeout=2)) if t["type"] == "page"]
+        extra = [t for t in pages if "page.html" not in t["url"]]
+        for t in extra:
+            urllib.request.urlopen(base + "/close/" + t["id"], timeout=2).read()
+        if extra:
+            for t in pages:
+                if "page.html" in t["url"]:
+                    urllib.request.urlopen(base + "/activate/" + t["id"], timeout=2).read()
+    except Exception:
+        pass
+    time.sleep(0.5)
+GUARD
+  nohup python3 "$LAB/guard.py" >"$LAB/guard.log" 2>&1 &
+  echo $! > "$LAB/guard.pid"
+  sleep 3
   local pid; pid="$(chrome_pid)"
-  if grep -q im-keysync "/proc/$pid/maps" 2>/dev/null; then ks="已加载"; else ks="未加载"; fi
+  # GTK 在第一次需要输入法时才加载模块，刚启动时查进程内存不准，所以只报告设置
+  if [ "${KEYSYNC:-1}" = 1 ]; then ks="已启用（${KEYSYNC_SO:-镜像自带的模块}）"; else ks="未启用"; fi
   echo "测试台已启动：Selkies 127.0.0.1:3099，测试 Chrome PID $pid，keysync $ks，预占键码 $([ "${RESERVE:-1}" = 1 ] && echo "${RESERVE_KEYCODES:-8 93 197 202}" || echo 无)"
 }
 

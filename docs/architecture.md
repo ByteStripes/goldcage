@@ -125,7 +125,7 @@
 2. 键盘布局里没有汉字。Selkies 从约 15 个空闲 X 键码里挑一个，临时绑成这个汉字，约 26 ms 后按下。
 3. 应用通过 GTK 输入法上下文把按键翻译成文字。
 
-应用主线程卡顿时，第 3 步会用到过期的键码表，造成错字或丢字。镜像内置的 GTK 输入法模块 **keysync**（`desktop/keysync/im-keysync.c`，`ENV GTK_IM_MODULE=keysync`）会在每次按键时向 X 服务器查询当前的绑定，从而消除错字。不过 Chrome 内部还会偶尔把某个键码错认成 Meta 键，这种丢字它管不到。详见 [input-drop.md](input-drop.md)，复现工具在 `tools/input-repro/`。
+应用主线程卡顿时，第 3 步会用到过期的键码表，造成错字或丢字。镜像内置的 GTK 输入法模块 **keysync**（`desktop/keysync/im-keysync.c`，`ENV GTK_IM_MODULE=keysync`）会在每次按键时向 X 服务器查询当前的绑定，从而消除错字。卡顿还会让 Chrome 把轮换中的某个键码一直认成 Meta 键，绑在它上面的字每次都丢；keysync 把这类字推迟到键抬起后再提交，测试台里不再丢字。详见 [input-drop.md](input-drop.md)，复现工具在 `tools/input-repro/`。
 
 ## 8. 应用层
 
@@ -162,7 +162,7 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
    需要更强隔离时，可以不开启 hostrun；或者在 `authorized_keys` 里用 `restrict,command="<白名单脚本>"` 限制这把密钥；并把模板 `desktop/root/opt/claude-vm-hostrun/templates/CLAUDE.md.tmpl` 里的 `{{HOST_USER}}`、`{{HOST_SPEC}}` 去掉。
 2. **网页桌面没有登录验证。** 端口只绑定 `127.0.0.1`，局域网连不上，但宿主机上任何程序都能连到 3000 端口，操控桌面并通过命令通道执行命令。宿主机浏览器里打开的网页能不能连过来，取决于浏览器自己的本地网络保护。需要时，可以在 `compose.yaml` 的 `desktop.environment` 里设置 `CUSTOM_USER` / `PASSWORD`，把 `SELKIES_ALLOWED_ORIGINS` 限定为 `http://127.0.0.1:3000`，并设 `SELKIES_COMMAND_ENABLED=false`。
 3. **浏览器沙箱是关着的**（`--no-sandbox`）。网页漏洞可以直接在容器里执行代码，容器里 sudo 又不用密码。要恢复沙箱，需要一个允许 user namespace 的 seccomp 配置。
-4. **中文输入在应用卡顿时可能丢字**，见第 7 节。
+4. **中文输入丢字只在测试台里验证过。** keysync 在测试台（Google Chrome）里已经做到 0 丢字，Claude 桌面版（Electron）上的效果要靠日常使用确认，见第 7 节。
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
 7. **每次容器启动都会同步执行一次 apt 升级**（`20-update`），网络慢时桌面出来得慢；升级装在容器层里，重建容器后会再升级一次。
