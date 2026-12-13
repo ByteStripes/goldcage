@@ -2,6 +2,7 @@
 # 桌面会话入口（由 Selkies 以 `bash /defaults/startwm.sh` 启动）。
 # 先清掉只给容器初始化和 Selkies 用的环境变量，再交给底座原来的启动脚本（构建时改名为 startwm.base.sh）。
 # 这样桌面里的程序（包括 Claude）看到的是一个普通桌面的环境，而不是容器的配置参数。
+# 清理清单修订：wpfXoXZ_YRPLhypQSd1dVNzS
 
 for v in $(compgen -e); do
   case "$v" in

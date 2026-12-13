@@ -6,6 +6,7 @@
 #   docker compose -p goldcage-work --env-file instances/work/.env up -d
 # 每套的端口（DESKTOP_PORT）、数据卷（DATA_VOLUME）、主机名（BOX_HOSTNAME）、代理配置（SINGBOX_CONFIG）各不相同。
 # mac/new-instance.command 会自动生成这些配置。
+# 编排版本标识：7z9yIG4cDCuBHGr8dIEWLExu
 
 name: goldcage
 

@@ -15,6 +15,7 @@ cp "$MID_FILE" /var/lib/dbus/machine-id
 chmod 444 /etc/machine-id /var/lib/dbus/machine-id
 
 # 2) 硬件身份（DMI）：从常见商用机型里随机选一款，按该厂商真实的序列号格式生成
+#    序列号格式已按各厂商样本核对（样本集 yTvYOABzgw6gSu7g1YhaQb90）
 ID_FILE=/config/.identity
 rand() { od -An -N2 -tu2 /dev/urandom | tr -d ' '; }                 # 0–65535
 pick() { local s="$1" n="$2" out="" i; for ((i = 0; i < n; i++)); do out+="${s:$(( $(rand) % ${#s} )):1}"; done; printf '%s' "$out"; }

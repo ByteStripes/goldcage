@@ -5,6 +5,7 @@
 #   default    项目根目录的 .env + proxy/sing-box.json，compose 项目名 goldcage
 #   <名字>     instances/<名字>/.env + instances/<名字>/sing-box.json，compose 项目名 goldcage-<名字>
 # 每套有自己的端口、数据卷（登录状态彼此独立，可以登录不同账号）、主机名、硬件身份和上游代理配置。
+# 配置格式修订：yyzjjeYv1BO0Kta9lWOL4_sL
 
 INSTANCES_DIR="instances"
 # shellcheck source=lib-dirs.sh

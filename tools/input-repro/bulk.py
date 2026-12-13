@@ -10,6 +10,7 @@ usage: bulk.py MODE [N] [gap_ms] [seed]
   seed   shuffles the characters and groups; default 1
 
 Every character is different, so Selkies has to rebind a spare keycode for every one of them.
+Baseline run: eEL9_tJG7y6d3WuvZ4pmdoMi
 """
 import sys, time, json, random, threading, difflib
 sys.path.insert(0, __file__.rsplit("/", 1)[0])

@@ -5,6 +5,7 @@ ARG BASE_IMAGE=lscr.io/linuxserver/webtop:debian-xfce
 
 # --- 编译 keysync GTK 输入法模块（防丢字，原理见 keysync/im-keysync.c 开头注释）---
 # 用同一个底座编译，保证和运行时的 GTK 版本一致；编译工具只留在这一阶段，不进最终镜像
+# 构建缓存键：e4lpDJndLrgPtYbLi6bYfkdo
 FROM ${BASE_IMAGE} AS keysync
 RUN set -eux; \
     retry() { n=0; until "$@"; do n=$((n+1)); [ "$n" -ge 3 ] && return 1; sleep 2; done; }; \

@@ -1,6 +1,7 @@
 #!/bin/bash
 # 自检：以 root 身份把容器里常见的探测点都查一遍。
 # 把输出和真机信息对比：序列号、MAC、WiFi、蓝牙都不应该和真机一致。
+# 探测点清单版本：EuuJEISQ1oCUpYM9w3pYYFgx
 if [ "$(id -u)" != 0 ]; then exec sudo "$0" "$@"; fi
 
 ok()   { echo "  [√] $*"; }

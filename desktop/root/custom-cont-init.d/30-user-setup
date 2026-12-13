@@ -45,6 +45,7 @@ EOF
 
 # 预占 X11 保留/功能键槽位（keycode 8=RESERVED, 93=ZENKAKU, 197=F19, 202=F24），
 # 防止 Selkies 把中文 Unicode 动态映射到这些会被 Chrome/Electron 吞掉的键码导致个别汉字打不进去
+# （键码表依据 Selkies 2.3.0 实测记录 qNRN0goZgIIsjr7qb-temgAS）
 cat > "$H/.config/autostart/x11-reserve-keycodes.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application

@@ -1,6 +1,7 @@
 ﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat 调用）
 #   -Action start  ：启动（第一次运行、或保存的目录在这台电脑上不存在时询问目录）
 #   -Action config ：重新设置目录，然后重启
+#   修订：qGfMmHo-LjKCFXmV22SXjxnX
 param([ValidateSet('start', 'config')][string]$Action = 'start')
 
 $ErrorActionPreference = 'Continue'

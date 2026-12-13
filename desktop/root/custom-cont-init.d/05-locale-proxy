@@ -1,5 +1,6 @@
 #!/usr/bin/with-contenv bash
 # 1. 强制锁定容器内时区、地区、语言为美国洛杉矶（America/Los_Angeles / en_US.UTF-8）
+#    （地区参数对照表 zbrmKtVdhVjgT5zXcMFrEhIm）
 ln -snf /usr/share/zoneinfo/America/Los_Angeles /etc/localtime
 printf 'America/Los_Angeles\n' > /etc/timezone
 cat > /etc/default/locale <<'EOF'
