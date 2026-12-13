@@ -1,10 +1,10 @@
 #!/bin/bash
-# 目录配置（被 start.command 和 config.command 调用）
+# 目录配置（被 lib-instance.sh 引入，start.command 和 config.command 用到）
 # 用法：source mac/lib-dirs.sh; setup_dirs [--force]
 # 第一次运行、或保存的目录在这台电脑上不存在时询问；--force 强制重新询问。
 # 结果保存在 .env 的 DATA_DIR 里（共享目录 SKILLS_DIR 等请直接编辑 .env）。
 
-ENV_FILE=".env"
+ENV_FILE="${ENV_FILE:-.env}"   # 当前实例的配置文件，由 lib-instance.sh 切换
 
 get_env() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2-; }
 
@@ -43,7 +43,7 @@ ask_dir() {
 
   while true; do
     echo
-    echo "【$desc】"
+    echo "【${desc}】"
     echo "  直接回车使用：$( [ "$keep" = "-" ] && echo "Docker 内部存储" || echo "$keep" )"
     [ "$allow_empty" = yes ] && echo "  输入 - 表示不放在真机，存在 Docker 内部存储里"
     echo "  也可以把文件夹直接拖进这个窗口"

@@ -81,6 +81,9 @@ RUN set -eux; \
     "$(ls /usr/lib/*/libgtk-3-0*/gtk-query-immodules-3.0 | head -n1)" --update-cache; \
     grep -q '"keysync"' "$dir/../immodules.cache"
 
+# 桌面会话入口：底座原来的 startwm.sh 改名保留，由本仓库的 startwm.sh 先清理环境变量再调用它
+RUN test -f /defaults/startwm.sh && mv /defaults/startwm.sh /defaults/startwm.base.sh
+
 COPY root/ /
-RUN find /custom-cont-init.d /custom-services.d /usr/local/bin -type f \
+RUN find /custom-cont-init.d /custom-services.d /usr/local/bin /defaults/startwm.sh -type f \
         -exec sed -i 's/\r$//' {} + -exec chmod 755 {} +

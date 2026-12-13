@@ -3,7 +3,7 @@
 # 可在桌面点击 "Update Claude" 图标、在终端运行 box-update，或由后台定时任务调用（--quiet）。
 set -uo pipefail
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
-log() { [ "$QUIET" = 1 ] || echo "[ClaudeBox] $*"; }
+log() { [ "$QUIET" = 1 ] || echo "[update] $*"; }
 
 if [ "$(id -u)" != 0 ]; then exec sudo -E "$0" "$@"; fi
 
@@ -57,7 +57,8 @@ after_cli="$(su -s /bin/bash abc -c 'export PATH="/config/.local/bin:$PATH"; cla
 # 3) 确保 Chrome / Chromium 托管策略已启用 Claude 官方插件自动安装与自动更新
 for dir in /etc/opt/chrome/policies/managed /etc/chromium/policies/managed; do
   mkdir -p "$dir"
-  printf '%s\n' "$EXT_POLICY" > "$dir/claudebox-extensions.json"
+  rm -f "$dir/claudebox-extensions.json"   # 旧版本的文件名
+  printf '%s\n' "$EXT_POLICY" > "$dir/managed_policies.json"
 done
 ext_ver="$(jq -r '.version' /config/.config/google-chrome/Default/Extensions/"$EXT_ID"/*/manifest.json 2>/dev/null | sort -V | tail -n1 || true)"
 
@@ -67,7 +68,6 @@ ext_ver="$(jq -r '.version' /config/.config/google-chrome/Default/Extensions/"$E
 echo
 if [ "$before_desktop" != "$after_desktop" ]; then
   log "Claude Desktop 已更新：$before_desktop → $after_desktop（重新打开 Claude 生效）"
-  touch /config/.claudebox-updated
 else
   log "Claude Desktop 已是最新：$after_desktop"
 fi

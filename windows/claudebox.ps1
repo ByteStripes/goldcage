@@ -122,6 +122,23 @@ function Start-Box {
         if ($LASTEXITCODE -ne 0) { Fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试" }
     }
 
+    # 每台安装独立的主机名和数据卷名：缺失或还是旧版本固定默认值时生成，之后保持不变
+    $h = Get-EnvValue 'BOX_HOSTNAME'
+    if (-not $h -or $h -eq 'debian-desktop') {
+        $names = 'alex amy andrew anna ben beth brian carlos chris claire daniel david diana emily emma eric ethan grace hannah henry isaac jack james jason jenny jessica john jordan josh julia kate kevin kyle laura leo linda lucas luke maria mark matt maya megan michael mike nate nick nina noah olivia omar paul peter rachel ryan sam sara sean sophia steve tom tony tyler victor will zoe' -split ' '
+        $suf = 'desktop desktop desktop pc pc workstation linux debian dev home office tower' -split ' '
+        $h = (Get-Random -InputObject $names) + '-' + (Get-Random -InputObject $suf)
+        Set-EnvValue 'BOX_HOSTNAME' $h
+        Write-Host "已生成主机名：$h"
+    }
+    $vol = Get-EnvValue 'DATA_VOLUME'
+    if (-not $vol) {
+        docker volume inspect claudebox-home *> $null
+        if ($LASTEXITCODE -eq 0) { $vol = 'claudebox-home' } else { $vol = 'desktop_config' }
+        Set-EnvValue 'DATA_VOLUME' $vol
+    }
+    docker volume create $vol *> $null
+
     Write-Host "检查镜像更新..."
     docker compose pull --ignore-buildable -q *> $null
     docker compose build -q

@@ -4,17 +4,18 @@ U=abc
 H=/config
 
 # 1) sudo 免密码（容器没有 SYS_ADMIN，sudo 也卸不掉伪造的机器信息），保留代理和时区语言变量
-cat > /etc/sudoers.d/claudebox <<'EOF'
+rm -f /etc/sudoers.d/claudebox   # 旧版本的文件名
+cat > /etc/sudoers.d/90-nopasswd <<'EOF'
 Defaults env_keep += "http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY BOX_PROXY TZ LANG LC_ALL LANGUAGE"
 abc ALL=(ALL) NOPASSWD:ALL
 EOF
-chmod 440 /etc/sudoers.d/claudebox
+chmod 440 /etc/sudoers.d/90-nopasswd
 
 # 2) Claude Code 命令行版：以普通用户装进 /config/.local（持久卷），这样它能自己后台更新
 if [ ! -x "$H/.local/bin/claude" ]; then
-  echo "[ClaudeBox] 安装 Claude Code..."
+  echo "[init] 安装 Claude Code..."
   s6-setuidgid "$U" env HOME="$H" bash -c 'curl -fsSL https://claude.ai/install.sh | bash' \
-    || echo "[ClaudeBox] Claude Code 安装失败，下次启动会重试" >&2
+    || echo "[init] Claude Code 安装失败，下次启动会重试" >&2
 fi
 grep -q '.local/bin' "$H/.bashrc" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$H/.bashrc"
 grep -q '.local/bin' "$H/.profile" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$H/.profile"
@@ -24,35 +25,38 @@ grep -q '.local/bin' "$H/.profile" 2>/dev/null || echo 'export PATH="$HOME/.loca
 
 # 4) 自启动：fcitx5 输入法、钥匙环（空密码自动解锁，用于保存 Claude 登录状态）
 mkdir -p "$H/.config/autostart"
-cat > "$H/.config/autostart/claudebox-keyring.desktop" <<'EOF'
+# 旧版本用过带项目名的文件名，换成通用名字
+rm -f "$H/.config/autostart/claudebox-keyring.desktop" "$H/.config/autostart/claudebox-trust-launchers.desktop" \
+      "$H/.config/autostart/claudebox-fix-x11-unicode.desktop"
+cat > "$H/.config/autostart/gnome-keyring-unlock.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=ClaudeBox Keyring
+Name=Keyring Unlock
 Exec=sh -c 'printf "" | gnome-keyring-daemon --replace --unlock --components=secrets,pkcs11'
 X-GNOME-Autostart-enabled=true
 EOF
-cat > "$H/.config/autostart/claudebox-trust-launchers.desktop" <<'EOF'
+cat > "$H/.config/autostart/trust-desktop-launchers.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=ClaudeBox Trust Launchers
+Name=Trust Desktop Launchers
 Exec=bash -c 'trust() { for f in /config/Desktop/*.desktop /config/.local/share/applications/*.desktop; do [ -f "$f" ] || continue; sum="$(sha256sum "$f" | awk "{print \$1}")"; gio set -t string "$f" metadata::xfce-exe-checksum "$sum" 2>/dev/null || true; done; }; trust; sleep 2; trust'
 X-GNOME-Autostart-enabled=true
 EOF
 
 # 预占 X11 保留/功能键槽位（keycode 8=RESERVED, 93=ZENKAKU, 197=F19, 202=F24），
 # 防止 Selkies 把中文 Unicode 动态映射到这些会被 Chrome/Electron 吞掉的键码导致个别汉字打不进去
-cat > "$H/.config/autostart/claudebox-fix-x11-unicode.desktop" <<'EOF'
+cat > "$H/.config/autostart/x11-reserve-keycodes.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=ClaudeBox Fix X11 Unicode Keycodes
+Name=Reserve Keycodes
 Exec=bash -c 'xmodmap -e "keycode 8 = VoidSymbol" -e "keycode 93 = VoidSymbol" -e "keycode 197 = VoidSymbol" -e "keycode 202 = VoidSymbol" 2>/dev/null || true'
 X-GNOME-Autostart-enabled=true
 EOF
 # 移除后台 fcitx5 自启动（避免东亚输入法进程特征；Mac 宿主机输入法可直接经 Selkies 输入中文）
 rm -f "$H/.config/autostart/org.fcitx.Fcitx5.desktop"
 
-# 5) 按 BOX_SCALE 统一设置 XFCE 原生 HiDPI 缩放（2=Retina 锐利 2x，1=普通 1080p 1x）
-SCALE="${BOX_SCALE:-2}"
+# 5) 按 GDK_SCALE（由 .env 的 BOX_SCALE 传入）统一设置 XFCE 原生 HiDPI 缩放（2=Retina 锐利 2x，1=普通 1080p 1x）
+SCALE="${GDK_SCALE:-2}"
 XSETTINGS="$H/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
 XFWM4="$H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
 if [ -f "$XSETTINGS" ]; then

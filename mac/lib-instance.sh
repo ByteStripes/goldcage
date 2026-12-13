@@ -1,0 +1,202 @@
+#!/bin/bash
+# 多开与每套独立身份（被 mac/*.command 调用：source mac/lib-instance.sh）。兼容 macOS 自带的 bash 3.2。
+#
+# 实例：
+#   default    项目根目录的 .env + proxy/sing-box.json，compose 项目名 claudebox
+#   <名字>     instances/<名字>/.env + instances/<名字>/sing-box.json，compose 项目名 claudebox-<名字>
+# 每套有自己的端口、数据卷（登录状态彼此独立，可以登录不同账号）、主机名、硬件身份和上游代理配置。
+
+INSTANCES_DIR="instances"
+# shellcheck source=lib-dirs.sh
+. mac/lib-dirs.sh   # get_env / set_env / setup_dirs，都作用于 $ENV_FILE
+
+fail() { echo; echo "✗ $*"; [ -t 0 ] && { echo "按回车关闭"; read -r; }; exit 1; }
+
+instance_list() {
+  echo default
+  local d
+  for d in "$INSTANCES_DIR"/*/; do [ -f "${d}.env" ] && basename "$d"; done 2>/dev/null
+}
+
+# 切换到某个实例：设置 INSTANCE / ENV_FILE / PROJECT
+instance_use() {
+  INSTANCE="$1"
+  if [ "$INSTANCE" = default ]; then ENV_FILE=".env"; PROJECT="claudebox"
+  else ENV_FILE="$INSTANCES_DIR/$INSTANCE/.env"; PROJECT="claudebox-$INSTANCE"; fi
+  [ -f "$ENV_FILE" ] || { echo "找不到实例 $INSTANCE 的配置：$ENV_FILE"; return 1; }
+}
+
+dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" "$@"; }
+
+port_of() { ( instance_use "$1" >/dev/null 2>&1 && p="$(get_env DESKTOP_PORT)" && echo "${p:-3000}" ); }
+
+# 选择实例：参数里给了就用参数；只有一套时直接用；否则列出来让用户选。ALLOW_ALL=1 时多一个"全部"。
+# 结果放在 PICKED（实例名或 all）
+instance_pick() {
+  local arg="${1:-}" names=() n i ans name
+  if [ -n "$arg" ]; then PICKED="$arg"; return 0; fi
+  for name in $(instance_list); do names+=("$name"); done
+  n=${#names[@]}
+  if [ "$n" -le 1 ]; then PICKED=default; return 0; fi
+  echo
+  echo "【选择实例】"
+  for ((i = 0; i < n; i++)); do printf '  %d) %-14s http://127.0.0.1:%s\n' $((i + 1)) "${names[$i]}" "$(port_of "${names[$i]}")"; done
+  [ "${ALLOW_ALL:-0}" = 1 ] && echo "  a) 全部"
+  read -r -p "  请输入编号（直接回车选 1）：" ans
+  ans="${ans:-1}"
+  if [ "${ALLOW_ALL:-0}" = 1 ] && [[ "$ans" == [aA] ]]; then PICKED=all; return 0; fi
+  if [[ "$ans" =~ ^[0-9]+$ ]] && [ "$ans" -ge 1 ] && [ "$ans" -le "$n" ]; then PICKED="${names[$((ans - 1))]}"; return 0; fi
+  fail "无效的编号：$ans"
+}
+
+# ---------- 身份 ----------
+
+# 像真实 Linux 电脑的主机名：常见英文名 + 常见后缀，例如 maya-desktop。不用 box-3f9a 这种一眼可识别的格式。
+gen_hostname() {
+  local names=(alex amy andrew anna ben beth brian carlos chris claire daniel david diana emily emma eric ethan
+    grace hannah henry isaac jack james jason jen jenny jessica john jordan josh julia kate kevin kyle laura leo
+    linda lucas luke maria mark matt maya megan michael mike nate nick nina noah olivia omar paul peter rachel
+    ryan sam sara sean sophia steve tom tony tyler victor will zoe aaron adam alan amber angela ashley austin
+    blake brandon caleb cameron chloe cody colin dan derek dylan elena eli evan felix frank gavin hailey ian
+    ivan jake jared jeff joel kai karen leah lily logan mason max mia nathan owen quinn ray riley rob ruby
+    scott seth simon tara theo tim tina wes xavier yuri zack)
+  local suf=(desktop desktop desktop pc pc workstation linux debian dev home office tower)
+  local n="${names[$((RANDOM % ${#names[@]}))]}"
+  if [ $((RANDOM % 10)) -eq 0 ]; then printf '%s\n' "$n"
+  else printf '%s-%s\n' "$n" "${suf[$((RANDOM % ${#suf[@]}))]}"; fi
+}
+
+# 旧版本 .env.example / compose 的固定默认值：碰到就当成没设置，重新生成
+is_old_default_hostname() { case "$1" in ""|debian-desktop) return 0 ;; esac; return 1; }
+
+# 确保当前实例有自己的主机名和数据卷名（只在缺失或还是旧默认值时生成，之后保持不变）
+ensure_identity() {
+  local h v
+  h="$(get_env BOX_HOSTNAME)"
+  if is_old_default_hostname "$h"; then
+    h="$(gen_hostname)"; set_env BOX_HOSTNAME "$h"
+    echo "  已为实例 $INSTANCE 生成主机名：$h"
+  fi
+  v="$(get_env DATA_VOLUME)"
+  if [ -z "$v" ]; then
+    if [ "$INSTANCE" = default ] && docker volume inspect claudebox-home >/dev/null 2>&1; then
+      v=claudebox-home      # 旧安装：沿用已有数据卷，登录状态不丢
+    elif [ "$INSTANCE" = default ]; then
+      v=desktop_config
+    else
+      v="desktop-${INSTANCE}_config"
+    fi
+    set_env DATA_VOLUME "$v"
+  fi
+}
+
+# ---------- 新建实例 ----------
+
+port_in_use() {
+  local p="$1" i
+  for i in $(instance_list); do [ "$(port_of "$i")" = "$p" ] && return 0; done
+  lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1
+}
+
+free_port() { local p=3100; while port_in_use "$p"; do p=$((p + 1)); done; echo "$p"; }
+
+new_instance() {
+  local name="$1" dir base_env base_sb port cur
+  [[ "$name" =~ ^[a-z0-9][a-z0-9-]{0,19}$ ]] || fail "实例名只能用小写字母、数字和连字符，最多 20 个字符：$name"
+  [ "$name" != default ] || fail "default 是默认实例的名字，请换一个"
+  dir="$INSTANCES_DIR/$name"
+  [ ! -e "$dir" ] || fail "实例 $name 已经存在：$dir"
+
+  base_env=".env"; [ -f "$base_env" ] || base_env=".env.example"
+  base_sb="proxy/sing-box.json"; [ -f "$base_sb" ] || base_sb="proxy/sing-box.json.example"
+  mkdir -p "$dir" || fail "无法创建 $dir"
+  cp "$base_env" "$dir/.env"
+  cp "$base_sb" "$dir/sing-box.json"
+  chmod 600 "$dir/.env"
+
+  instance_use "$name" || fail "实例配置创建失败"
+  port="$(free_port)"
+  set_env DESKTOP_PORT "$port"
+  set_env BOX_HOSTNAME "$(gen_hostname)"
+  set_env DATA_VOLUME "desktop-${name}_config"
+  set_env SINGBOX_CONFIG "./$dir/sing-box.json"
+  set_env DATA_DIR ""      # 数据放在这套自己的 Docker 数据卷里
+
+  cur="$(sed -nE 's/.*"server_port": ([0-9]+).*/\1/p' "$dir/sing-box.json" | head -n1)"
+  echo
+  echo "【实例 $name 的上游代理端口】"
+  echo "  这套桌面的全部流量会经这个宿主机 SOCKS5 端口出去。不同实例可以用不同的端口（不同的出口）。"
+  read -r -p "  请输入端口（直接回车沿用 ${cur:-7890}）：" ans
+  ans="${ans:-${cur:-7890}}"
+  [[ "$ans" =~ ^[0-9]+$ ]] || fail "端口必须是数字：$ans"
+  sed -i '' -E "s/\"server_port\": [0-9]+/\"server_port\": ${ans}/" "$dir/sing-box.json"
+  set_env PROXY_URL "http://host.docker.internal:${ans}"
+
+  echo
+  echo "  已创建实例 ${name}：端口 ${port}，主机名 $(get_env BOX_HOSTNAME)，数据卷 $(get_env DATA_VOLUME)"
+  echo "  提示：每多开一套，建议在 Docker Desktop 里多分配 4–6 GB 内存，并按需调低 $dir/.env 里的 MEM_LIMIT。"
+}
+
+# ---------- 启动 ----------
+
+ensure_docker() {
+  if ! docker info >/dev/null 2>&1; then
+    echo "正在启动 Docker Desktop..."
+    open -a Docker
+    local _
+    for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done
+  fi
+  docker info >/dev/null 2>&1 || fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试"
+}
+
+# 首次克隆仓库时：从模板生成默认实例的配置，并询问上游代理端口
+first_run_default() {
+  if [ ! -f .env ] && [ -f .env.example ]; then
+    cp .env.example .env
+    chmod 600 .env
+  fi
+  if [ ! -f proxy/sing-box.json ] && [ -f proxy/sing-box.json.example ]; then
+    cp proxy/sing-box.json.example proxy/sing-box.json
+    echo
+    echo "【首次配置：宿主机上游代理端口】"
+    echo "  容器全部流量会通过 sing-box 透明网关转发到宿主机 SOCKS5 全局代理端口。"
+    read -r -p "  请输入宿主机代理端口（直接回车默认 7890）：" PROXY_PORT
+    PROXY_PORT="${PROXY_PORT:-7890}"
+    sed -i '' -E "s/\"server_port\": [0-9]+/\"server_port\": ${PROXY_PORT}/" proxy/sing-box.json
+    sed -i '' -E "s|^PROXY_URL=.*|PROXY_URL=http://host.docker.internal:${PROXY_PORT}|" .env
+    echo "  已写入上游代理端口：${PROXY_PORT}"
+  fi
+}
+
+# Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层（对所有实例生效）
+apply_dmi_override() {
+  local img
+  rm -f compose.override.yaml
+  img="$(get_env DESKTOP_IMAGE)"; img="${img:-claudebox-desktop:latest}"
+  if docker run --rm --entrypoint test "$img" -d /sys/devices/virtual/dmi/id 2>/dev/null; then
+    cp compose.dmi.yaml compose.override.yaml
+  fi
+}
+
+start_instance() {
+  local port _
+  instance_use "$1" || fail "没有这个实例：$1"
+  echo
+  echo "======== 实例 $INSTANCE ========"
+  setup_dirs
+  ensure_identity
+  echo "检查镜像更新..."
+  dc pull --ignore-buildable -q 2>/dev/null || true
+  dc build -q || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+  apply_dmi_override
+  docker volume create "$(get_env DATA_VOLUME)" >/dev/null 2>&1 || true
+  dc up -d || fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+  port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
+  echo "等待桌面就绪..."
+  for _ in $(seq 1 60); do curl -s -o /dev/null "http://127.0.0.1:$port" && break; sleep 2; done
+  if [ "${NO_BROWSER:-0}" != 1 ]; then
+    if [ -d "/Applications/Google Chrome.app" ]; then open -na "Google Chrome" --args "--app=http://127.0.0.1:$port"
+    else open "http://127.0.0.1:$port"; fi
+  fi
+  echo "实例 $INSTANCE 已启动：http://127.0.0.1:$port"
+}

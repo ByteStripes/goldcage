@@ -17,7 +17,7 @@ ClaudeBox 是一个面向开发者的**极致纯净隔离桌面 + 物理宿主�
 | **空间与内存占用** | 动辄占用 30–60 GB 磁盘，且常驻切走大块内存 | 镜像仅 ~5.7 GB，CPU/内存按需动态占用，空闲极低，数据卷 `external: true` 防误删 |
 | **算力与硬件性能** | 受限于虚拟化层，编译、渲染、本地工具严重缩水 | 通过内置 `hostrun` + 目录映射（`/workspace/*`、`/skills`），重活直接交给物理机 100% 满血跑 |
 | **网络与 DNS 防泄漏** | 依赖手工设代理，易遗漏裸 TCP/UDP/DNS 或分流直连 | 独立 `sing-box` TUN 透明网关接管全流量与远端 DoH，无明文代理变量，**宿主机断代理自动硬断流（Kill-Switch）** |
-| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、错误时区 | 锁死 `America/Los_Angeles` / `en_US.UTF-8`、无输入法进程、Chrome 策略锁纯英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、独立随机 `machine-id` |
+| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、错误时区 | 锁死 `America/Los_Angeles` / `en_US.UTF-8`、无输入法进程、Chrome 策略锁纯英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
 | **开箱即用与维护** | 手工装桌面版、CLI、插件，升级繁琐 | 预装 Claude Desktop + Claude Code + Claude Duet + Chrome 官方插件，一键 `Update Claude` 全家桶同步升级 |
 
 ## 特性一览
@@ -35,7 +35,9 @@ ClaudeBox 是一个面向开发者的**极致纯净隔离桌面 + 物理宿主�
   - `desktop` 容器本身无 `NET_ADMIN` / `SYS_ADMIN` / `SYS_TIME` 权限，即便容器内使用 `sudo` 也无法改路由、绕过代理或篡改系统时钟
 - **环境与显示优化**
   - 默认固定美国洛杉矶时区与美区英文环境（`America/Los_Angeles` / `en_US.UTF-8`）
-  - 每次安装独立生成持久化随机 `machine-id`
+  - 每台安装首次启动时随机生成主机名、硬件身份（厂商、型号、序列号、UUID）和 `machine-id`：取值像真实的商用电脑，存在数据卷里不再变化，不同安装之间互不相同
+  - 桌面会话启动前清掉容器配置用的环境变量，桌面里的程序看到的是普通桌面的环境
+- **一机多开**：同一台电脑可以同时运行多套，每套有独立的端口、数据卷（可以各登录一个账号）、主机名、硬件身份和上游代理，见下文"一机多开"
   - 针对 macOS Retina 屏与本机回环优化：原生 2x HiDPI 物理像素（`BOX_SCALE=2`，1080p 屏可改为 `1`）+ 浏览器原生光标 + 多线程 x264 4:4:4 编码 `60fps`（滚动帧间压缩更跟手）
 
 ---
@@ -113,13 +115,15 @@ cp proxy/sing-box.json.example proxy/sing-box.json
 
 ### 3. 构建并启动
 
+手动部署时，先在 `.env` 里给 `BOX_HOSTNAME` 填一个像真实电脑的名字（例如 `maya-desktop`，不要用别人也会用的固定值）。双击 `mac/start.command` 会自动生成。
+
 ```bash
-docker volume create claudebox-home   # 仅首次需要；已设为 external 卷，防误删
-# 未在 .env 里设置共享目录时，compose 会挂载下面这些空目录（macOS 手动部署时先建好；双击 start.command 会自动创建）
-mkdir -p /Users/Shared/claudebox-empty/{skills,Desktop,Downloads,code}
+docker volume create desktop_config   # 数据卷，名字与 .env 的 DATA_VOLUME 一致；仅首次需要
 docker compose build
 docker compose up -d
 ```
+
+硬件身份和 machine-id 在容器首次启动时自动生成，不用手动设置。
 
 > 手动部署不会自动启用 DMI 覆盖层。Docker Desktop for Mac 的虚拟机没有 DMI，不需要它；其他环境可以照 `mac/start.command` 里的检测逻辑，把 `compose.dmi.yaml` 复制为 `compose.override.yaml`。
 
@@ -139,12 +143,38 @@ http://127.0.0.1:3000
 
 | 操作 | 桌面内操作 | Mac 脚本 | Windows 脚本 | 命令行 |
 |---|---|---|---|---|
-| 启动桌面 | — | 双击 `mac/start.command` | 双击 `windows\start.bat` | `docker compose up -d` |
-| 停止桌面 | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
+| 启动桌面（有多套时会让你选一套或全部） | — | 双击 `mac/start.command` | 双击 `windows\start.bat` | `docker compose up -d` |
+| 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
+| **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
 | **一键升级 Claude 全家桶** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
 | 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
 | 修改共享 / 数据目录 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
 | 改了 `desktop/` 后重建桌面（先自动备份数据卷到 `~/claudebox-backups/`，失败自动回滚） | — | 双击 `mac/rebuild.command`（加 `--check` 只检查） | — | — |
+
+Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command work`、`mac/rebuild.command --check work`。命令行方式操作某一套时，加上项目名和它的 env 文件：`docker compose -p claudebox-work --env-file instances/work/.env <命令>`。
+
+---
+
+## 一机多开（多个账号）
+
+同一台电脑可以同时运行多套 ClaudeBox。每套互相独立：
+- **数据卷**：登录状态、Chrome 资料、Claude Code 各存各的，可以各登录一个账号；
+- **端口**：默认实例用 3000，新实例从 3100 起自动分配，浏览器里分别打开；
+- **身份**：主机名、硬件身份、machine-id 各自随机生成；
+- **上游代理**：每套有自己的 `sing-box.json`，可以指向宿主机上不同的 SOCKS5 端口。
+
+**新建**：双击 `mac/new-instance.command`，输入名字（例如 `work`），再确认这套用哪个代理端口，它会生成 `instances/work/` 下的配置并启动。新实例沿用默认实例的共享目录、缩放和内存设置，需要不同的值时编辑 `instances/work/.env`。
+
+**内存**：每套空闲时约占 1–2 GB，打开 Claude 和 Chrome 后会更多。每多开一套，建议在 Docker Desktop 里多分配 4–6 GB，并按需调低各套 `.env` 里的 `MEM_LIMIT`。
+
+**删除一套**（会永久删除这套的登录状态等数据，先确认不再需要）：
+```bash
+docker compose -p claudebox-work --env-file instances/work/.env down
+docker volume rm desktop-work_config
+rm -r instances/work
+```
+
+Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式。每个账号都需要遵守 Anthropic 的使用条款。
 
 ---
 
@@ -177,10 +207,10 @@ http://127.0.0.1:3000
 
 - **持久化运行与关键数据防误删**：
   - `net` 与 `desktop` 均已配置 `restart: unless-stopped`，配合 Docker Desktop 开机自启，电脑重启后容器会自动拉起。
-  - `claudebox-home` 数据卷（含所有登录态、Chrome 资料、Claude Code、SSH 密钥与 `machine-id`）已在 `compose.yaml` 设为 `external: true`，即使误执行 `docker compose down -v` **也不会删除该卷**。
-  - 如需备份数据卷到本机压缩包：
+  - 数据卷（名字见 `.env` 的 `DATA_VOLUME`，含所有登录态、Chrome 资料、Claude Code、SSH 密钥、身份文件）已在 `compose.yaml` 设为 `external: true`，即使误执行 `docker compose down -v` **也不会删除该卷**。旧版本安装没有设置 `DATA_VOLUME` 时，沿用原来的 `claudebox-home`。
+  - 如需备份数据卷到本机压缩包（把 `desktop_config` 换成你的卷名），或者直接用 `mac/rebuild.command`，它会先自动备份：
     ```bash
-    docker run --rm -v claudebox-home:/src:ro -v "$PWD":/bak alpine tar czf /bak/claudebox-home-backup.tar.gz -C /src .
+    docker run --rm -v desktop_config:/src:ro -v "$PWD":/bak alpine tar czf /bak/desktop_config-backup.tar.gz -C /src .
     ```
 - **宿主机代理中断不会泄露 IP（Kill-Switch）**：`proxy/sing-box.json` 仅配置 `upstream-proxy` 出站且无 `direct` 回退；宿主机代理断开时容器会直接断网，待代理恢复后自动恢复连通。
 - **切换网络时会短暂断网**：插拔网线、换 Wi‑Fi 时，部分代理软件（例如 Karing）会重启代理核心，容器会因此断网一两分钟，正在进行的 Claude 请求需要重发。网关已开启 DNS 乐观缓存，能让代理恢复后立即连通。修改 `proxy/sing-box.json` 后，用 `docker kill -s HUP claudebox-net-1` 热加载，不要重启 `net` 容器（会把桌面一起断网）。详见 [docs/architecture.md](docs/architecture.md)。

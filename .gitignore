@@ -3,6 +3,7 @@
 .env.local
 proxy/sing-box.json
 compose.override.yaml
+instances/
 
 # 内部交接与备份文件
 HANDOFF.md

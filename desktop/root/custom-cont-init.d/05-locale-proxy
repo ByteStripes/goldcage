@@ -10,13 +10,14 @@ EOF
 chmod 444 /etc/timezone /etc/default/locale
 
 # 2. 写入全局环境（全流量由 net/sing-box TUN 透明接管，不暴露明文 HTTP_PROXY 环境变量）
-cat > /etc/profile.d/99-claudebox-env.sh <<'EOF'
+rm -f /etc/profile.d/99-claudebox-env.sh   # 旧版本的文件名
+cat > /etc/profile.d/99-locale.sh <<'EOF'
 export TZ="America/Los_Angeles"
 export LANG="en_US.UTF-8"
 export LC_ALL="en_US.UTF-8"
 export LANGUAGE="en_US:en"
 EOF
-chmod 644 /etc/profile.d/99-claudebox-env.sh
+chmod 644 /etc/profile.d/99-locale.sh
 
 cat > /etc/environment <<'EOF'
 TZ="America/Los_Angeles"
@@ -29,4 +30,4 @@ chmod 644 /etc/environment
 # 清理旧的 apt 代理配置（流量已由 TUN 透明转发）
 rm -f /etc/apt/apt.conf.d/99proxy
 
-echo "[ClaudeBox] 已锁定美国洛杉矶时区/语言 (America/Los_Angeles / en_US.UTF-8)，网络由透明代理网关接管"
+echo "[init] 已锁定美国洛杉矶时区/语言 (America/Los_Angeles / en_US.UTF-8)，网络由透明代理网关接管"

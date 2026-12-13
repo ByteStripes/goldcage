@@ -272,13 +272,14 @@ const apps=[
  ["Chrome 与 Claude in Chrome","托管策略自动安装官方插件，锁定英文界面，禁止同步偏好设置。"],
  ["Claude Duet","桌面上的独立网页应用入口。"],
  ["一键升级","桌面图标 Update Claude 或终端里的 box-update，同时检查桌面版、命令行版、Chrome 和插件；后台每天自动检查一次。"],
- ["中文输入","中文用你电脑上的输入法打；内置 keysync 模块，减少远程桌面的错字和丢字。"]
+ ["中文输入","中文用你电脑上的输入法打；内置 keysync 模块，减少远程桌面的错字和丢字。"],
+ ["一机多开","双击 new-instance 新建一套：独立的端口、数据卷和身份，可以各登录一个账号，各走各的代理端口。"]
 ];
 document.getElementById("apps").innerHTML=apps.map(([t,d])=>`<div class="app"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 
 const layers=[
  ["网络",["全部流量走 sing-box TUN，再经宿主机 SOCKS5 代理出去","DNS 被劫持到经代理的 DoH，只查 IPv4","没有直连出口，代理一断就断网","Chrome 的 WebRTC 只走代理"]],
- ["环境",["固定洛杉矶时区和 en_US.UTF-8","Chrome 托管策略锁定英文","每台安装随机生成并保存 machine-id","看不到 Wi‑Fi、蓝牙和真机 DMI"]],
+ ["环境",["固定洛杉矶时区和 en_US.UTF-8","Chrome 托管策略锁定英文","每台随机生成主机名、硬件身份和 machine-id，像真实商用电脑","桌面程序看不到容器配置的环境变量","看不到 Wi‑Fi、蓝牙和真机 DMI"]],
  ["权限",["不是特权容器，不挂 docker.sock","容器里 sudo 成 root 也只有 Docker 默认的 14 项能力","改不了路由、系统时钟，卸不掉伪造的硬件信息"]],
  ["数据",["登录状态、Chrome 资料、Claude Code 存在 external 数据卷","docker compose down -v 也删不掉","rebuild 脚本重建前自动备份，失败自动回滚"]]
 ];
@@ -287,7 +288,7 @@ document.getElementById("layers").innerHTML=layers.map(([t,l])=>`<div><h3>${esc(
 const steps=[
  ["复制配置模板","在项目目录里生成本机配置。这两个文件已被 .gitignore 排除，不会被提交。","cp .env.example .env\ncp proxy/sing-box.json.example proxy/sing-box.json"],
  ["填上代理端口","把 proxy/sing-box.json 里 outbounds 的 server_port，和 .env 里 PROXY_URL 的端口，都改成你本机代理的 SOCKS5 端口。",'"server": "host.docker.internal",\n"server_port": 7890'],
- ["建数据卷，构建并启动","数据卷只需建一次。共享目录没在 .env 里设置时，会挂载下面这些空目录。","docker volume create claudebox-home\nmkdir -p /Users/Shared/claudebox-empty/{skills,Desktop,Downloads,code}\ndocker compose build\ndocker compose up -d"],
+ ["建数据卷，构建并启动","先在 .env 里给 BOX_HOSTNAME 填一个像真实电脑的名字（双击 start.command 会自动生成）。数据卷名与 .env 的 DATA_VOLUME 一致，只需建一次。","docker volume create desktop_config\ndocker compose build\ndocker compose up -d"],
  ["打开桌面","用 Chrome 或 Edge 打开，登录 Claude 桌面版、Claude Code 和 Chrome 即可。在桌面终端里运行 box-check 做一次自检。","http://127.0.0.1:3000"]
 ];
 document.getElementById("steps").innerHTML=steps.map(([t,d,c])=>`<li><div><h3>${esc(t)}</h3><p>${esc(d)}</p><div class="code"><pre><code>${esc(c)}</code></pre><button type="button">复制</button></div></div></li>`).join("");

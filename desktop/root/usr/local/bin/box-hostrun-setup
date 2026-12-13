@@ -93,10 +93,24 @@ add_map_if_missing() {
   done
   MAPS+=( "${vm_p}=${host_p}" )
 }
-add_map_if_missing "/skills" "${HOST_SKILLS_DIR:-}"
-add_map_if_missing "/workspace/Desktop" "${HOST_DESKTOP_DIR:-}"
-add_map_if_missing "/workspace/Downloads" "${HOST_DOWNLOADS_DIR:-}"
-add_map_if_missing "/workspace/code" "${HOST_CODE_DIR:-}"
+# 宿主机路径从挂载信息推算（不再通过环境变量传入，避免宿主机路径出现在每个程序的环境里）。
+# mountinfo 第 4 列是挂载源内部的路径；Docker Desktop for Mac 的挂载源形如 /run/host_mark/Users，
+# 对应宿主机的 /Users。旧版本的 HOST_*_DIR 环境变量如果还在，优先使用。
+host_path_of() {
+  local vm_p="$1" line root src
+  line="$(awk -v mp="$vm_p" '$5 == mp { print; exit }' /proc/self/mountinfo)"
+  [ -n "$line" ] || return 0
+  root="$(printf '%s\n' "$line" | awk '{ print $4 }')"
+  src="$(printf '%s\n' "$line" | awk '{ for (i = 1; i <= NF; i++) if ($i == "-") { print $(i + 2); exit } }')"
+  case "$src" in
+    /run/host_mark/*) printf '/%s%s' "${src#/run/host_mark/}" "$root" ;;
+    *) case "$root" in /docker/*) ;; *) printf '%s' "$root" ;; esac ;;   # Docker 命名卷（空占位）不是宿主机目录
+  esac
+}
+add_map_if_missing "/skills" "${HOST_SKILLS_DIR:-$(host_path_of /skills)}"
+add_map_if_missing "/workspace/Desktop" "${HOST_DESKTOP_DIR:-$(host_path_of /workspace/Desktop)}"
+add_map_if_missing "/workspace/Downloads" "${HOST_DOWNLOADS_DIR:-$(host_path_of /workspace/Downloads)}"
+add_map_if_missing "/workspace/code" "${HOST_CODE_DIR:-$(host_path_of /workspace/code)}"
 
 if [ -z "$HOST_USER" ]; then
   if [ -t 0 ]; then

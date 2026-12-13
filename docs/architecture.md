@@ -23,7 +23,7 @@
      └─ desktop 容器（claudebox-desktop，本仓库构建）
           network_mode: service:net（共用 net 的网络，自己没有网卡，也没有网络权限）
           Selkies → Xvfb :1 → XFCE → Claude 桌面版 / Chrome / Claude Code
-          /config                          ← 数据卷 claudebox-home
+          /config                          ← 数据卷（DATA_VOLUME，每套一个）
           /skills、/workspace/{Desktop,Downloads,code} ← 宿主机目录（可选，可读写）
 ```
 
@@ -34,7 +34,7 @@
 | `ghcr.io/sagernet/sing-box` | 直接拉取 | `net` 容器：TUN 透明代理网关 |
 | `lscr.io/linuxserver/webtop:debian-xfce` | 直接拉取 | 底座：Debian + XFCE + Selkies，只用来构建，不直接运行 |
 | `claudebox-desktop` | `desktop/Dockerfile` 本地构建 | `desktop` 容器：在底座上加装 Claude 桌面版、Chrome、字体、脚本、keysync |
-| `claudebox-home` 数据卷 | `docker volume create` | 挂在 `/config`：登录状态、Chrome 资料、Claude Code、SSH 密钥、machine-id |
+| 数据卷（`DATA_VOLUME`，新安装默认 `desktop_config`） | `docker volume create` | 挂在 `/config`：登录状态、Chrome 资料、Claude Code、SSH 密钥、身份文件（`.machine-id`、`.identity`） |
 | `proxy/sing-box.json` | 由 `.example` 复制 | 网关配置：上游代理端口、DNS、路由 |
 | `.env` | 由 `.env.example` 复制 | 端口、内存上限、缩放倍率、共享目录、伪造机器信息 |
 
@@ -80,14 +80,25 @@
 |---|---|---|
 | 时区 / 语言 | 固定 `America/Los_Angeles`、`en_US.UTF-8`，写进 `/etc/timezone`、`/etc/default/locale`（只读）和 `/etc/environment` | `compose.yaml`、`Dockerfile`、`05-locale-proxy` |
 | machine-id | 每台安装首次启动随机生成，存为 `/config/.machine-id`，每次启动复制到 `/etc/machine-id` | `10-identity` |
-| 主机名 | `BOX_HOSTNAME`（默认 `debian-desktop`） | `compose.yaml` |
-| DMI 硬件信息 | 只有 Docker 虚拟机提供 DMI 时才用到：启动脚本检测到后，启用 `compose.dmi.yaml`，用 tmpfs 盖住 `/sys/devices/virtual/dmi/id` 并写入 `.env` 里的伪造值。Docker Desktop for Mac 的虚拟机没有 DMI，这一层不起作用 | `compose.dmi.yaml`、`10-identity` |
+| 主机名 | 启动脚本首次运行时随机生成（常见英文名加常见后缀，例如 `maya-desktop`），写进 env 文件的 `BOX_HOSTNAME`，之后不再变。容器没有改主机名的权限，所以必须在宿主机上、容器创建前定下来 | `mac/lib-instance.sh`、`compose.yaml` |
+| 硬件身份 | 容器首次启动时，从常见商用机型（Dell OptiPlex、联想 ThinkCentre、惠普 EliteDesk / ProDesk、华硕 PN 等）里随机选一款，按该厂商真实的格式生成序列号，UUID 随机，存进 `/config/.identity`（仅 root 可读），之后每次启动沿用 | `10-identity` |
+| DMI 覆盖 | 只有 Docker 虚拟机提供 DMI 时才用到：启动脚本检测到后启用 `compose.dmi.yaml`，用 tmpfs 盖住 `/sys/devices/virtual/dmi/id`，写入上面那套硬件身份。Docker Desktop for Mac 的虚拟机没有 DMI，这一层不起作用 | `compose.dmi.yaml`、`10-identity` |
+| 会话环境变量 | 桌面会话启动前，清掉容器配置、Selkies 画面参数和底座内部变量（`SELKIES_*`、`TITLE`、`LSIO_*`、`S6_*` 等），并从 PATH 去掉底座内部目录。身份信息和宿主机路径根本不再通过环境变量传进容器 | `desktop/root/defaults/startwm.sh` |
+| 卷名与占位目录 | 卷名会出现在 `/proc/self/mountinfo` 里，新安装用通用名字；未设置的共享目录挂空的命名卷（`scratch-*`），不挂宿主机路径 | `compose.yaml` |
+| 网页标题 | `UI_TITLE`（默认 `Desktop`）。它也会出现在 Selkies 进程的环境里，所以默认不用项目名 | `compose.yaml` |
 | 硬件可见性 | 容器看到的是 Docker 虚拟机：CPU 没有型号，核数和内存是虚拟机分配的；没有 Wi‑Fi、蓝牙设备 | Docker Desktop |
 | Chrome 语言与同步 | 托管策略：`ApplicationLocaleValue=en-US`、`ForcedLanguages`、`SpellcheckLanguage`，禁止同步 `preferences` | `desktop/root/etc/opt/chrome/policies/managed/` |
 | Chrome 首选语言 | 每次启动把 `Preferences` 里的 `accept_languages` 改回 `en-US,en`，并清掉同步带进来的中文项 | `30-user-setup` |
 | 输入法 | 容器里不运行任何输入法进程（fcitx5 已安装，但默认不启动）。中文由宿主机的输入法组字，经 Selkies 送进来 | `30-user-setup`、第 7 节 |
 
-`box-check`（在容器里以 root 运行）会把以上各项逐一查一遍：DMI、网卡与 MAC、硬件设备、挂载路径里有没有真实用户名、权限、时间与地区、网络与代理连通。
+**为什么这样随机。** 代码一开源，所有人都知道默认值和生成规则。所以要求是三条：
+- **每台都不一样**：不能所有安装共用一套固定值，那样等于给所有用户打了同一个标签；
+- **每个值都像真的**：不用 `box-3f9a` 这类一眼可识别的格式，取值范围要足够大，不能窄到让范围本身成为特征；
+- **同一台永远不变**：每次启动都换反而可疑，还会被当成新设备。
+
+旧安装的 env 文件里如果写的是明确的值，保持不变；如果还是旧版本的固定默认值（例如主机名 `debian-desktop`），下次启动时会换成随机生成的值。
+
+`box-check`（在容器里以 root 运行）会把以上各项逐一查一遍：DMI、网卡与 MAC、硬件设备、挂载路径里有没有真实用户名、权限、时间与地区、网络与代理连通。第 8 部分"身份与特征"会检查主机名、硬件身份、卷名、网页标题、会话环境变量，以及有没有带项目名的文件，发现开源后人人都知道的默认值时直接报警。
 
 ## 5. 权限层
 
@@ -151,13 +162,15 @@ ClaudeBox 防的是：Claude 和它打开的网页通过常见途径读到宿主
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
 7. **每次容器启动都会同步执行一次 apt 升级**（`20-update`），网络慢时桌面出来得慢；升级装在容器层里，重建容器后会再升级一次。
-8. **Windows 脚本没有在真机上测过。** macOS（Apple 芯片）是主要测试平台。
+8. **Windows 脚本没有在真机上测过。** macOS（Apple 芯片）是主要测试平台。Windows 脚本只管理默认实例，多开请用命令行。
+9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 ClaudeBox。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
+10. **旧安装的数据卷名还是 `claudebox-home`**，会出现在挂载信息里。想改名需要迁移数据：停止这套 → 新建一个通用名字的卷并把数据复制过去 → 在 env 文件里设置 `DATA_VOLUME` → 启动。`box-check` 会对此报警。
 
 ## 11. 启动与运维流程
 
 **容器启动顺序**（linuxserver 的 s6 初始化）：
 1. `05-locale-proxy`：锁定时区和语言；
-2. `10-identity`：生成或恢复 machine-id，必要时写入伪造 DMI；
+2. `10-identity`：生成或恢复 machine-id 和硬件身份（`/config/.identity`），有 DMI 时写入覆盖层；
 3. `20-update`：升级 Claude 桌面版、Chrome、Claude Code 和插件策略；
 4. `30-user-setup`：配置 sudo，首次安装 Claude Code，生成启动器、自启动项和 HiDPI 设置，修正 Chrome 语言；
 5. 后台服务 `box-autoupdate`：每 24 小时运行一次 `box-update`；
@@ -167,11 +180,32 @@ ClaudeBox 防的是：Claude 和它打开的网页通过常见途径读到宿主
 
 | 脚本 | 作用 |
 |---|---|
-| `start` | 首次运行时从模板生成 `.env` 和 `sing-box.json`，并询问代理端口和数据目录 → 必要时启动 Docker Desktop → 构建镜像 → 检测 DMI → `docker compose up -d` → 打开浏览器 |
-| `stop` | `docker compose stop`，数据保留 |
+| `start` | 首次运行时从模板生成 `.env` 和 `sing-box.json`，并询问代理端口和数据目录 → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 构建镜像 → 检测 DMI → `docker compose up -d` → 打开浏览器 |
+| `new-instance`（仅 Mac） | 新建一套：生成 `instances/<名字>/` 下的 env 和 sing-box 配置（新端口、随机主机名、独立数据卷、可选不同的代理端口）→ 启动 |
+| `stop` | `docker compose stop`，数据保留；有多套时可以选一套或全部 |
 | `update` | 在容器里运行 `box-update` |
 | `check` | 在容器里运行 `box-check` |
 | `config` | 重新设置数据目录并重启 |
 | `rebuild`（仅 Mac） | 给当前镜像打回滚标签 → 构建 → 停止桌面 → 把数据卷备份到 `~/claudebox-backups/` → 重建 → 自检，失败自动回滚。`--check` 只检查 |
 
+Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command work`；`rebuild` 还接受 `--check`。
+
 **数据持久化**：除 `/config` 数据卷和挂载的宿主机目录外，容器里的改动在重建后都会丢失。数据卷设为 `external: true`，`docker compose down -v` 也删不掉它。
+
+## 12. 一机多开
+
+同一份 `compose.yaml` 可以起多套，每套是一个独立的 compose 项目：
+
+| | 默认实例 | 其他实例（例如 `work`） |
+|---|---|---|
+| 配置 | 根目录 `.env`、`proxy/sing-box.json` | `instances/work/.env`、`instances/work/sing-box.json` |
+| compose 项目名 | `claudebox` | `claudebox-work` |
+| 端口 | `DESKTOP_PORT`，默认 3000 | 从 3100 起自动分配 |
+| 数据卷 | `DATA_VOLUME`（旧安装为 `claudebox-home`） | `desktop-work_config` |
+| 主机名、硬件身份、machine-id | 各自随机生成 | 各自随机生成 |
+
+- 镜像是共用的，只构建一次。
+- `instances/` 已被 `.gitignore` 排除。
+- 每套的 sing-box 配置可以指向宿主机上不同的 SOCKS5 端口。
+- DMI 覆盖层（`compose.override.yaml`）对所有实例一起生效。
+- 命令行操作某一套时，带上项目名和 env 文件：`docker compose -p claudebox-work --env-file instances/work/.env up -d`。
