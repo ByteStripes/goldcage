@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClaudeBox</title>
+<meta name="claude:search" content="ClaudeBox 项目主页：一个在 Docker 里运行、预装 Claude 桌面版、Claude Code 和 Chrome 的隔离 Linux 桌面。页面介绍它装了什么、各层怎么隔离、可选的 hostrun 宿主机通道、快速部署步骤和已知限制。酒红底色配黄铜金，头图是关在金丝鸟笼里的橙发角色。类似开源软件的落地页。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome；全部流量经宿主机代理，代理断开即断网。源码公开，非商用许可。">
+<meta property="og:title" content="ClaudeBox">
+<meta property="og:description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome；全部流量经宿主机代理，代理断开即断网。">
+<meta property="og:image" content="https://jidouqie.github.io/claudebox/assets/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#24060e;--band:#33091a;--velvet:#4c0e20;--gold:#d6aa52;--gold2:#f2d592;--ord:#ff7a2a;--ink:#f7ebdf;--mute:#cdb3a6;--line:rgba(214,170,82,.28);--serif:"Noto Serif SC","Songti SC","STSong",serif;--sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 var(--sans);overflow-x:clip}
+img{max-width:100%;display:block}
+a{color:var(--gold2)}
+h1,h2,h3{font-family:var(--serif);font-weight:700;line-height:1.15;margin:0}
+h2{font-size:clamp(28px,4vw,42px);color:var(--ink)}
+h3{font-size:19px;color:var(--gold2)}
+p{margin:0}
+code{font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.band{padding-block:clamp(40px,6vw,88px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin-inline:auto}
+.lead{color:var(--mute);max-width:62ch;margin-top:14px}
+
+/* nav */
+nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:20px;padding:10px max(5vw,16px);background:rgba(36,6,14,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav .brand{display:flex;align-items:center;gap:10px;font:700 18px var(--serif);color:var(--ink);text-decoration:none;margin-right:auto}
+nav .brand img{width:34px;height:34px;border-radius:50%}
+nav .links{display:flex;gap:18px;flex-wrap:wrap}
+nav .links a{color:var(--mute);text-decoration:none;font-size:15px}
+nav .links a:hover,nav .links a:focus-visible{color:var(--gold2)}
+@media(max-width:720px){nav .links a.opt{display:none}}
+
+/* hero */
+.hero{position:relative;min-height:min(86vh,820px);display:grid;align-items:center;background:var(--bg);overflow:hidden}
+.hero picture,.hero picture img{position:absolute;inset:0;width:100%;height:100%}
+.hero picture img{object-fit:cover;object-position:72% 40%}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 0%,rgba(36,6,14,.88) 32%,rgba(36,6,14,.15) 62%,transparent 80%),linear-gradient(0deg,var(--bg) 0%,transparent 22%)}
+.hero .copy{position:relative;z-index:1;max-width:560px}
+.hero h1{font-size:clamp(44px,7vw,84px);letter-spacing:.01em;color:var(--ink)}
+.hero .sub{font:600 clamp(20px,2.6vw,28px)/1.35 var(--serif);color:var(--gold2);margin-top:14px}
+.hero .lead{color:var(--ink);opacity:.9}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.btn{display:inline-flex;align-items:center;min-height:46px;padding:0 22px;border-radius:999px;font-weight:700;text-decoration:none;font-size:16px}
+.btn.main{background:var(--ord);color:#2a0a04}
+.btn.ghost{border:1.5px solid var(--gold);color:var(--gold2)}
+.btn:focus-visible,button:focus-visible{outline:3px solid var(--gold2);outline-offset:3px}
+.fine{font-size:13px;color:var(--mute);margin-top:18px}
+.credit{position:absolute;z-index:1;right:max(5vw,16px);bottom:14px;font-size:13px;color:var(--mute);max-width:46ch;text-align:right}
+@media(max-width:760px){
+ .hero{min-height:0;display:block;padding:0}
+ .hero picture{position:relative;display:block;height:58vh;max-height:600px}
+ .hero picture img{object-position:50% 28%}
+ .hero::after{background:linear-gradient(0deg,var(--bg) 0%,transparent 28%);height:58vh;max-height:600px}
+ .hero .copy{margin-top:-28px;padding:0 16px 36px;max-width:none}
+ .credit{position:static;text-align:left;padding:0 16px 24px;max-width:none}
+}
+
+/* figures */
+.figs{background:var(--band);border-block:1px solid var(--line)}
+.figs .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px}
+.fig b{display:block;font:700 clamp(34px,4.6vw,52px)/1 var(--serif);color:var(--gold2)}
+.fig span{display:block;margin-top:10px;color:var(--mute);font-size:15px}
+@media(max-width:860px){.figs .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* apps */
+.apps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:0 40px;margin-top:36px}
+.app{padding:20px 0;border-top:1px solid var(--line)}
+.app p{color:var(--mute);margin-top:6px}
+
+/* architecture diagram */
+.arch{background:var(--velvet)}
+.dia{margin-top:36px;border:1.5px solid var(--gold);border-radius:22px;padding:18px;background:linear-gradient(160deg,#3a0a18,#2a0710)}
+.dia .tag{font-size:13px;color:var(--gold2);font-weight:700}
+.dia .host{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.4fr);gap:18px;margin-top:10px}
+.dia .side{display:grid;gap:10px;align-content:start}
+.chip{border:1px dashed var(--line);border-radius:14px;padding:10px 12px;font-size:14px;color:var(--ink);background:rgba(0,0,0,.18)}
+.chip small{display:block;color:var(--mute);font-size:13px}
+.vm{border:1.5px solid rgba(214,170,82,.6);border-radius:18px;padding:14px;background:rgba(0,0,0,.2)}
+.vm .boxes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:14px;margin-top:10px}
+.ctr{border-radius:14px;padding:14px;background:#4a1020;border:1px solid rgba(242,213,146,.35)}
+.ctr.desk{background:repeating-linear-gradient(90deg,rgba(214,170,82,.16) 0 2px,transparent 2px 26px),#4a1020}
+.ctr h3{font-size:17px}
+.ctr ul{margin:8px 0 0;padding-left:18px;color:var(--ink);font-size:14px}
+.flow{margin-top:16px;display:grid;gap:8px;font-size:14px;color:var(--mute)}
+.flow div::before{content:"→ ";color:var(--ord);font-weight:700}
+@media(max-width:820px){.dia .host,.vm .boxes{grid-template-columns:minmax(0,1fr)}}
+.layers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:28px 40px;margin-top:44px}
+.layers ul{margin:10px 0 0;padding-left:18px;color:var(--mute)}
+.layers li{margin-top:4px}
+
+/* hostrun band */
+.key{position:relative;overflow:hidden;background:var(--bg)}
+.key .bg{position:absolute;inset:0;background:url(assets/banner.jpg) right center/cover no-repeat;opacity:.55}
+.key::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 20%,rgba(36,6,14,.75) 55%,rgba(36,6,14,.3))}
+.key .wrap{position:relative;z-index:1}
+.key .copy{max-width:640px}
+.warn{margin-top:18px;padding:14px 16px;border-left:3px solid var(--ord);background:rgba(255,122,42,.1);border-radius:0 12px 12px 0}
+
+/* quick start */
+.steps{list-style:none;padding:0;margin:36px 0 0;display:grid;gap:26px;counter-reset:s}
+.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:16px}
+.steps li::before{content:counter(s);width:44px;height:44px;border-radius:50%;border:1.5px solid var(--gold);display:grid;place-items:center;font:700 19px var(--serif);color:var(--gold2)}
+.steps p{color:var(--mute);margin-top:4px}
+.code{position:relative;margin-top:10px;background:#160309;border:1px solid var(--line);border-radius:12px}
+.code pre{margin:0;padding:14px 16px;padding-right:82px;overflow-x:auto;color:#f3dcc6}
+.code button{position:absolute;top:8px;right:8px;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--gold);background:transparent;color:var(--gold2);font:500 14px var(--sans);cursor:pointer}
+.mac{margin-top:30px;padding:16px 18px;border:1px solid var(--line);border-radius:14px;color:var(--mute)}
+.mac b{color:var(--ink)}
+
+/* limits */
+.limits{background:var(--band)}
+.lim{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px 40px;margin-top:32px}
+.lim div{padding-top:16px;border-top:1px solid var(--line)}
+.lim p{color:var(--mute);margin-top:6px}
+.more{margin-top:30px}
+
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:14px}
+footer .wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px}
+footer h3{font-size:16px;margin-bottom:6px}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<nav>
+ <a class="brand" href="#top"><img src="assets/avatar.png" alt="" width="34" height="34">ClaudeBox</a>
+ <div class="links">
+  <a class="opt" href="#inside">笼子里有什么</a>
+  <a class="opt" href="#isolation">怎么隔离</a>
+  <a href="#start">快速开始</a>
+  <a class="opt" href="#limits">已知限制</a>
+  <a href="https://github.com/jidouqie/claudebox">GitHub</a>
+ </div>
+</nav>
+
+<header class="hero band" id="top">
+ <picture>
+  <source media="(max-width:760px)" srcset="assets/portrait.jpg">
+  <img src="assets/hero.jpg" alt="关在金色鸟笼里的橙发少女，双手握着笼条，背景是酒红色的幕布" width="2000" height="1125">
+ </picture>
+ <div class="wrap" style="width:100%">
+  <div class="copy">
+   <h1>ClaudeBox</h1>
+   <p class="sub">给 Claude 一只金丝笼</p>
+   <p class="lead">在 Docker 里运行的隔离 Linux 桌面。Claude 桌面版、Claude Code 和 Chrome 都住在笼子里：时区、语言、网络出口固定不变，全部流量经宿主机代理出去，代理一断就断网。你在浏览器里打开 <code>127.0.0.1:3000</code> 就能使用。</p>
+   <div class="cta">
+    <a class="btn main" href="#start">快速开始</a>
+    <a class="btn ghost" href="https://github.com/jidouqie/claudebox">查看源码</a>
+   </div>
+   <p class="fine">源码公开，非商用许可 PolyForm Noncommercial 1.0.0。主要在 macOS（Apple 芯片）上测试。</p>
+  </div>
+ </div>
+ <p class="credit">形象：Claude 大小姐 · 金丝笼，基于 ZipZipPipe「Claude娘」二创，CC BY-NC-SA 4.0</p>
+</header>
+
+<section class="figs band" aria-label="关键数字">
+ <div class="wrap">
+  <div class="fig"><b>1</b><span>个出口：只走宿主机代理，没有直连兜底</span></div>
+  <div class="fig"><b>14</b><span>项能力：容器里 root 的全部权限，没有 NET_ADMIN、SYS_ADMIN</span></div>
+  <div class="fig"><b>0</b><span>个输入法进程，Chrome 锁定英文界面</span></div>
+  <div class="fig"><b>5.7 GB</b><span>桌面镜像，CPU 和内存按需占用</span></div>
+ </div>
+</section>
+
+<section class="band" id="inside">
+ <div class="wrap">
+  <h2>笼子里有什么</h2>
+  <p class="lead">镜像里预装 Claude 全家桶，开箱就能登录使用。登录状态和资料存在独立的数据卷里，重建容器也不会丢。</p>
+  <div class="apps" id="apps"></div>
+ </div>
+</section>
+
+<section class="arch band" id="isolation">
+ <div class="wrap">
+  <h2>笼子怎么关</h2>
+  <p class="lead">两个容器分工：网关容器握着网络，桌面容器没有网卡，也没有改网络的权限。容器看到的只是 Docker 的虚拟机，而不是你的电脑。</p>
+  <div class="dia" role="img" aria-label="架构图：宿主机里运行 Docker Desktop 虚拟机，虚拟机中有 net 网关容器和 desktop 桌面容器">
+   <div class="tag">你的电脑（宿主机）</div>
+   <div class="host">
+    <div class="side">
+     <div class="chip">浏览器<small>打开 127.0.0.1:3000</small></div>
+     <div class="chip">代理软件<small>SOCKS5 端口，例如 7890</small></div>
+     <div class="chip">远程登录 sshd<small>仅开启 hostrun 时使用</small></div>
+    </div>
+    <div class="vm">
+     <div class="tag">Docker Desktop 虚拟机</div>
+     <div class="boxes">
+      <div class="ctr">
+       <h3>net 容器</h3>
+       <ul><li>sing-box TUN 透明网关</li><li>DNS 走 DoH，经代理查询</li><li>只发布 127.0.0.1:3000</li></ul>
+      </div>
+      <div class="ctr desk">
+       <h3>desktop 容器</h3>
+       <ul><li>Selkies 网页桌面 → XFCE</li><li>Claude 桌面版 · Claude Code · Chrome</li><li>/config 数据卷，可选挂载工作目录</li></ul>
+      </div>
+     </div>
+    </div>
+   </div>
+   <div class="flow">
+    <div>桌面里的所有连接 → tun0 → sing-box → 宿主机代理 → 互联网；代理断开时直接断网</div>
+    <div>你在浏览器里的键盘鼠标 → Selkies → 桌面；画面以视频流推回浏览器</div>
+   </div>
+  </div>
+  <div class="layers" id="layers"></div>
+ </div>
+</section>
+
+<section class="key band" id="hostrun">
+ <div class="bg" aria-hidden="true"></div>
+ <div class="wrap">
+  <div class="copy">
+   <h2>钥匙在你手里：hostrun</h2>
+   <p class="lead">默认不开启。开启后，Claude 可以把编译、视频转码、模型推理这类重活交给宿主机执行：容器里的目录会自动换算成宿主机路径，任务跑在宿主机的 tmux 里，中断后也能接回。</p>
+   <p class="lead">运行 <code>box-hostrun-setup --host-user &lt;你的用户名&gt;</code>，把它打印的公钥加进宿主机的 <code>~/.ssh/authorized_keys</code>，再运行一次就接通了。</p>
+   <p class="warn">开启后，容器对宿主机有完整的 shell 权限，Claude 能借此读到真实的硬件和文件。需要更强隔离时，就不要开启；或者在 <code>authorized_keys</code> 里用 <code>restrict,command="…"</code> 把这把钥匙限制成只能运行白名单脚本。</p>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="start">
+ <div class="wrap">
+  <h2>快速开始</h2>
+  <p class="lead">需要 Docker Desktop（建议给它 8 GB 内存）、一个提供 SOCKS5 端口的本机代理软件，以及 Chrome 或 Edge 浏览器。</p>
+  <ol class="steps" id="steps"></ol>
+  <p class="mac"><b>macOS 更省事：</b>双击 <code>mac/start.command</code>。第一次运行时，它会从模板生成配置并询问代理端口，然后构建、启动并打开浏览器。以后日常用 <code>stop</code>、<code>update</code>、<code>check</code>、<code>rebuild</code> 这几个双击脚本即可。</p>
+ </div>
+</section>
+
+<section class="limits band" id="limits">
+ <div class="wrap">
+  <h2>已知限制</h2>
+  <p class="lead">ClaudeBox 防的是 Claude 和它打开的网页通过常见途径读到你电脑的硬件、网络和地区特征。它不是防御恶意代码的沙箱。</p>
+  <div class="lim" id="lim"></div>
+  <p class="more"><a href="https://github.com/jidouqie/claudebox/blob/main/docs/architecture.md">完整的技术架构与安全模型 →</a></p>
+ </div>
+</section>
+
+<footer class="band">
+ <div class="wrap">
+  <div>
+   <h3>许可</h3>
+   <p>ClaudeBox 的代码、脚本和文档采用 <a href="https://github.com/jidouqie/claudebox/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>：可以免费用于个人、学习、研究和非营利用途，禁止商用。Copyright © 2026 jidouqie。</p>
+  </div>
+  <div>
+   <h3>形象素材</h3>
+   <p>「Claude 大小姐 · 金丝笼」由 jidouqie 基于 ZipZipPipe 的「Claude娘」二创，按 CC BY-NC-SA 4.0 授权：使用时注明原作者，仅限非商业用途，再分发沿用同样的授权。</p>
+  </div>
+  <div>
+   <h3>声明</h3>
+   <p>ClaudeBox 是社区项目，与 Anthropic 和 Google 无关。Claude 是 Anthropic 的商标，Chrome 是 Google 的商标。镜像里的第三方软件各自遵循其许可证和服务条款。</p>
+  </div>
+ </div>
+</footer>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const apps=[
+ ["Claude 桌面版","官方 Linux 桌面端，支持 arm64 和 amd64；Code 标签页可以直接用本地模式。"],
+ ["Claude Code","原生命令行版，装在数据卷里自己更新；桌面图标一键带 --chrome 启动。"],
+ ["Chrome 与 Claude in Chrome","托管策略自动安装官方插件，锁定英文界面，禁止同步偏好设置。"],
+ ["Claude Duet","桌面上的独立网页应用入口。"],
+ ["一键升级","桌面图标 Update Claude 或终端里的 box-update，同时检查桌面版、命令行版、Chrome 和插件；后台每天自动检查一次。"],
+ ["中文输入","中文用你电脑上的输入法打；内置 keysync 模块，减少远程桌面的错字和丢字。"]
+];
+document.getElementById("apps").innerHTML=apps.map(([t,d])=>`<div class="app"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
+
+const layers=[
+ ["网络",["全部流量走 sing-box TUN，再经宿主机 SOCKS5 代理出去","DNS 被劫持到经代理的 DoH，只查 IPv4","没有直连出口，代理一断就断网","Chrome 的 WebRTC 只走代理"]],
+ ["环境",["固定洛杉矶时区和 en_US.UTF-8","Chrome 托管策略锁定英文","每台安装随机生成并保存 machine-id","看不到 Wi‑Fi、蓝牙和真机 DMI"]],
+ ["权限",["不是特权容器，不挂 docker.sock","容器里 sudo 成 root 也只有 Docker 默认的 14 项能力","改不了路由、系统时钟，卸不掉伪造的硬件信息"]],
+ ["数据",["登录状态、Chrome 资料、Claude Code 存在 external 数据卷","docker compose down -v 也删不掉","rebuild 脚本重建前自动备份，失败自动回滚"]]
+];
+document.getElementById("layers").innerHTML=layers.map(([t,l])=>`<div><h3>${esc(t)}</h3><ul>${l.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`).join("");
+
+const steps=[
+ ["复制配置模板","在项目目录里生成本机配置。这两个文件已被 .gitignore 排除，不会被提交。","cp .env.example .env\ncp proxy/sing-box.json.example proxy/sing-box.json"],
+ ["填上代理端口","把 proxy/sing-box.json 里 outbounds 的 server_port，和 .env 里 PROXY_URL 的端口，都改成你本机代理的 SOCKS5 端口。",'"server": "host.docker.internal",\n"server_port": 7890'],
+ ["建数据卷，构建并启动","数据卷只需建一次。共享目录没在 .env 里设置时，会挂载下面这些空目录。","docker volume create claudebox-home\nmkdir -p /Users/Shared/claudebox-empty/{skills,Desktop,Downloads,code}\ndocker compose build\ndocker compose up -d"],
+ ["打开桌面","用 Chrome 或 Edge 打开，登录 Claude 桌面版、Claude Code 和 Chrome 即可。在桌面终端里运行 box-check 做一次自检。","http://127.0.0.1:3000"]
+];
+document.getElementById("steps").innerHTML=steps.map(([t,d,c])=>`<li><div><h3>${esc(t)}</h3><p>${esc(d)}</p><div class="code"><pre><code>${esc(c)}</code></pre><button type="button">复制</button></div></div></li>`).join("");
+
+const lim=[
+ ["hostrun 有完整权限","开启后，容器能以你的身份在宿主机上执行任意命令；setup 还会把宿主机用户名和硬件配置写进 Claude 读取的 CLAUDE.md。"],
+ ["网页桌面不需要登录","端口只绑定 127.0.0.1，但本机任何程序都能连上来操控桌面。需要时可设置密码、限制来源、关闭命令通道。"],
+ ["浏览器沙箱是关着的","Chrome 和 Claude 桌面版带 --no-sandbox 运行，网页漏洞可以直接在容器里执行代码。"],
+ ["中文偶尔会丢字","应用主线程卡顿时，Chrome 偶尔会吞掉远程桌面送来的汉字。keysync 消除了错字，丢字只是减少，没有根除。"],
+ ["底座镜像没有固定版本","每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。"],
+ ["Windows 未实测","Windows 脚本还没有在真机上验证过。"]
+];
+document.getElementById("lim").innerHTML=lim.map(([t,d])=>`<div><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
+
+document.addEventListener("click",e=>{
+ const b=e.target.closest(".code button");if(!b)return;
+ const txt=b.parentElement.querySelector("code").textContent;
+ const done=()=>{b.textContent="已复制";setTimeout(()=>b.textContent="复制",1500)};
+ if(navigator.clipboard)navigator.clipboard.writeText(txt).then(done,()=>{b.textContent="复制失败"});
+});
+}
+</script>
+</body>
+</html>

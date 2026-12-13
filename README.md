@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/banner.jpg" alt="关在金色鸟笼里的橙发少女：ClaudeBox 的形象「Claude 大小姐 · 金丝笼」" width="100%"></p>
+
 # ClaudeBox
 
 > **许可：[PolyForm Noncommercial 1.0.0](LICENSE)（非商用）**。可以免费用于个人、学习、研究和非营利用途，**禁止任何商业用途**。详见文末"许可证"一节。
@@ -52,6 +54,8 @@ claudebox/
 ├─ desktop/                     桌面镜像 Dockerfile 与初始化 / 工具脚本
 │  └─ keysync/                  GTK 输入法模块源码（防中文丢字，构建镜像时编译）
 ├─ docs/
+│  ├─ index.html                项目主页（可用 GitHub Pages 发布：Settings → Pages → main 分支的 /docs）
+│  ├─ assets/                   主页和 README 用的形象图（CC BY-NC-SA 4.0，见下文）
 │  ├─ architecture.md           技术架构、隔离做法与已知限制
 │  └─ input-drop.md             中文输入丢字的原因、证据与修复
 ├─ tools/
@@ -221,6 +225,13 @@ Copyright © 2026 [jidouqie](https://github.com/jidouqie)。
 - 任何商业用途。例如：公司或个人用它开展业务、拿它做付费服务或付费产品、把它或修改版出售或打包出售。公司内部用于业务也算商业用途。
 
 需要商用授权，请先通过 GitHub 联系作者 [jidouqie](https://github.com/jidouqie)。以上只是通俗说明，一切以 [LICENSE](LICENSE) 原文为准。
+
+### 形象素材
+
+`docs/assets/` 里的图片是「Claude 大小姐 · 金丝笼」形象，由 jidouqie 基于 B 站画师 ZipZipPipe 的「Claude娘」二创。它们**不适用**上面的 PolyForm 许可证，而是按 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)** 授权：
+- 使用时注明原作者 ZipZipPipe（以及二创作者 jidouqie）；
+- 仅限非商业用途；
+- 修改后再分发，须沿用同样的授权。
 
 ### 第三方软件
 
