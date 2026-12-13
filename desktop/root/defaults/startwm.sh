@@ -8,7 +8,7 @@ for v in $(compgen -e); do
     # 会话需要：Selkies 的会话总线和输入转发（LD_PRELOAD）
     SELKIES_SESSION_BUS|SELKIES_SESSION_ID) ;;
     # 容器配置、Selkies 画面参数、底座内部变量：桌面程序用不到
-    SELKIES_*|BOX_*|HOST_*|TITLE|LSIO_*|S6_*|VIRTUAL_ENV|PUID|PGID|START_DOCKER|DISABLE_DRI3|NVIDIA_*|FAKE_UDEV_LIB)
+    SELKIES_*|BOX_*|HOST_*|TITLE|LICENSE_KEY|LSIO_*|S6_*|VIRTUAL_ENV|PUID|PGID|START_DOCKER|DISABLE_DRI3|NVIDIA_*|FAKE_UDEV_LIB)
       unset "$v" ;;
   esac
 done

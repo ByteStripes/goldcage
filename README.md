@@ -1,18 +1,54 @@
-<p align="center"><img src="docs/assets/banner.jpg" alt="关在金色鸟笼里的橙发少女：ClaudeBox 的形象「Claude 大小姐 · 金丝笼」" width="100%"></p>
+<p align="center">
+  <img src="docs/assets/banner.jpg" alt="GoldCage 的形象：关在金色鸟笼里的橙发少女「Claude 大小姐 · 金丝笼」" width="100%">
+</p>
 
-# ClaudeBox
+<h1 align="center">GoldCage · 金丝笼</h1>
 
-> **许可：[PolyForm Noncommercial 1.0.0](LICENSE)（非商用）**。可以免费用于个人、学习、研究和非营利用途，**禁止任何商业用途**。详见文末"许可证"一节。
+<p align="center">
+  <b>给 Claude 一只金丝笼。</b>在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome。<br>
+  全部流量经宿主机代理，代理一断就断网；每台安装身份随机；一台电脑可以多开。
+</p>
 
-ClaudeBox 是一个面向开发者的**极致纯净隔离桌面 + 物理宿主机满血算力调度**方案：用轻量 Docker 容器（Debian + XFCE + Selkies Web 桌面）隔离出 100% 纯美区、零设备特征暴露的运行环境承载 Claude 全家桶，同时通过 `hostrun` 将重活无缝交回物理宿主机执行。
+<p align="center">
+  <a href="LICENSE"><img alt="许可：PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-b03a2e"></a>
+  <img alt="宿主机：macOS / Windows" src="https://img.shields.io/badge/host-macOS%20%7C%20Windows-5c1022">
+  <img alt="架构：arm64 / amd64" src="https://img.shields.io/badge/arch-arm64%20%7C%20amd64-5c1022">
+  <img alt="运行在 Docker Desktop" src="https://img.shields.io/badge/runs%20on-Docker%20Desktop-c9a24a">
+</p>
 
-> 技术架构、各层隔离的做法和**已知限制**（例如开启 `hostrun` 后容器对宿主机有完整 shell 权限、网页桌面默认不需登录）见 [docs/architecture.md](docs/architecture.md)。部署前请先读第 10 节"安全模型与已知限制"。
+<p align="center">
+  <a href="#快速部署">快速开始</a> ·
+  <a href="docs/architecture.md">技术架构</a> ·
+  <a href="#一机多开多个账号">一机多开</a> ·
+  <a href="docs/architecture.md#10-安全模型与已知限制">已知限制</a> ·
+  <a href="https://jidouqie.github.io/goldcage/">项目主页</a>
+</p>
 
-## 为什么选择 ClaudeBox（对比传统虚拟机）
+> [!IMPORTANT]
+> **本方案免费、源码公开，禁止任何商业用途。** 作者 **jidouqie**，欢迎抖音关注 **「吉豆茄」**。
+> 如果你是花钱买到的，说明你被收费了：请立即找卖家申请退款，再从本仓库免费获取。
 
-传统方案通常把 Claude 塞进 Parallels / VMware / UTM 等完整虚拟机里，但存在三个老大难问题：**磁盘与内存占用极大、无法发挥宿主机真实硬件性能、且容易因手动装中文环境/代理配置疏漏暴露环境特征**。ClaudeBox 从架构上解决了这三点：
+<table>
+<tr>
+<td width="33%" valign="top"><b>开箱即用</b><br>Claude 桌面版、Claude Code、Chrome 和 Claude in Chrome 插件全部预装，桌面上一键升级。</td>
+<td width="33%" valign="top"><b>只走代理</b><br>sing-box TUN 接管全部流量和 DNS，没有直连出口；代理断开就断网，不会退回直连暴露真实 IP。</td>
+<td width="33%" valign="top"><b>环境统一</b><br>洛杉矶时区、美区英文环境，Chrome 锁定英文；容器里看不到真机的 Wi‑Fi、蓝牙和硬件信息。</td>
+</tr>
+<tr>
+<td valign="top"><b>每台身份随机</b><br>主机名、硬件身份、machine-id 首次启动时随机生成，像真实的商用电脑，之后不再变化。</td>
+<td valign="top"><b>一机多开</b><br>每套有独立的端口、数据卷和上游代理，可以各登录一个账号。</td>
+<td valign="top"><b>重活交回宿主机</b><br>可选的 hostrun 把编译、转码等重任务交给宿主机执行，发挥真机性能。</td>
+</tr>
+</table>
 
-| 维度 | 传统虚拟机方案 | ClaudeBox（Docker 隔离大脑 + 宿主机身体） |
+> [!NOTE]
+> GoldCage 防的是 Claude 和它打开的网页通过常见途径读到你电脑的硬件、网络和地区特征，它不是防御恶意代码的沙箱。开启 hostrun 后，容器对宿主机有完整的 shell 权限；网页桌面默认不需要登录。部署前请先读 [已知限制](docs/architecture.md#10-安全模型与已知限制)。
+
+## 为什么选择 GoldCage（对比传统虚拟机）
+
+传统方案通常把 Claude 塞进 Parallels / VMware / UTM 等完整虚拟机里，但存在三个老大难问题：**磁盘与内存占用极大、无法发挥宿主机真实硬件性能、且容易因手动装中文环境/代理配置疏漏暴露环境特征**。GoldCage 从架构上解决了这三点：
+
+| 维度 | 传统虚拟机方案 | GoldCage（Docker 隔离大脑 + 宿主机身体） |
 |---|---|---|
 | **空间与内存占用** | 动辄占用 30–60 GB 磁盘，且常驻切走大块内存 | 镜像仅 ~5.7 GB，CPU/内存按需动态占用，空闲极低，数据卷 `external: true` 防误删 |
 | **算力与硬件性能** | 受限于虚拟化层，编译、渲染、本地工具严重缩水 | 通过内置 `hostrun` + 目录映射（`/workspace/*`、`/skills`），重活直接交给物理机 100% 满血跑 |
@@ -37,15 +73,15 @@ ClaudeBox 是一个面向开发者的**极致纯净隔离桌面 + 物理宿主�
   - 默认固定美国洛杉矶时区与美区英文环境（`America/Los_Angeles` / `en_US.UTF-8`）
   - 每台安装首次启动时随机生成主机名、硬件身份（厂商、型号、序列号、UUID）和 `machine-id`：取值像真实的商用电脑，存在数据卷里不再变化，不同安装之间互不相同
   - 桌面会话启动前清掉容器配置用的环境变量，桌面里的程序看到的是普通桌面的环境
-- **一机多开**：同一台电脑可以同时运行多套，每套有独立的端口、数据卷（可以各登录一个账号）、主机名、硬件身份和上游代理，见下文"一机多开"
   - 针对 macOS Retina 屏与本机回环优化：原生 2x HiDPI 物理像素（`BOX_SCALE=2`，1080p 屏可改为 `1`）+ 浏览器原生光标 + 多线程 x264 4:4:4 编码 `60fps`（滚动帧间压缩更跟手）
+- **一机多开**：同一台电脑可以同时运行多套，每套有独立的端口、数据卷（可以各登录一个账号）、主机名、硬件身份和上游代理，见下文"一机多开"
 
 ---
 
 ## 目录结构
 
 ```text
-claudebox/
+goldcage/
 ├─ compose.yaml                 容器编排（net 透明代理网关 + desktop 桌面）
 ├─ compose.dmi.yaml             DMI 硬件信息伪造覆盖层（按需自动启用）
 ├─ LICENSE                      许可证：PolyForm Noncommercial 1.0.0（禁止商用）
@@ -135,7 +171,7 @@ http://127.0.0.1:3000
 
 > 只能用 `127.0.0.1` 或 `localhost` 打开：网页客户端需要浏览器的安全上下文，换成其他地址的 HTTP 会提示需要 HTTPS。
 >
-> `compose.yaml` 固定了项目名 `claudebox`。同一台电脑上不要在另一个目录再启动一份，否则会替换掉正在运行的那套容器。确实需要并存时，每条 `docker compose` 命令都加 `-p <其他项目名>`，并在 `.env` 里改用不同的 `DESKTOP_PORT`、`DATA_DIR` 和 `DESKTOP_IMAGE`。
+> `compose.yaml` 固定了默认项目名 `goldcage`。同一台电脑上不要在另一个目录再启动一份，否则会替换掉正在运行的那套容器。需要多套并存时，用 `mac/new-instance.command` 或下文"一机多开"的方式。
 
 ---
 
@@ -149,15 +185,15 @@ http://127.0.0.1:3000
 | **一键升级 Claude 全家桶** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
 | 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
 | 修改共享 / 数据目录 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
-| 改了 `desktop/` 后重建桌面（先自动备份数据卷到 `~/claudebox-backups/`，失败自动回滚） | — | 双击 `mac/rebuild.command`（加 `--check` 只检查） | — | — |
+| 改了 `desktop/` 后重建桌面（先自动备份数据卷到 `~/goldcage-backups/`，失败自动回滚） | — | 双击 `mac/rebuild.command`（加 `--check` 只检查） | — | — |
 
-Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command work`、`mac/rebuild.command --check work`。命令行方式操作某一套时，加上项目名和它的 env 文件：`docker compose -p claudebox-work --env-file instances/work/.env <命令>`。
+Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command work`、`mac/rebuild.command --check work`。命令行方式操作某一套时，加上项目名和它的 env 文件：`docker compose -p goldcage-work --env-file instances/work/.env <命令>`。
 
 ---
 
 ## 一机多开（多个账号）
 
-同一台电脑可以同时运行多套 ClaudeBox。每套互相独立：
+同一台电脑可以同时运行多套 GoldCage。每套互相独立：
 - **数据卷**：登录状态、Chrome 资料、Claude Code 各存各的，可以各登录一个账号；
 - **端口**：默认实例用 3000，新实例从 3100 起自动分配，浏览器里分别打开；
 - **身份**：主机名、硬件身份、machine-id 各自随机生成；
@@ -169,7 +205,7 @@ Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command wo
 
 **删除一套**（会永久删除这套的登录状态等数据，先确认不再需要）：
 ```bash
-docker compose -p claudebox-work --env-file instances/work/.env down
+docker compose -p goldcage-work --env-file instances/work/.env down
 docker volume rm desktop-work_config
 rm -r instances/work
 ```
@@ -213,7 +249,7 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
     docker run --rm -v desktop_config:/src:ro -v "$PWD":/bak alpine tar czf /bak/desktop_config-backup.tar.gz -C /src .
     ```
 - **宿主机代理中断不会泄露 IP（Kill-Switch）**：`proxy/sing-box.json` 仅配置 `upstream-proxy` 出站且无 `direct` 回退；宿主机代理断开时容器会直接断网，待代理恢复后自动恢复连通。
-- **切换网络时会短暂断网**：插拔网线、换 Wi‑Fi 时，部分代理软件（例如 Karing）会重启代理核心，容器会因此断网一两分钟，正在进行的 Claude 请求需要重发。网关已开启 DNS 乐观缓存，能让代理恢复后立即连通。修改 `proxy/sing-box.json` 后，用 `docker kill -s HUP claudebox-net-1` 热加载，不要重启 `net` 容器（会把桌面一起断网）。详见 [docs/architecture.md](docs/architecture.md)。
+- **切换网络时会短暂断网**：插拔网线、换 Wi‑Fi 时，部分代理软件（例如 Karing）会重启代理核心，容器会因此断网一两分钟，正在进行的 Claude 请求需要重发。网关已开启 DNS 乐观缓存，能让代理恢复后立即连通。修改 `proxy/sing-box.json` 后，用 `docker kill -s HUP goldcage-net-1` 热加载，不要重启 `net` 容器（会把桌面一起断网）。详见 [docs/architecture.md](docs/architecture.md)。
 - **Skill 映射与创建规范**：
   - 宿主机 skill 库通过 `SKILLS_DIR` 读写挂载到容器 `/skills`，由 `hostrun --sync` 在 `~/.claude/skills/` 内自动建符号链接；**不要直接覆盖挂载 `/config/.claude/skills/`**（会覆盖内置 `claude-vm-hostrun` skill）。
   - 在容器内新建或安装 skill 时，一律放入 `/skills/<名字>/`（对应宿主机 `~/.agents/skills/<名字>/`）并执行 `hostrun --link-skill <名字>`，确保与物理机始终是同一份。
@@ -231,7 +267,7 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 - **内存分配说明**：
   - Docker Desktop 与容器 `MEM_LIMIT` 均为**按需动态分配**（启动时仅占几十 MB～1-2 GB，不会直接吃满）。建议 Docker Desktop 虚拟机内存设 **8 GB**、`.env` 里 `MEM_LIMIT=6g`（留 2 GB 余量防虚拟机 OOM）；彻底退出 Docker Desktop 后内存会 100% 归还宿主机。
 - **macOS `Cmd+W` 快捷键说明**：
-  - macOS 原生菜单栏会优先拦截普通浏览器的 `Cmd+W`。建议点击 Chrome 地址栏「安装」将 `http://127.0.0.1:3000` 装为独立 **`ClaudeBox`** App，然后在 **系统设置 → 键盘 → 键盘快捷键 → App 快捷键** 中，单独给 `ClaudeBox` 把 `关闭窗口`（英文 `Close Window`）改绑为其他组合键（如 `⌃⌥⌘W`）；或在窗口模式下直接使用 **`Ctrl+W`**。
+  - macOS 原生菜单栏会优先拦截普通浏览器的 `Cmd+W`。建议点击 Chrome 地址栏「安装」将 `http://127.0.0.1:3000` 装为独立 **`GoldCage`** App，然后在 **系统设置 → 键盘 → 键盘快捷键 → App 快捷键** 中，单独给 `GoldCage` 把 `关闭窗口`（英文 `Close Window`）改绑为其他组合键（如 `⌃⌥⌘W`）；或在窗口模式下直接使用 **`Ctrl+W`**。
 - **时区与地区**：默认锁定 `America/Los_Angeles` / `en_US.UTF-8`；若使用其他地区代理节点，可按需调整 `compose.yaml`、`desktop/Dockerfile` 与 `desktop/root/custom-cont-init.d/05-locale-proxy`。
 - **容器限制**：
   - Claude Desktop 的 **Cowork**（需 KVM 嵌套虚拟化）在 Docker 容器内不可用，建议直接用桌面里的 **Claude Code** 替代。
@@ -242,7 +278,9 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 
 ## 许可证
 
-Copyright © 2026 [jidouqie](https://github.com/jidouqie)。
+Copyright © 2026 [jidouqie](https://github.com/jidouqie)。作者 jidouqie，欢迎抖音关注「吉豆茄」。
+
+镜像里多处写有署名声明（桌面壁纸、桌面说明文件、终端提示、网页客户端顶部、脚本输出）。二次分发时请保留署名，不要拿来收费。
 
 本项目自己的代码、脚本、配置和文档，按 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 授权（SPDX：`PolyForm-Noncommercial-1.0.0`）。这是"源码公开、禁止商用"的许可证，不属于 OSI 定义的开源许可证。
 
@@ -265,7 +303,7 @@ Copyright © 2026 [jidouqie](https://github.com/jidouqie)。
 
 ### 第三方软件
 
-本仓库只包含 ClaudeBox 自己的脚本、配置和文档，不包含任何第三方程序。构建镜像时，会从各自的官方来源下载并安装下列软件。它们各自遵循自己的许可证或服务条款，不受本项目许可证约束，也不因本项目而获得额外授权：
+本仓库只包含 GoldCage 自己的脚本、配置和文档，不包含任何第三方程序。构建镜像时，会从各自的官方来源下载并安装下列软件。它们各自遵循自己的许可证或服务条款，不受本项目许可证约束，也不因本项目而获得额外授权：
 - LinuxServer.io 的 `webtop` 底座镜像，以及其中的 Selkies、XFCE、Debian 软件包；
 - `ghcr.io/sagernet/sing-box`；
 - Claude 桌面版、Claude Code（Anthropic）和 Claude in Chrome 插件；

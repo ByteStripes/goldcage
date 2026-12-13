@@ -1,6 +1,6 @@
 # 输入丢字复现工具
 
-在 ClaudeBox 桌面容器的终端里运行（需要容器里的 Selkies、Xvfb、Chrome）。
+在 GoldCage 桌面容器的终端里运行（需要容器里的 Selkies、Xvfb、Chrome）。
 排查经过和结论见 [docs/input-drop.md](../../docs/input-drop.md)。
 
 ## 隔离测试台

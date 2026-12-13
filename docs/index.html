@@ -2,13 +2,13 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>ClaudeBox</title>
-<meta name="claude:search" content="ClaudeBox 项目主页：一个在 Docker 里运行、预装 Claude 桌面版、Claude Code 和 Chrome 的隔离 Linux 桌面。页面介绍它装了什么、各层怎么隔离、可选的 hostrun 宿主机通道、快速部署步骤和已知限制。酒红底色配黄铜金，头图是关在金丝鸟笼里的橙发角色。类似开源软件的落地页。">
+<title>GoldCage</title>
+<meta name="claude:search" content="GoldCage 项目主页：一个在 Docker 里运行、预装 Claude 桌面版、Claude Code 和 Chrome 的隔离 Linux 桌面。页面介绍它装了什么、各层怎么隔离、可选的 hostrun 宿主机通道、快速部署步骤和已知限制。酒红底色配黄铜金，头图是关在金丝鸟笼里的橙发角色。类似开源软件的落地页。">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome；全部流量经宿主机代理，代理断开即断网。源码公开，非商用许可。">
-<meta property="og:title" content="ClaudeBox">
+<meta property="og:title" content="GoldCage">
 <meta property="og:description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome；全部流量经宿主机代理，代理断开即断网。">
-<meta property="og:image" content="https://jidouqie.github.io/claudebox/assets/og.jpg">
+<meta property="og:image" content="https://jidouqie.github.io/goldcage/assets/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -133,13 +133,13 @@ footer h3{font-size:16px;margin-bottom:6px}
 <body>
 
 <nav>
- <a class="brand" href="#top"><img src="assets/avatar.png" alt="" width="34" height="34">ClaudeBox</a>
+ <a class="brand" href="#top"><img src="assets/avatar.png" alt="" width="34" height="34">GoldCage</a>
  <div class="links">
   <a class="opt" href="#inside">笼子里有什么</a>
   <a class="opt" href="#isolation">怎么隔离</a>
   <a href="#start">快速开始</a>
   <a class="opt" href="#limits">已知限制</a>
-  <a href="https://github.com/jidouqie/claudebox">GitHub</a>
+  <a href="https://github.com/jidouqie/goldcage">GitHub</a>
  </div>
 </nav>
 
@@ -150,14 +150,14 @@ footer h3{font-size:16px;margin-bottom:6px}
  </picture>
  <div class="wrap" style="width:100%">
   <div class="copy">
-   <h1>ClaudeBox</h1>
+   <h1>GoldCage</h1>
    <p class="sub">给 Claude 一只金丝笼</p>
    <p class="lead">在 Docker 里运行的隔离 Linux 桌面。Claude 桌面版、Claude Code 和 Chrome 都住在笼子里：时区、语言、网络出口固定不变，全部流量经宿主机代理出去，代理一断就断网。你在浏览器里打开 <code>127.0.0.1:3000</code> 就能使用。</p>
    <div class="cta">
     <a class="btn main" href="#start">快速开始</a>
-    <a class="btn ghost" href="https://github.com/jidouqie/claudebox">查看源码</a>
+    <a class="btn ghost" href="https://github.com/jidouqie/goldcage">查看源码</a>
    </div>
-   <p class="fine">源码公开，非商用许可 PolyForm Noncommercial 1.0.0。主要在 macOS（Apple 芯片）上测试。</p>
+   <p class="fine">免费、源码公开，禁止商用；花钱买到的请立即退款。作者 jidouqie，欢迎抖音关注「吉豆茄」。主要在 macOS（Apple 芯片）上测试。</p>
   </div>
  </div>
  <p class="credit">形象：Claude 大小姐 · 金丝笼，基于 ZipZipPipe「Claude娘」二创，CC BY-NC-SA 4.0</p>
@@ -239,9 +239,9 @@ footer h3{font-size:16px;margin-bottom:6px}
 <section class="limits band" id="limits">
  <div class="wrap">
   <h2>已知限制</h2>
-  <p class="lead">ClaudeBox 防的是 Claude 和它打开的网页通过常见途径读到你电脑的硬件、网络和地区特征。它不是防御恶意代码的沙箱。</p>
+  <p class="lead">GoldCage 防的是 Claude 和它打开的网页通过常见途径读到你电脑的硬件、网络和地区特征。它不是防御恶意代码的沙箱。</p>
   <div class="lim" id="lim"></div>
-  <p class="more"><a href="https://github.com/jidouqie/claudebox/blob/main/docs/architecture.md">完整的技术架构与安全模型 →</a></p>
+  <p class="more"><a href="https://github.com/jidouqie/goldcage/blob/main/docs/architecture.md">完整的技术架构与安全模型 →</a></p>
  </div>
 </section>
 
@@ -249,7 +249,7 @@ footer h3{font-size:16px;margin-bottom:6px}
  <div class="wrap">
   <div>
    <h3>许可</h3>
-   <p>ClaudeBox 的代码、脚本和文档采用 <a href="https://github.com/jidouqie/claudebox/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>：可以免费用于个人、学习、研究和非营利用途，禁止商用。Copyright © 2026 jidouqie。</p>
+   <p>GoldCage 的代码、脚本和文档采用 <a href="https://github.com/jidouqie/goldcage/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>：可以免费用于个人、学习、研究和非营利用途，禁止商用。Copyright © 2026 jidouqie。</p>
   </div>
   <div>
    <h3>形象素材</h3>
@@ -257,7 +257,7 @@ footer h3{font-size:16px;margin-bottom:6px}
   </div>
   <div>
    <h3>声明</h3>
-   <p>ClaudeBox 是社区项目，与 Anthropic 和 Google 无关。Claude 是 Anthropic 的商标，Chrome 是 Google 的商标。镜像里的第三方软件各自遵循其许可证和服务条款。</p>
+   <p>GoldCage 是社区项目，与 Anthropic 和 Google 无关。Claude 是 Anthropic 的商标，Chrome 是 Google 的商标。镜像里的第三方软件各自遵循其许可证和服务条款。</p>
   </div>
  </div>
 </footer>

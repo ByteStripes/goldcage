@@ -11,4 +11,5 @@ echo
 echo "############ 真机信息（仅显示在你屏幕上，用于对比） ############"
 system_profiler SPHardwareDataType | grep -E "Model Name|Serial Number|Hardware UUID"
 networksetup -listallhardwareports | grep -A2 -E "Wi-Fi|Ethernet" | grep -E "Hardware Port|Ethernet Address"
+show_notice
 echo "按回车关闭"; read -r

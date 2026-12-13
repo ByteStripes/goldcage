@@ -1,5 +1,5 @@
 #!/bin/bash
-# box-hostrun-setup：在 ClaudeBox Docker 容器内一键对接宿主机（基于 claude-vm-hostrun）。
+# box-hostrun-setup：在 GoldCage Docker 容器内一键对接宿主机（基于 claude-vm-hostrun）。
 # 用法：
 #   box-hostrun-setup --host-user <宿主机用户名> [--host-ip host.docker.internal] [--map /workspace/code=/path/to/code] [--keychain on|off]
 # 第一次运行会生成容器 SSH 密钥并打印公钥；将公钥加入宿主机 ~/.ssh/authorized_keys 后重跑一次即全部打通。
@@ -151,9 +151,9 @@ ok "宿主机 SSH 可达：${HOST_IP}:22"
 step "SSH 密钥与别名"
 mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
 KEY="$HOME/.ssh/id_${ALIAS}"
-VM_NAME="${VM_NAME_ARG:-$(hostname -s 2>/dev/null || echo claudebox)}"
+VM_NAME="${VM_NAME_ARG:-$(hostname -s 2>/dev/null || echo desktop)}"
 if [ ! -f "$KEY" ]; then
-  ssh-keygen -q -t ed25519 -N "" -f "$KEY" -C "claudebox-hostrun:${VM_NAME}" || die 1 "生成密钥失败"
+  ssh-keygen -q -t ed25519 -N "" -f "$KEY" -C "hostrun:${VM_NAME}" || die 1 "生成密钥失败"
   ok "已生成密钥 $KEY"
 else
   ok "沿用已有密钥 $KEY"

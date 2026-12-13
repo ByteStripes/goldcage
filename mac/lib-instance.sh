@@ -2,8 +2,8 @@
 # 多开与每套独立身份（被 mac/*.command 调用：source mac/lib-instance.sh）。兼容 macOS 自带的 bash 3.2。
 #
 # 实例：
-#   default    项目根目录的 .env + proxy/sing-box.json，compose 项目名 claudebox
-#   <名字>     instances/<名字>/.env + instances/<名字>/sing-box.json，compose 项目名 claudebox-<名字>
+#   default    项目根目录的 .env + proxy/sing-box.json，compose 项目名 goldcage
+#   <名字>     instances/<名字>/.env + instances/<名字>/sing-box.json，compose 项目名 goldcage-<名字>
 # 每套有自己的端口、数据卷（登录状态彼此独立，可以登录不同账号）、主机名、硬件身份和上游代理配置。
 
 INSTANCES_DIR="instances"
@@ -11,6 +11,23 @@ INSTANCES_DIR="instances"
 . mac/lib-dirs.sh   # get_env / set_env / setup_dirs，都作用于 $ENV_FILE
 
 fail() { echo; echo "✗ $*"; [ -t 0 ] && { echo "按回车关闭"; read -r; }; exit 1; }
+
+# ---------- 署名声明 ----------
+# GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」），禁止商用；花钱买到的请退款。
+# 作者自用：.env 里 LICENSE_KEY 的 SHA-256 等于下面的值时不显示。其他人请保留署名。
+NOTICE_OWNER_SHA256=2f1792f6f93acdbae1c68d219296b179a6f3851d2bb3b49c6e14f055606a66d7
+show_notice() {
+  local k
+  k="$(grep -E '^LICENSE_KEY=' .env 2>/dev/null | tail -n1 | cut -d= -f2-)"
+  if [ -n "$k" ] && [ "$(printf %s "$k" | shasum -a 256 | cut -d' ' -f1)" = "$NOTICE_OWNER_SHA256" ]; then return 0; fi
+  echo
+  echo "────────────────────────────────────────────────────────────"
+  echo " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案"
+  echo " 作者 jidouqie · 欢迎抖音关注「吉豆茄」"
+  echo " 禁止商用。如果你是花钱买到的，请立即申请退款。"
+  echo " 源码：https://github.com/jidouqie/goldcage"
+  echo "────────────────────────────────────────────────────────────"
+}
 
 instance_list() {
   echo default
@@ -21,8 +38,8 @@ instance_list() {
 # 切换到某个实例：设置 INSTANCE / ENV_FILE / PROJECT
 instance_use() {
   INSTANCE="$1"
-  if [ "$INSTANCE" = default ]; then ENV_FILE=".env"; PROJECT="claudebox"
-  else ENV_FILE="$INSTANCES_DIR/$INSTANCE/.env"; PROJECT="claudebox-$INSTANCE"; fi
+  if [ "$INSTANCE" = default ]; then ENV_FILE=".env"; PROJECT="goldcage"
+  else ENV_FILE="$INSTANCES_DIR/$INSTANCE/.env"; PROJECT="goldcage-$INSTANCE"; fi
   [ -f "$ENV_FILE" ] || { echo "找不到实例 $INSTANCE 的配置：$ENV_FILE"; return 1; }
 }
 
@@ -172,9 +189,19 @@ first_run_default() {
 apply_dmi_override() {
   local img
   rm -f compose.override.yaml
-  img="$(get_env DESKTOP_IMAGE)"; img="${img:-claudebox-desktop:latest}"
+  img="$(get_env DESKTOP_IMAGE)"; img="${img:-goldcage-desktop:latest}"
   if docker run --rm --entrypoint test "$img" -d /sys/devices/virtual/dmi/id 2>/dev/null; then
     cp compose.dmi.yaml compose.override.yaml
+  fi
+}
+
+# 项目改名前（ClaudeBox）的默认实例，容器属于 compose 项目 claudebox。启动新项目前先移除旧容器，
+# 否则两套会抢同一个端口。数据卷是 external 的，不会被删除。
+legacy_running() { [ "$INSTANCE" = default ] && [ -n "$(docker ps -aq --filter label=com.docker.compose.project=claudebox 2>/dev/null)" ]; }
+legacy_down() {
+  if legacy_running; then
+    echo "  发现改名前的旧容器（项目 claudebox），先移除（数据卷保留）..."
+    docker compose -p claudebox --env-file "$ENV_FILE" down >/dev/null 2>&1 || true
   fi
 }
 
@@ -190,6 +217,7 @@ start_instance() {
   dc build -q || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
   apply_dmi_override
   docker volume create "$(get_env DATA_VOLUME)" >/dev/null 2>&1 || true
+  legacy_down
   dc up -d || fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
   port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
   echo "等待桌面就绪..."

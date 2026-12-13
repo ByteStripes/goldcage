@@ -1,4 +1,4 @@
-﻿# ClaudeBox Windows 控制脚本（由 start.bat / config.bat 调用）
+﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat 调用）
 #   -Action start  ：启动（第一次运行、或保存的目录在这台电脑上不存在时询问目录）
 #   -Action config ：重新设置目录，然后重启
 param([ValidateSet('start', 'config')][string]$Action = 'start')
@@ -73,7 +73,7 @@ function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpt
             return
         }
         if ($ans -notmatch '^[A-Za-z]:/.+') {
-            Write-Host "  ✗ 请输入完整路径，例如 D:/claudebox/data（不能直接用盘符根目录）" -ForegroundColor Yellow
+            Write-Host "  ✗ 请输入完整路径，例如 D:/goldcage/data（不能直接用盘符根目录）" -ForegroundColor Yellow
             continue
         }
         $user = $env:USERNAME
@@ -149,6 +149,10 @@ function Start-Box {
     docker compose run --rm --no-deps -T --entrypoint test desktop -d /sys/devices/virtual/dmi/id *> $null
     if ($LASTEXITCODE -eq 0) { Copy-Item (Join-Path $Root 'compose.dmi.yaml') (Join-Path $Root 'compose.override.yaml') -Force }
 
+    # 项目改名前（ClaudeBox）的旧容器属于 compose 项目 claudebox：先移除，否则会抢同一个端口（数据卷保留）
+    $legacy = docker ps -aq --filter label=com.docker.compose.project=claudebox
+    if ($legacy) { docker compose -p claudebox down *> $null }
+
     docker compose up -d
     if ($LASTEXITCODE -ne 0) { Fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
 
@@ -159,7 +163,17 @@ function Start-Box {
         try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; break } catch { Start-Sleep -Seconds 2 }
     }
     Start-Process $url
-    Write-Host "ClaudeBox 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
+    Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
+    # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」），禁止商用；作者自用（LICENSE_KEY 哈希匹配）时不显示
+    $k = Get-EnvValue 'LICENSE_KEY'
+    $kh = ''
+    if ($k) { $kh = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($k)) | ForEach-Object { $_.ToString('x2') }) }
+    if ($kh -ne '2f1792f6f93acdbae1c68d219296b179a6f3851d2bb3b49c6e14f055606a66d7') {
+        Write-Host ""
+        Write-Host " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
+        Write-Host " 作者 jidouqie · 欢迎抖音关注「吉豆茄」" -ForegroundColor Yellow
+        Write-Host " 禁止商用。如果你是花钱买到的，请立即申请退款。源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
+    }
     Start-Sleep -Seconds 5
 }
 
@@ -187,7 +201,7 @@ if ($Action -eq 'config') {
     Setup-Dirs $true
     Write-Host ""
     Write-Host "提示：数据目录改了以后，之前的登录状态不会自动搬过去，需要重新登录（或者自己把旧目录里的文件拷过去）。"
-    $yn = Read-Host "现在重启 ClaudeBox 让新目录生效？(Y/n)"
+    $yn = Read-Host "现在重启 GoldCage 让新目录生效？(Y/n)"
     if ($yn -match '^[nN]') { exit 0 }
     docker compose down *> $null
 }

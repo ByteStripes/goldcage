@@ -1,4 +1,4 @@
-# ClaudeBox 桌面镜像：Debian + XFCE 桌面（Selkies 串流，浏览器访问）
+# GoldCage 桌面镜像：Debian + XFCE 桌面（Selkies 串流，浏览器访问）
 # 预装：Claude 桌面版（官方 apt 源）、Google Chrome（arm64 无官方包时退回 Chromium）、
 #       中文字体、fcitx5（已安装，默认不启动）、gnome-keyring（保存 Claude 登录状态）、ssh 客户端、keysync 输入法模块
 ARG BASE_IMAGE=lscr.io/linuxserver/webtop:debian-xfce
@@ -16,6 +16,12 @@ RUN gcc -shared -fPIC -O2 -Wall -Werror -o /src/im-keysync.so /src/im-keysync.c 
         $(pkg-config --cflags --libs gtk+-3.0 x11)
 
 FROM ${BASE_IMAGE}
+
+LABEL org.opencontainers.image.title="GoldCage" \
+      org.opencontainers.image.description="GoldCage 金丝笼：免费、源码公开的 Claude 隔离桌面方案。作者 jidouqie，欢迎抖音关注「吉豆茄」。禁止商用，花钱买到的请退款。" \
+      org.opencontainers.image.authors="jidouqie" \
+      org.opencontainers.image.source="https://github.com/jidouqie/goldcage" \
+      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
 
 ARG CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 
@@ -87,3 +93,13 @@ RUN test -f /defaults/startwm.sh && mv /defaults/startwm.sh /defaults/startwm.ba
 COPY root/ /
 RUN find /custom-cont-init.d /custom-services.d /usr/local/bin /defaults/startwm.sh -type f \
         -exec sed -i 's/\r$//' {} + -exec chmod 755 {} +
+
+# 署名声明（GoldCage · jidouqie · 抖音「吉豆茄」 · 禁止商用）：40-notice 按开关决定是否启用
+# - 网页客户端：复制一份，在页面末尾加上顶部署名条
+# - 交互式终端：bash.bashrc 读取 /etc/profile.d/zz-notice.sh（启用时才存在）
+RUN set -eux; \
+    cp -a /usr/share/selkies/web /usr/share/selkies/web-notice; \
+    perl -0pi -e 'BEGIN { local $/; open my $f, "<", "/usr/local/share/notice/web-snippet.html" or die; $s = <$f> } s#</body>#$s</body>#' \
+        /usr/share/selkies/web-notice/index.html; \
+    grep -q gc-notice /usr/share/selkies/web-notice/index.html; \
+    printf '\n[ -r /etc/profile.d/zz-notice.sh ] && . /etc/profile.d/zz-notice.sh\n' >> /etc/bash.bashrc

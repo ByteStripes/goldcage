@@ -1,0 +1,43 @@
+#!/usr/bin/with-contenv bash
+# 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」），禁止商用；花钱买到的请退款。
+# 每次启动按开关安装或移除：壁纸、桌面说明文件、终端提示、应用菜单"关于"、网页客户端顶部署名条、/etc/motd。
+. /usr/local/lib/notice.sh
+H=/config
+N=/usr/local/share/notice
+DESK_FILE="$H/Desktop/免费开源·禁止商用.txt"
+AUTOSTART="$H/.config/autostart/desktop-wallpaper.desktop"
+APP="$H/.local/share/applications/about-this-desktop.desktop"
+
+if notice_hidden; then
+  rm -f "$DESK_FILE" "$AUTOSTART" "$APP" "$H/Desktop/about-this-desktop.desktop" /etc/profile.d/zz-notice.sh
+  : > /etc/motd
+  # 以前显示过署名壁纸的话，把这条壁纸设置去掉（恢复桌面默认壁纸）
+  sed -i '\#/usr/local/share/notice/wallpaper.jpg#d' "$H/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml" 2>/dev/null || true
+  rm -f /run/s6/container_environment/SELKIES_WEB_ROOT
+  echo "[init] 作者自用：不显示署名声明"
+  exit 0
+fi
+
+mkdir -p "$H/Desktop" "$H/.config/autostart" "$H/.local/share/applications"
+cp "$N/notice.txt" "$DESK_FILE"
+cp "$N/notice.txt" /etc/motd
+cp "$N/terminal.sh" /etc/profile.d/zz-notice.sh
+cp "$N/about.desktop" "$APP"
+cat > "$AUTOSTART" <<'EOS'
+[Desktop Entry]
+Type=Application
+Name=Desktop Wallpaper
+Exec=/usr/local/bin/box-wallpaper
+X-GNOME-Autostart-enabled=true
+EOS
+chown abc:abc "$DESK_FILE" "$AUTOSTART" "$APP" 2>/dev/null || true
+
+# 网页客户端：用带署名条的那份网页目录；运行时生成的图标和 manifest 也同步过去
+W=/usr/share/selkies/web-notice
+if [ -d "$W" ]; then
+  for f in manifest.json favicon.ico icon.png icon-512.png; do
+    [ -f "/usr/share/selkies/web/$f" ] && cp -f "/usr/share/selkies/web/$f" "$W/$f"
+  done
+  printf '%s' "$W" > /run/s6/container_environment/SELKIES_WEB_ROOT
+fi
+echo "[init] 已安装署名声明（GoldCage · jidouqie · 抖音「吉豆茄」 · 禁止商用）"

@@ -1,6 +1,6 @@
-# ClaudeBox 技术架构
+# GoldCage 技术架构
 
-这份文档说明 ClaudeBox 由哪些部分组成、每一层怎么隔离、数据和流量怎么走，以及目前已知的限制。部署步骤见 [README](../README.md)。
+这份文档说明 GoldCage 由哪些部分组成、每一层怎么隔离、数据和流量怎么走，以及目前已知的限制。部署步骤见 [README](../README.md)。
 
 ## 1. 设计目标
 
@@ -20,7 +20,7 @@
      ├─ net 容器（ghcr.io/sagernet/sing-box）
      │    持有 NET_ADMIN 和 /dev/net/tun；整个网络命名空间归它
      │    对外只发布 127.0.0.1:3000
-     └─ desktop 容器（claudebox-desktop，本仓库构建）
+     └─ desktop 容器（goldcage-desktop，本仓库构建）
           network_mode: service:net（共用 net 的网络，自己没有网卡，也没有网络权限）
           Selkies → Xvfb :1 → XFCE → Claude 桌面版 / Chrome / Claude Code
           /config                          ← 数据卷（DATA_VOLUME，每套一个）
@@ -33,7 +33,7 @@
 |---|---|---|
 | `ghcr.io/sagernet/sing-box` | 直接拉取 | `net` 容器：TUN 透明代理网关 |
 | `lscr.io/linuxserver/webtop:debian-xfce` | 直接拉取 | 底座：Debian + XFCE + Selkies，只用来构建，不直接运行 |
-| `claudebox-desktop` | `desktop/Dockerfile` 本地构建 | `desktop` 容器：在底座上加装 Claude 桌面版、Chrome、字体、脚本、keysync |
+| `goldcage-desktop` | `desktop/Dockerfile` 本地构建 | `desktop` 容器：在底座上加装 Claude 桌面版、Chrome、字体、脚本、keysync |
 | 数据卷（`DATA_VOLUME`，新安装默认 `desktop_config`） | `docker volume create` | 挂在 `/config`：登录状态、Chrome 资料、Claude Code、SSH 密钥、身份文件（`.machine-id`、`.identity`） |
 | `proxy/sing-box.json` | 由 `.example` 复制 | 网关配置：上游代理端口、DNS、路由 |
 | `.env` | 由 `.env.example` 复制 | 端口、内存上限、缩放倍率、共享目录、伪造机器信息 |
@@ -44,7 +44,7 @@
 
 - **DNS**：`/etc/resolv.conf` 以只读方式挂载为 `1.1.1.1 / 8.8.8.8`。sing-box 劫持所有 DNS 查询，改用 1.1.1.1 的 DoH，并经代理发出；只查 IPv4。只有 `host.docker.internal` 用本地解析。
 - **DNS 乐观缓存**（`dns.optimistic`，需要 sing-box 1.14 及以上）：缓存过期的记录先照常返回，同时在后台刷新，最多沿用 1 小时。宿主机代理短暂不可用时，常用域名照样能解析；代理一恢复，连接就能立刻建立，程序不会因为 DNS 失败（`EAI_AGAIN`）而放弃。
-- **改了 `proxy/sing-box.json` 后**：执行 `docker kill -s HUP claudebox-net-1` 就能热加载。不要重启 `net` 容器，桌面容器共用它的网络，重启会把桌面一起断网。
+- **改了 `proxy/sing-box.json` 后**：执行 `docker kill -s HUP goldcage-net-1` 就能热加载。不要重启 `net` 容器，桌面容器共用它的网络，重启会把桌面一起断网。
 - **断流保护**：出口只有 `upstream-proxy` 一个，没有 `direct`。宿主机代理一断，容器就断网，不会退回直连暴露真实 IP。
 - **改不了路由**：desktop 容器没有 `NET_ADMIN`，用 sudo 也改不了路由、关不掉 TUN。程序里也没有 `HTTP_PROXY` 之类的明文代理变量。
 - **WebRTC**：Chrome 和 Claude 桌面版的启动参数里带 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`。
@@ -149,7 +149,7 @@
 
 ## 10. 安全模型与已知限制
 
-ClaudeBox 防的是：Claude 和它打开的网页通过常见途径读到宿主机的硬件、网络和地区特征。它**不是**防御恶意代码的沙箱。下面几处边界需要使用者心里有数：
+GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主机的硬件、网络和地区特征。它**不是**防御恶意代码的沙箱。下面几处边界需要使用者心里有数：
 
 1. **开启 hostrun 后，容器对宿主机有完整的 shell 权限。** 默认的 SSH 密钥没有 `command=` 或 `restrict` 限制。容器里任何程序（包括 Claude，或被网页攻破的浏览器）都能以你的身份在宿主机上执行任意命令，读到真实硬件、文件和网络信息。另外：
    - `box-hostrun-setup` 会把宿主机用户名和硬件配置（CPU 型号、核数、内存）写进 Claude 读取的全局 CLAUDE.md；
@@ -163,7 +163,7 @@ ClaudeBox 防的是：Claude 和它打开的网页通过常见途径读到宿主
 6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
 7. **每次容器启动都会同步执行一次 apt 升级**（`20-update`），网络慢时桌面出来得慢；升级装在容器层里，重建容器后会再升级一次。
 8. **Windows 脚本没有在真机上测过。** macOS（Apple 芯片）是主要测试平台。Windows 脚本只管理默认实例，多开请用命令行。
-9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 ClaudeBox。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
+9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 GoldCage。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
 10. **旧安装的数据卷名还是 `claudebox-home`**，会出现在挂载信息里。想改名需要迁移数据：停止这套 → 新建一个通用名字的卷并把数据复制过去 → 在 env 文件里设置 `DATA_VOLUME` → 启动。`box-check` 会对此报警。
 
 ## 11. 启动与运维流程
@@ -186,7 +186,7 @@ ClaudeBox 防的是：Claude 和它打开的网页通过常见途径读到宿主
 | `update` | 在容器里运行 `box-update` |
 | `check` | 在容器里运行 `box-check` |
 | `config` | 重新设置数据目录并重启 |
-| `rebuild`（仅 Mac） | 给当前镜像打回滚标签 → 构建 → 停止桌面 → 把数据卷备份到 `~/claudebox-backups/` → 重建 → 自检，失败自动回滚。`--check` 只检查 |
+| `rebuild`（仅 Mac） | 给当前镜像打回滚标签 → 构建 → 停止桌面 → 把数据卷备份到 `~/goldcage-backups/` → 重建 → 自检，失败自动回滚。`--check` 只检查 |
 
 Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command work`；`rebuild` 还接受 `--check`。
 
@@ -199,7 +199,7 @@ Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command wo
 | | 默认实例 | 其他实例（例如 `work`） |
 |---|---|---|
 | 配置 | 根目录 `.env`、`proxy/sing-box.json` | `instances/work/.env`、`instances/work/sing-box.json` |
-| compose 项目名 | `claudebox` | `claudebox-work` |
+| compose 项目名 | `goldcage` | `goldcage-work` |
 | 端口 | `DESKTOP_PORT`，默认 3000 | 从 3100 起自动分配 |
 | 数据卷 | `DATA_VOLUME`（旧安装为 `claudebox-home`） | `desktop-work_config` |
 | 主机名、硬件身份、machine-id | 各自随机生成 | 各自随机生成 |
@@ -208,4 +208,4 @@ Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command wo
 - `instances/` 已被 `.gitignore` 排除。
 - 每套的 sing-box 配置可以指向宿主机上不同的 SOCKS5 端口。
 - DMI 覆盖层（`compose.override.yaml`）对所有实例一起生效。
-- 命令行操作某一套时，带上项目名和 env 文件：`docker compose -p claudebox-work --env-file instances/work/.env up -d`。
+- 命令行操作某一套时，带上项目名和 env 文件：`docker compose -p goldcage-work --env-file instances/work/.env up -d`。

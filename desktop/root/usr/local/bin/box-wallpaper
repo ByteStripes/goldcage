@@ -1,0 +1,20 @@
+#!/bin/bash
+# 把桌面壁纸设为署名壁纸。由自启动项在登录时调用（作者自用时不会安装这个自启动项）。
+IMG=/usr/local/share/notice/wallpaper.jpg
+[ -r "$IMG" ] || exit 0
+mons=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  mons="$(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 { print $NF }')"
+  [ -n "$mons" ] && break
+  sleep 1
+done
+[ -n "$mons" ] || mons=screen
+for m in $mons; do
+  for w in 0 1 2 3; do
+    base="/backdrop/screen0/monitor${m}/workspace${w}"
+    xfconf-query -c xfce4-desktop -p "$base/last-image" -n -t string -s "$IMG" 2>/dev/null \
+      || xfconf-query -c xfce4-desktop -p "$base/last-image" -s "$IMG"
+    xfconf-query -c xfce4-desktop -p "$base/image-style" -n -t int -s 5 2>/dev/null \
+      || xfconf-query -c xfce4-desktop -p "$base/image-style" -s 5
+  done
+done

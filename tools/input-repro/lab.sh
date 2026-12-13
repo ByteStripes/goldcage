@@ -1,5 +1,5 @@
 #!/bin/bash
-# 隔离的输入测试台：在 ClaudeBox 桌面容器里另起一块虚拟屏 :99、一个只监听 127.0.0.1:3099 的
+# 隔离的输入测试台：在 GoldCage 桌面容器里另起一块虚拟屏 :99、一个只监听 127.0.0.1:3099 的
 # Selkies、一个临时配置的测试 Chrome（DevTools 端口 9399，打开 page.html 的文本框）。
 # 不碰正在使用的桌面 :1 和端口 3000。
 #
@@ -13,7 +13,7 @@
 #   lab.sh stop            停掉并删除测试目录
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-LAB="${LAB_DIR:-/tmp/claudebox-input-lab}"
+LAB="${LAB_DIR:-/tmp/input-lab}"
 SELKIES=/opt/selkies/bin/selkies
 XVFB=/opt/selkies/libexec/selkies/Xvfb
 CHROME=/opt/google/chrome/chrome

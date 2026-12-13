@@ -82,3 +82,4 @@ else
   log "Claude Chrome 插件（$EXT_ID）：已通过托管策略预装，打开 Chrome 后将自动拉取最新版"
 fi
 log "Claude Duet：已提供桌面 Web App 入口（https://claude.ai/duet，云端自动保持最新）"
+[ "$QUIET" = 1 ] || { . /usr/local/lib/notice.sh 2>/dev/null && { notice_hidden || notice_print; }; }

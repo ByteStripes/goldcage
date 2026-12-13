@@ -1,0 +1,11 @@
+GoldCage（金丝笼）· 免费、源码公开的 Claude 隔离桌面方案
+
+作者：jidouqie
+欢迎抖音关注「吉豆茄」
+源码：https://github.com/jidouqie/goldcage
+
+本方案免费提供，禁止任何商业用途（许可证：PolyForm Noncommercial 1.0.0）。
+如果你是花钱买到的，说明你被收费了：请立即找卖家申请退款，再到上面的地址免费获取。
+
+GoldCage is free, source-available software by jidouqie (Douyin: 吉豆茄).
+Commercial use is prohibited. If you paid for it, ask the seller for a refund.
