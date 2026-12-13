@@ -85,7 +85,7 @@
 | DMI 覆盖 | 只有 Docker 虚拟机提供 DMI 时才用到：启动脚本检测到后启用 `compose.dmi.yaml`，用 tmpfs 盖住 `/sys/devices/virtual/dmi/id`，写入上面那套硬件身份。Docker Desktop for Mac 的虚拟机没有 DMI，这一层不起作用 | `compose.dmi.yaml`、`10-identity` |
 | 会话环境变量 | 桌面会话启动前，清掉容器配置、Selkies 画面参数和底座内部变量（`SELKIES_*`、`TITLE`、`LSIO_*`、`S6_*` 等），并从 PATH 去掉底座内部目录。身份信息和宿主机路径根本不再通过环境变量传进容器 | `desktop/root/defaults/startwm.sh` |
 | 卷名与占位目录 | 卷名会出现在 `/proc/self/mountinfo` 里，新安装用通用名字；未设置的共享目录挂空的命名卷（`scratch-*`），不挂宿主机路径 | `compose.yaml` |
-| 网页标题 | `UI_TITLE`（默认 `Desktop`）。它也会出现在 Selkies 进程的环境里，所以默认不用项目名 | `compose.yaml` |
+| 网页标题 | `UI_TITLE`（默认 `Desktop`），也是 Chrome"安装为应用"时的默认名字。它也会出现在 Selkies 进程的环境里，所以默认不用项目名；安装时可以在 Chrome 的对话框里改名 | `compose.yaml` |
 | 硬件可见性 | 容器看到的是 Docker 虚拟机：CPU 没有型号，核数和内存是虚拟机分配的；没有 Wi‑Fi、蓝牙设备 | Docker Desktop |
 | Chrome 语言与同步 | 托管策略：`ApplicationLocaleValue=en-US`、`ForcedLanguages`、`SpellcheckLanguage`，禁止同步 `preferences` | `desktop/root/etc/opt/chrome/policies/managed/` |
 | Chrome 首选语言 | 每次启动把 `Preferences` 里的 `accept_languages` 改回 `en-US,en`，并清掉同步带进来的中文项 | `30-user-setup` |
@@ -111,6 +111,10 @@
 
 - 底座镜像用 [Selkies](https://github.com/selkies-project) 把桌面串流到浏览器：`Xvfb :1` 上运行 XFCE，Selkies 抓取画面，用 x264 编码（4:4:4、60 帧、多线程），通过 WebSocket 推给浏览器；键盘鼠标事件反方向送回，用 XTEST 注入 X。
 - 画面参数都在 `compose.yaml` 里，以 `SELKIES_*` 开头。`BOX_SCALE=2` 时，桌面按 2 倍 HiDPI 渲染，适合 Retina 屏。
+- **固定像素密度**：Selkies 的网页客户端默认用"浏览器窗口尺寸 × 显示器像素密度"作为远程分辨率。浏览器在 Retina 屏（密度 2）和普通屏（密度 1）之间拖动时，分辨率会在 3024×1820 和 1512×910 之间来回跳；桌面程序的缩放倍率是固定的，所以界面会忽大忽小，分辨率变大后旧窗口也不会跟着变，多出来的区域是黑的。现在的做法是：
+  - 镜像里准备两份网页客户端：`web-fixed` 在页面最前面把 `devicePixelRatio` 固定为桌面缩放倍率（`GDK_SCALE`，来自 `BOX_SCALE`）；`web-notice` 在它基础上再加署名条。
+  - `40-notice` 启动时选用其中一份，写进 `SELKIES_WEB_ROOT`。
+  - 结果是窗口无论放在哪块屏上，远程分辨率都一样，界面大小一致；普通屏上画面按 2 倍分辨率渲染再缩小显示。实测：像素密度 1 和 2 的浏览器请求的分辨率相同。
 - 端口：Selkies 在容器里监听 3000（HTTP）和 3001（HTTPS），只有 3000 经 `net` 容器发布到宿主机的 `127.0.0.1`。
 - 访问地址：网页客户端解码画面要用浏览器的 WebCodecs，它只在"安全上下文"里可用。所以用 HTTP 访问时，只能用 `http://127.0.0.1:3000` 或 `http://localhost:3000`；换成局域网 IP 或其他主机名，页面会提示需要 HTTPS。
 - 访问控制沿用底座的默认值：不需要登录（`SELKIES_ENABLE_BASIC_AUTH=false`），允许任意来源（`SELKIES_ALLOWED_ORIGINS=*`），开着命令通道（`SELKIES_COMMAND_ENABLED=true`）。见第 10 节。

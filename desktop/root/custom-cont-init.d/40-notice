@@ -14,10 +14,9 @@ if notice_hidden; then
   : > /etc/motd
   # 以前显示过署名壁纸的话，把这条壁纸设置去掉（恢复桌面默认壁纸）
   sed -i '\#/usr/local/share/notice/wallpaper.jpg#d' "$H/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml" 2>/dev/null || true
-  rm -f /run/s6/container_environment/SELKIES_WEB_ROOT
+  WEB=/usr/share/selkies/web-fixed
   echo "[init] 作者自用：不显示署名声明"
-  exit 0
-fi
+else
 
 mkdir -p "$H/Desktop" "$H/.config/autostart" "$H/.local/share/applications"
 cp "$N/notice.txt" "$DESK_FILE"
@@ -32,13 +31,17 @@ Exec=/usr/local/bin/box-wallpaper
 X-GNOME-Autostart-enabled=true
 EOS
 chown abc:abc "$DESK_FILE" "$AUTOSTART" "$APP" 2>/dev/null || true
-
-# 网页客户端：用带署名条的那份网页目录；运行时生成的图标和 manifest 也同步过去
-W=/usr/share/selkies/web-notice
-if [ -d "$W" ]; then
-  for f in manifest.json favicon.ico icon.png icon-512.png; do
-    [ -f "/usr/share/selkies/web/$f" ] && cp -f "/usr/share/selkies/web/$f" "$W/$f"
-  done
-  printf '%s' "$W" > /run/s6/container_environment/SELKIES_WEB_ROOT
+  WEB=/usr/share/selkies/web-notice
+  echo "[init] 已安装署名声明（GoldCage · jidouqie · 抖音「吉豆茄」）"
 fi
-echo "[init] 已安装署名声明（GoldCage · jidouqie · 抖音「吉豆茄」）"
+
+# 网页客户端：用固定了像素密度的那份网页目录（像素密度 = 桌面缩放倍率 GDK_SCALE）；
+# 底座初始化时生成的图标和 manifest 也同步过去
+if [ -d "$WEB" ]; then
+  dpr="${GDK_SCALE:-2}"; case "$dpr" in ''|*[!0-9.]*) dpr=2 ;; esac
+  sed -i -E "s#/\*dpr\*/[0-9.]+/\*/dpr\*/#/*dpr*/${dpr}/*/dpr*/#" "$WEB/index.html"
+  for f in manifest.json favicon.ico icon.png icon-512.png; do
+    [ -f "/usr/share/selkies/web/$f" ] && cp -f "/usr/share/selkies/web/$f" "$WEB/$f"
+  done
+  printf '%s' "$WEB" > /run/s6/container_environment/SELKIES_WEB_ROOT
+fi
