@@ -49,7 +49,30 @@
 - **改不了路由**：desktop 容器没有 `NET_ADMIN`，用 sudo 也改不了路由、关不掉 TUN。程序里也没有 `HTTP_PROXY` 之类的明文代理变量。
 - **WebRTC**：Chrome 和 Claude 桌面版的启动参数里带 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`。
 - **直连例外**：`127.0.0.0/8`、`172.16.0.0/12`（Docker 内部网络）、`192.168.65.0/24`（Docker Desktop 的宿主机地址段）不进 TUN。访问宿主机代理和 SSH 要靠这条路，代价是宿主机上对这些地址监听的服务，容器都能访问。
-- **构建阶段**：`docker compose build` 时，镜像里的下载经 `.env` 的 `PROXY_URL` 走宿主机代理。运行阶段不用这个变量。
+
+### 代理协议：运行时 SOCKS5，构建时 HTTP
+
+| 阶段 | 协议 | 谁在用 | 配置 |
+|---|---|---|---|
+| 运行时（容器里所有程序上网） | SOCKS5 | sing-box 网关，经 tun0 接住全部流量后转给宿主机代理 | `proxy/sing-box.json` 的 `outbounds[0]` |
+| 构建镜像时（下载 Claude 桌面版、Chrome、apt 包） | HTTP | 构建过程中的 apt、curl，通过 `HTTP_PROXY` 等构建参数 | `.env` 的 `PROXY_URL` |
+
+- **运行时为什么用 SOCKS5**：网关在网络层接管所有流量，交给上游的不只是网页，还有 git 的 SSH（22 端口）、WebSocket、各种 API。SOCKS5 是与内容无关的通用转发，任意端口的 TCP 都能转，协议本身也支持 UDP。HTTP 代理只能用 CONNECT 隧道转非网页流量，不支持 UDP，有的还只放行 443 端口。
+- **运行时为什么不用 `HTTP_PROXY` 环境变量**：有的程序不读它，会绕过去直连；有的程序会把它暴露出去。在网络层强制接管不依赖程序配合，断流保护才可靠。
+- **构建时为什么用 HTTP**：构建用的临时容器里没有 sing-box，只能靠环境变量告诉 apt、curl 走代理，这些工具对 `http://` 代理支持最普遍。
+- **对代理软件的要求**：
+  - 代理软件运行在本机，`server` 固定为 `host.docker.internal`。在容器里看，`127.0.0.1` 是容器自己，不是宿主机。
+  - 默认用同一个端口既当 SOCKS5、又当 HTTP，所以需要"混合端口"。Clash / Mihomo、Karing、v2rayN 等软件的默认端口就是这种。
+  - 如果你的软件把两种协议分在两个端口：`sing-box.json` 填 SOCKS5 端口，`PROXY_URL` 填 HTTP 端口。
+  - 不支持带账号密码的上游，需要的话手动在 `outbounds[0]` 里加 `username` / `password`。
+  - 代理在局域网另一台机器上时，把 `server` 和 `PROXY_URL` 改成那台机器的地址（未实测）。
+- **UDP**：能不能经 SOCKS5 转出去，取决于代理软件对 SOCKS5 UDP 的支持。在维护者的环境里（macOS + Karing）实测 UDP 转不出去。影响很小：
+  - Claude、Chrome、git 都走 TCP；
+  - DNS 走 DoH（TCP），不受影响；
+  - 网页的 QUIC（HTTP/3）会自动退回 TCP；
+  - 只有网页语音、视频通话这类必须走 UDP 的功能用不了。
+  
+  断流保护仍然有效，UDP 不会绕开代理泄露出去。
 
 ## 4. 环境与身份层
 

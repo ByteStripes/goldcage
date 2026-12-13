@@ -75,7 +75,7 @@ claudebox/
 
 ### 2. 配置代理（必做）
 
-复制模板文件并填入你宿主机代理的 **SOCKS5 全局端口**（建议在代理软件中使用全局代理端口，避免国内域名被分流直连）：
+复制模板文件并填入你宿主机代理的端口。这个端口需要**同时支持 SOCKS5 和 HTTP**（即"混合端口"，Clash / Mihomo、Karing、v2rayN 等软件的默认端口就是）：运行时容器的全部流量经 SOCKS5 走代理，构建镜像时的下载经 HTTP 走代理。建议在代理软件中使用全局模式，避免国内域名被分流直连。如果你的软件把两种协议分在两个端口，下面第 1 步填 SOCKS5 端口，第 2 步填 HTTP 端口。原因和其他代理情况见 [docs/architecture.md](docs/architecture.md) 的"代理协议"一节。
 
 ```bash
 cp .env.example .env
@@ -94,7 +94,7 @@ cp proxy/sing-box.json.example proxy/sing-box.json
      }
    ]
    ```
-2. 编辑 `.env`，将 `PROXY_URL` 的端口同步改成同一个端口（供首次镜像构建阶段使用）；如需在容器内直接操作宿主机的 skill 库、桌面、下载或代码目录（并由 `hostrun` 自动换算到宿主机满血执行），按需配置以下映射（全部支持自定义目录）：
+2. 编辑 `.env`，将 `PROXY_URL` 的端口同步改成同一个端口（构建镜像时用 HTTP 协议访问）；如需在容器内直接操作宿主机的 skill 库、桌面、下载或代码目录（并由 `hostrun` 自动换算到宿主机满血执行），按需配置以下映射（全部支持自定义目录）：
    ```env
    PROXY_URL=http://host.docker.internal:7890
    # 可选：自定义宿主机目录映射（容器内统一挂载在 /skills 与 /workspace/*）
