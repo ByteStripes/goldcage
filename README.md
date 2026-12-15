@@ -145,10 +145,10 @@ cp proxy/sing-box.json.example proxy/sing-box.json
    CODE_DIR=/Users/yourname/code
    ```
 
-> **macOS 快捷方式**：首次直接双击 `mac/start.command` 时，如果未创建 `.env` 和 `proxy/sing-box.json`，脚本会自动从模板复制并交互询问代理端口和共享目录。
+> **macOS 快捷方式**：首次直接双击 `mac/start.command` 时，如果未创建 `.env` 和 `proxy/sing-box.json`，脚本会自动从模板复制并询问代理：代理软件在这台电脑上时只填端口；代理在局域网另一台电脑上时填 `IP:端口`（那台电脑的代理要开启"允许局域网连接"）。填完会当场测试能不能连通，再询问共享目录。
 > 若 macOS 15+ 提示无法打开下载的脚本，可在项目目录执行一次：`xattr -dr com.apple.quarantine .`
 >
-> **Windows 快捷方式**：首次双击 `windows\start.bat` 时，脚本同样会从模板生成配置。代理软件在这台电脑上时只填端口；代理在局域网另一台电脑上时填 `IP:端口`（那台电脑的代理要开启"允许局域网连接"）。脚本会当场测试代理能不能连通，再询问数据目录，并按 Windows 的显示缩放设置 `BOX_SCALE`：200% 及以上用 2，其余用 1。启动完成后，用 Chrome（没有时用 Edge）的独立应用窗口打开桌面并最大化。代理软件请用全局模式：规则模式下国内网站会直连，暴露真实 IP，双击 `windows\check.bat` 可以看到两个出口是否一致。
+> **Windows 快捷方式**：首次双击 `windows\start.bat` 时，脚本同样会从模板生成配置、询问代理（填法同上）并当场测试，再询问数据目录，并按 Windows 的显示缩放设置 `BOX_SCALE`：200% 及以上用 2，其余用 1。启动完成后，用 Chrome（没有时用 Edge）的独立应用窗口打开桌面并最大化。代理软件请用全局模式：规则模式下国内网站会直连，暴露真实 IP，双击 `windows\check.bat` 可以看到两个出口是否一致。
 
 ### 3. 构建并启动
 
@@ -200,7 +200,7 @@ Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command wo
 - **身份**：主机名、硬件身份、machine-id 各自随机生成；
 - **上游代理**：每套有自己的 `sing-box.json`，可以指向宿主机上不同的 SOCKS5 端口。
 
-**新建**：双击 `mac/new-instance.command`，输入名字（例如 `work`），再确认这套用哪个代理端口，它会生成 `instances/work/` 下的配置并启动。新实例沿用默认实例的共享目录、缩放和内存设置，需要不同的值时编辑 `instances/work/.env`。
+**新建**：双击 `mac/new-instance.command`，输入名字（例如 `work`），再确认这套用哪个代理（本机端口或局域网的 `IP:端口`），它会生成 `instances/work/` 下的配置并启动。新实例沿用默认实例的共享目录、缩放和内存设置，需要不同的值时编辑 `instances/work/.env`。
 
 **内存**：每套空闲时约占 1–2 GB，打开 Claude 和 Chrome 后会更多。每多开一套，建议在 Docker Desktop 里多分配 4–6 GB，并按需调低各套 `.env` 里的 `MEM_LIMIT`。
 

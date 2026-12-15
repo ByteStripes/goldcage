@@ -139,15 +139,15 @@ new_instance() {
   set_env SINGBOX_CONFIG "./$dir/sing-box.json"
   set_env DATA_DIR ""      # 数据放在这套自己的 Docker 数据卷里
 
+  local cur_host def
+  cur_host="$(sed -nE '/"outbounds"/,/\}/ s/.*"server": "([^"]*)".*/\1/p' "$dir/sing-box.json" | head -n1)"
   cur="$(sed -nE 's/.*"server_port": ([0-9]+).*/\1/p' "$dir/sing-box.json" | head -n1)"
+  def="${cur:-7890}"
+  if [ -n "$cur_host" ] && [ "$cur_host" != host.docker.internal ]; then def="${cur_host}:${def}"; fi
   echo
-  echo "【实例 $name 的上游代理端口】"
-  echo "  这套桌面的全部流量会经这个宿主机 SOCKS5 端口出去。不同实例可以用不同的端口（不同的出口）。"
-  read -r -p "  请输入端口（直接回车沿用 ${cur:-7890}）：" ans
-  ans="${ans:-${cur:-7890}}"
-  [[ "$ans" =~ ^[0-9]+$ ]] || fail "端口必须是数字：$ans"
-  sed -i '' -E "s/\"server_port\": [0-9]+/\"server_port\": ${ans}/" "$dir/sing-box.json"
-  set_env PROXY_URL "http://host.docker.internal:${ans}"
+  echo "【实例 $name 的上游代理】"
+  echo "  这套桌面的全部流量会经这个代理出去。不同实例可以用不同的代理（不同的出口）。"
+  ask_proxy "$dir/sing-box.json" "$def"
 
   echo
   echo "  已创建实例 ${name}：端口 ${port}，主机名 $(get_env BOX_HOSTNAME)，数据卷 $(get_env DATA_VOLUME)"
@@ -166,22 +166,58 @@ ensure_docker() {
   docker info >/dev/null 2>&1 || fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试"
 }
 
-# 首次克隆仓库时：从模板生成默认实例的配置，并询问上游代理端口
+# 询问上游代理，写进 <sing-box.json> 的出站和当前 $ENV_FILE 的 PROXY_URL（构建镜像时用）。
+# 代理软件在这台 Mac 上只填端口；在局域网另一台电脑上填 IP:端口。填完从 Mac 这一侧试连一次。
+# 用法：ask_proxy <sing-box.json> <回车时的默认值，例如 7890 或 192.168.1.10:7890>；结果说明放在 PROXY_SHOWN
+ask_proxy() {
+  local sb="$1" def="$2" ans yn host port test_host code
+  echo "  代理软件装在这台 Mac 上：只填端口，例如 7890"
+  echo "  代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（那台电脑的代理要开启「允许局域网连接」）"
+  while true; do
+    read -r -p "  请输入代理（直接回车用 ${def}）：" ans || fail "没有读到输入，请双击 mac/start.command 运行"
+    ans="${ans:-$def}"; ans="${ans// /}"; ans="${ans#*://}"; ans="${ans%/}"
+    if [[ "$ans" =~ ^[0-9]{1,5}$ ]]; then
+      host=host.docker.internal; port="$ans"
+    elif [[ "$ans" =~ ^([A-Za-z0-9.-]+):([0-9]{1,5})$ ]]; then
+      host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
+    else
+      echo "  ✗ 格式不对：只填端口（7890），或者填 IP:端口（192.168.1.10:7890）"; continue
+    fi
+    if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then echo "  ✗ 端口要在 1 到 65535 之间"; continue; fi
+    # 容器里的 127.0.0.1 是容器自己，本机代理要经 host.docker.internal 访问
+    case "$host" in localhost|127.0.0.1) host=host.docker.internal ;; esac
+    test_host="$host"; [ "$host" = host.docker.internal ] && test_host=127.0.0.1
+    printf '  正在测试代理...'
+    code="$(curl -s -o /dev/null -m 8 -w '%{http_code}' --socks5-hostname "${test_host}:${port}" https://www.gstatic.com/generate_204 2>/dev/null)"
+    if [ "$code" = 204 ]; then echo " 可以连通"; break; fi
+    echo " 连不通"
+    read -r -p "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址：" yn || fail "没有读到输入，请双击 mac/start.command 运行"
+    case "$yn" in [yY]*) break ;; esac
+  done
+  # 只改出站那一段的 server（DNS 那段也有一个 server，不能动）
+  sed -i '' -E "/\"outbounds\"/,/\}/ s/\"server\": \"[^\"]*\"/\"server\": \"${host}\"/" "$sb"
+  sed -i '' -E "s/\"server_port\": [0-9]+/\"server_port\": ${port}/" "$sb"
+  set_env PROXY_URL "http://${host}:${port}"
+  if [ "$host" = host.docker.internal ]; then PROXY_SHOWN="本机端口 ${port}"; else PROXY_SHOWN="${host}:${port}"; fi
+}
+
+# 首次克隆仓库时：从模板生成默认实例的配置，并询问上游代理
 first_run_default() {
   if [ ! -f .env ] && [ -f .env.example ]; then
     cp .env.example .env
     chmod 600 .env
   fi
   if [ ! -f proxy/sing-box.json ] && [ -f proxy/sing-box.json.example ]; then
-    cp proxy/sing-box.json.example proxy/sing-box.json
+    # 先写到临时文件，填完才放到位：中途关掉窗口的话，下次还会重新询问
+    local tmp; tmp="$(mktemp)"
+    cp proxy/sing-box.json.example "$tmp"
     echo
-    echo "【首次配置：宿主机上游代理端口】"
-    echo "  容器全部流量会通过 sing-box 透明网关转发到宿主机 SOCKS5 全局代理端口。"
-    read -r -p "  请输入宿主机代理端口（直接回车默认 7890）：" PROXY_PORT
-    PROXY_PORT="${PROXY_PORT:-7890}"
-    sed -i '' -E "s/\"server_port\": [0-9]+/\"server_port\": ${PROXY_PORT}/" proxy/sing-box.json
-    sed -i '' -E "s|^PROXY_URL=.*|PROXY_URL=http://host.docker.internal:${PROXY_PORT}|" .env
-    echo "  已写入上游代理端口：${PROXY_PORT}"
+    echo "【首次配置：上游代理】"
+    echo "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
+    ask_proxy "$tmp" 7890
+    chmod 644 "$tmp"
+    mv "$tmp" proxy/sing-box.json
+    echo "  已写入上游代理：${PROXY_SHOWN}"
   fi
 }
 
