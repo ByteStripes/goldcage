@@ -231,7 +231,6 @@ function Start-Box {
         Write-Host ""
         Write-Host " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
         Write-Host " 作者 jidouqie · 欢迎抖音关注「吉豆茄」" -ForegroundColor Yellow
-        Write-Host " 源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
     }
     Start-Sleep -Seconds 5
 }
