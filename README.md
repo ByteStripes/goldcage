@@ -92,7 +92,7 @@ goldcage/
 │  └─ keysync/                  GTK 输入法模块源码（防中文丢字，构建镜像时编译）
 ├─ docs/
 │  ├─ index.html                项目主页（可用 GitHub Pages 发布：Settings → Pages → main 分支的 /docs）
-│  ├─ assets/                   主页和 README 用的形象图（CC BY-NC-SA 4.0，见下文）
+│  ├─ assets/                   主页和 README 用的形象图（AI 生成，见下文）
 │  ├─ architecture.md           技术架构、隔离做法与已知限制
 │  └─ input-drop.md             中文输入丢字的原因、证据与修复
 ├─ tools/
@@ -297,10 +297,7 @@ Copyright © 2026 [jidouqie](https://github.com/jidouqie)。作者 jidouqie，�
 
 ### 形象素材
 
-`docs/assets/` 里的图片是「Claude 大小姐 · 金丝笼」形象，由 jidouqie 基于 B 站画师 ZipZipPipe 的「Claude娘」二创。它们**不适用**上面的 PolyForm 许可证，而是按 **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)** 授权：
-- 使用时注明原作者 ZipZipPipe（以及二创作者 jidouqie）；
-- 仅限非商业用途；
-- 修改后再分发，须沿用同样的授权。
+`docs/assets/` 里的图片是「Claude 大小姐 · 金丝笼」形象，由 jidouqie 用 AI 生成，形象基于 B 站画师 ZipZipPipe 的「Claude娘」二创。这些图片不包含在上面的代码许可证里。
 
 ### 第三方软件
 

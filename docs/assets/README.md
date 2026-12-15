@@ -1,13 +1,8 @@
 # 形象素材
 
-本目录的图片是「Claude 大小姐 · 金丝笼」形象，由 jidouqie 基于 B 站画师 **ZipZipPipe** 的「Claude娘」二创，为了网页使用做了缩放和压缩。
+本目录的图片是「Claude 大小姐 · 金丝笼」形象，由 jidouqie 用 AI 生成，形象基于 B 站画师 **ZipZipPipe** 的「Claude娘」二创，为了网页使用做了缩放和压缩。
 
-授权：**[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**（署名—非商业性使用—相同方式共享）。
-- 使用时注明原作者 ZipZipPipe（以及二创作者 jidouqie）；
-- 仅限非商业用途；
-- 修改后再分发，须沿用同样的授权。
-
-这些图片不适用仓库根目录 LICENSE 中的 PolyForm Noncommercial 许可证。
+这些图片不包含在仓库根目录 LICENSE 的代码许可证里。
 
 | 文件 | 尺寸 | 用途 |
 |---|---|---|
