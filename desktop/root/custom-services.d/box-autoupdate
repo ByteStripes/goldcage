@@ -1,7 +1,0 @@
-#!/usr/bin/with-contenv bash
-# 后台服务：容器长期运行时，每 24 小时检查一次 Claude 桌面版 / Chrome 更新
-# （Claude Code 命令行版自己会自动更新，不在这里处理）
-while true; do
-  sleep 86400
-  /usr/local/bin/box-update --quiet || true
-done

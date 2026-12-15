@@ -17,14 +17,19 @@ fail() { echo; echo "✗ $*"; [ -t 0 ] && { echo "按回车关闭"; read -r; }; 
 # GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）。
 # 作者自用：.env 里 LICENSE_KEY 的 SHA-256 等于下面的值时不显示。其他人请保留署名。
 NOTICE_OWNER_SHA256=2f1792f6f93acdbae1c68d219296b179a6f3851d2bb3b49c6e14f055606a66d7
-show_notice() {
+# 作者自用：不显示署名声明，也不在桌面放图标
+is_author() {
   local k
   k="$(grep -E '^LICENSE_KEY=' .env 2>/dev/null | tail -n1 | cut -d= -f2-)"
-  if [ -n "$k" ] && [ "$(printf %s "$k" | shasum -a 256 | cut -d' ' -f1)" = "$NOTICE_OWNER_SHA256" ]; then return 0; fi
+  [ -n "$k" ] && [ "$(printf %s "$k" | shasum -a 256 | cut -d' ' -f1)" = "$NOTICE_OWNER_SHA256" ]
+}
+show_notice() {
+  if is_author; then return 0; fi
   echo
   echo "────────────────────────────────────────────────────────────"
   echo " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案"
   echo " 作者 jidouqie · 欢迎抖音关注「吉豆茄」"
+  echo " 源码：https://github.com/jidouqie/goldcage"
   echo "────────────────────────────────────────────────────────────"
 }
 
@@ -240,26 +245,105 @@ legacy_down() {
   fi
 }
 
+# 用独立窗口打开桌面（NO_BROWSER=1 时不打开）
+open_desktop() {
+  [ "${NO_BROWSER:-0}" = 1 ] && return 0
+  if [ -d "/Applications/Google Chrome.app" ]; then open -na "Google Chrome" --args "--app=http://127.0.0.1:$1"
+  else open "http://127.0.0.1:$1"; fi
+}
+
 start_instance() {
-  local port _
+  local port img t0 told
   instance_use "$1" || fail "没有这个实例：$1"
+  port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
   echo
   echo "======== 实例 $INSTANCE ========"
+  # 容器常驻后台：已经在运行就直接打开窗口
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$port"; then
+    echo "实例 $INSTANCE 已在运行，正在打开桌面..."
+    open_desktop "$port"
+    return 0
+  fi
   setup_dirs
   ensure_identity
-  echo "检查镜像更新..."
-  dc pull --ignore-buildable -q 2>/dev/null || true
-  dc build -q || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+  # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 mac/rebuild.command）；只有第一次没有镜像时才构建
+  img="$(get_env DESKTOP_IMAGE)"; img="${img:-goldcage-desktop:latest}"
+  if ! docker image inspect "$img" >/dev/null 2>&1; then
+    echo "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。"
+    dc build || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+  fi
   apply_dmi_override
   docker volume create "$(get_env DATA_VOLUME)" >/dev/null 2>&1 || true
   legacy_down
   dc up -d || fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
-  port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
   echo "等待桌面就绪..."
-  for _ in $(seq 1 60); do curl -s -o /dev/null "http://127.0.0.1:$port" && break; sleep 2; done
-  if [ "${NO_BROWSER:-0}" != 1 ]; then
-    if [ -d "/Applications/Google Chrome.app" ]; then open -na "Google Chrome" --args "--app=http://127.0.0.1:$port"
-    else open "http://127.0.0.1:$port"; fi
-  fi
+  t0=$SECONDS; told=0
+  while [ $((SECONDS - t0)) -lt 300 ]; do
+    curl -s -o /dev/null -m 2 "http://127.0.0.1:$port" && break
+    sleep 2
+    if [ "$told" = 0 ] && [ $((SECONDS - t0)) -gt 30 ]; then
+      echo "（新数据卷第一次启动时，要在桌面里装好 Claude Code，网络慢时需要几分钟）"; told=1
+    fi
+  done
+  open_desktop "$port"
   echo "实例 $INSTANCE 已启动：http://127.0.0.1:$port"
+}
+
+# ---------- 桌面图标 ----------
+# 第一次启动成功后，在桌面放一个「GoldCage 金丝笼」小程序，双击直接用 Chrome 的独立窗口打开桌面网页
+# （Docker Desktop 开机自启、容器常驻后台，所以不经过脚本）。端口变了会自动更新；
+# 用户自己删掉后不再放回（默认实例的 .env 里记 DESKTOP_SHORTCUT=1）；作者自用时不放。
+# shellcheck disable=SC2016  # 生成的小程序里 $URL 要原样保留
+desktop_app_script() {
+  printf '%s\n' '#!/bin/bash' \
+    '# GoldCage 桌面图标（由 mac/start.command 生成）：直接用独立窗口打开 GoldCage 桌面' \
+    "URL='$1'" \
+    'if [ -d "/Applications/Google Chrome.app" ]; then open -na "Google Chrome" --args "--app=$URL"' \
+    'else open "$URL"; fi'
+}
+
+ensure_desktop_app() {
+  local app="$HOME/Desktop/GoldCage 金丝笼.app" exe port want img saved="$ENV_FILE" isnew=1
+  [ -d "$HOME/Desktop" ] || return 0
+  if is_author; then return 0; fi
+  exe="$app/Contents/MacOS/GoldCage"
+  ENV_FILE=.env
+  port="$(get_env DESKTOP_PORT)"
+  want="$(desktop_app_script "http://127.0.0.1:${port:-3000}")"
+  if [ -d "$app" ]; then
+    isnew=0
+    if [ "$(cat "$exe" 2>/dev/null)" = "$want" ]; then ENV_FILE="$saved"; return 0; fi
+  elif [ -n "$(get_env DESKTOP_SHORTCUT)" ]; then
+    ENV_FILE="$saved"; return 0
+  fi
+  rm -rf "$app"
+  if ! mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"; then ENV_FILE="$saved"; return 0; fi
+  cat > "$app/Contents/Info.plist" <<'EOS'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>GoldCage</string>
+  <key>CFBundleDisplayName</key><string>GoldCage 金丝笼</string>
+  <key>CFBundleIdentifier</key><string>local.goldcage.launcher</string>
+  <key>CFBundleExecutable</key><string>GoldCage</string>
+  <key>CFBundleIconFile</key><string>GoldCage</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOS
+  printf '%s\n' "$want" > "$exe"
+  chmod 755 "$exe"
+  # 图标：sips 不能直接把 180px 的 PNG 转成 icns，先放大到 256px 再转
+  img="$(mktemp -d)"
+  sips -z 256 256 docs/assets/apple-touch-icon.png --out "$img/icon.png" >/dev/null 2>&1 \
+    && sips -s format icns "$img/icon.png" --out "$app/Contents/Resources/GoldCage.icns" >/dev/null 2>&1 || true
+  rm -rf "$img"
+  touch "$app"
+  set_env DESKTOP_SHORTCUT 1
+  ENV_FILE="$saved"
+  if [ "$isnew" = 1 ]; then echo "已在桌面放了「GoldCage 金丝笼」图标，以后双击它就能直接打开。"; fi
+  return 0
 }

@@ -1,3 +1,0 @@
-#!/usr/bin/with-contenv bash
-# 每次容器启动：先把 Claude 桌面版和 Chrome 升级到最新
-/usr/local/bin/box-update || echo "[init] 启动时更新失败（可能是网络问题），继续启动" >&2

@@ -165,8 +165,8 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 4. **中文输入丢字只在测试台里验证过。** keysync 在测试台（Google Chrome）里已经做到 0 丢字，Claude 桌面版（Electron）上的效果要靠日常使用确认，见第 7 节。
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
-7. **每次容器启动都会同步执行一次 apt 升级**（`20-update`），网络慢时桌面出来得慢；升级装在容器层里，重建容器后会再升级一次。
-8. **Windows 脚本没有在真机上测过。** macOS（Apple 芯片）是主要测试平台。Windows 脚本只管理默认实例，多开请用命令行。
+7. **不会自动更新。** 启动时不检查镜像，容器里也不自动升级 Claude 桌面版和 Chrome，只有你在桌面点「Update Claude」或运行 `update` 脚本时才升级。这样的升级装在容器层里，重建容器（例如运行 `rebuild`）后会回到镜像里的版本，要再点一次。
+8. **Windows 脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主要测试平台，Windows 脚本在 Windows 11 上实测过。
 9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 GoldCage。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
 10. **旧安装的数据卷名还是 `claudebox-home`**，会出现在挂载信息里。想改名需要迁移数据：停止这套 → 新建一个通用名字的卷并把数据复制过去 → 在 env 文件里设置 `DATA_VOLUME` → 启动。`box-check` 会对此报警。
 
@@ -175,22 +175,22 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 **容器启动顺序**（linuxserver 的 s6 初始化）：
 1. `05-locale-proxy`：锁定时区和语言；
 2. `10-identity`：生成或恢复 machine-id 和硬件身份（`/config/.identity`），有 DMI 时写入覆盖层；
-3. `20-update`：升级 Claude 桌面版、Chrome、Claude Code 和插件策略；
-4. `30-user-setup`：配置 sudo，首次安装 Claude Code，生成启动器、自启动项和 HiDPI 设置，修正 Chrome 语言；
-5. 后台服务 `box-autoupdate`：每 24 小时运行一次 `box-update`；
-6. Selkies 启动 `Xvfb :1` 和 XFCE。XFCE 自启动项负责解锁钥匙环、标记启动器为可信、预占几个特殊键码。
+3. `30-user-setup`：配置 sudo，首次安装 Claude Code（只在数据卷里还没有时），生成启动器、自启动项和 HiDPI 设置，修正 Chrome 语言；
+4. Selkies 启动 `Xvfb :1` 和 XFCE。XFCE 自启动项负责解锁钥匙环、标记启动器为可信、预占几个特殊键码，以及在屏幕尺寸跟着浏览器窗口变化后让桌面按新尺寸重画（`desktop-resize-watch`）。
+
+启动时不运行 `box-update`，也没有定时升级；升级只由用户触发，见上文第 10 节第 7 条。
 
 **宿主机脚本**（`mac/`、`windows/`）：
 
 | 脚本 | 作用 |
 |---|---|
-| `start` | 首次运行时从模板生成 `.env` 和 `sing-box.json`，并询问代理（本机代理只填端口，局域网代理填 `IP:端口`，填完当场测试能否连通）和数据目录 → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 构建镜像 → 检测 DMI → `docker compose up -d` → 打开浏览器 |
+| `start` | 已经在运行就直接打开桌面窗口。否则：首次运行时从模板生成 `.env` 和 `sing-box.json`，并询问代理（本机代理只填端口，局域网代理填 `IP:端口`，填完当场测试能否连通）和数据目录 → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 只有本机还没有镜像时才构建（平时不检查更新）→ 检测 DMI → `docker compose up -d` → 打开浏览器 → 第一次成功后在桌面放「GoldCage 金丝笼」图标（双击直接用浏览器的独立窗口打开桌面网页；作者自用时不放） |
 | `new-instance`（仅 Mac） | 新建一套：生成 `instances/<名字>/` 下的 env 和 sing-box 配置（新端口、随机主机名、独立数据卷、可选不同的代理）→ 启动 |
 | `stop` | `docker compose stop`，数据保留；有多套时可以选一套或全部 |
-| `update` | 在容器里运行 `box-update` |
+| `update` | 在容器里运行 `box-update`，升级 Claude 桌面版、Claude Code 和 Chrome |
 | `check` | 在容器里运行 `box-check` |
 | `config` | 重新设置数据目录并重启 |
-| `rebuild`（仅 Mac） | 给当前镜像打回滚标签 → 构建 → 停止桌面 → 把数据卷备份到 `~/goldcage-backups/` → 重建 → 自检，失败自动回滚。`--check` 只检查 |
+| `rebuild` | 更新镜像。Mac：给当前镜像打回滚标签 → 构建 → 停止桌面 → 把数据卷备份到 `~/goldcage-backups/` → 重建 → 自检，失败自动回滚，`--check` 只检查。Windows：拉取最新的底座镜像并重新构建 → 用新镜像重启 |
 
 Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command work`；`rebuild` 还接受 `--check`。
 

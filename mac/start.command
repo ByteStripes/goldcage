@@ -13,5 +13,6 @@ if [ "$PICKED" = all ]; then
 else
   start_instance "$PICKED"
 fi
+[ "${NO_BROWSER:-0}" = 1 ] || ensure_desktop_app
 show_notice
 echo "提示：如需将 Cmd+W / Cmd+T 优先传进桌面，请点左侧菜单进入全屏（Ctrl+Shift+F），或在窗口模式下直接用 Ctrl+W。"

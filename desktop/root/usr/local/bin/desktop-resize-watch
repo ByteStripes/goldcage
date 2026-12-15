@@ -1,0 +1,21 @@
+#!/bin/bash
+# 远程桌面的分辨率跟着浏览器窗口变化。屏幕尺寸变了以后，xfdesktop 有时不按新尺寸重画
+# （壁纸只显示放大后的一角，或者新出来的区域是黑的）。由自启动项在登录时运行：
+# 登录后先重启一次 xfdesktop（窗口可能在它启动前后改过尺寸），之后每秒看一次屏幕尺寸，
+# 变了并且稳定下来就再重启一次。
+size() { xwininfo -root 2>/dev/null | awk '/Width:/ { w = $2 } /Height:/ { h = $2 } END { if (w) print w "x" h }'; }
+restart_desktop() {
+  xfdesktop --quit >/dev/null 2>&1
+  sleep 1
+  pgrep -x xfdesktop >/dev/null || { xfdesktop >/dev/null 2>&1 </dev/null & }
+}
+for _ in $(seq 1 30); do pgrep -x xfdesktop >/dev/null && break; sleep 1; done
+last=""
+while sleep 1; do
+  cur="$(size)"
+  if [ -z "$cur" ] || [ "$cur" = "$last" ]; then continue; fi
+  # 拖动窗口边框时尺寸会连续变化，等它停下来
+  while sleep 1; do next="$(size)"; [ "$next" = "$cur" ] && break; cur="$next"; done
+  restart_desktop
+  last="$cur"
+done

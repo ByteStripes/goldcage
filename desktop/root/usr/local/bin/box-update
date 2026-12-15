@@ -1,6 +1,6 @@
 #!/bin/bash
 # 一键升级 Claude 全家桶：Claude Desktop、Claude Code CLI、Chrome 及 Claude 浏览器插件策略、Claude Duet
-# 可在桌面点击 "Update Claude" 图标、在终端运行 box-update，或由后台定时任务调用（--quiet）。
+# 只在用户主动触发时运行：桌面上的 "Update Claude" 图标、宿主机的 update 脚本，或在终端运行 box-update（--quiet 不输出过程）。
 set -uo pipefail
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
 log() { [ "$QUIET" = 1 ] || echo "[update] $*"; }

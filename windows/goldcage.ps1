@@ -1,8 +1,9 @@
 ﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat 调用）
-#   -Action start  ：启动（第一次运行、或保存的目录在这台电脑上不存在时询问目录）
+#   -Action start  ：已在运行就直接打开窗口；否则启动（第一次运行、或保存的目录在这台电脑上不存在时询问目录）
 #   -Action config ：重新设置目录，然后重启
 #   修订：qGfMmHo-LjKCFXmV22SXjxnX
-param([ValidateSet('start', 'config')][string]$Action = 'start')
+#   -Action rebuild：拉取最新的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
+param([ValidateSet('start', 'config', 'rebuild')][string]$Action = 'start')
 
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -46,7 +47,7 @@ function Clean-Path([string]$p) {
     return $p
 }
 
-function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpty, [bool]$Force) {
+function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpty, [bool]$Force, [string[]]$Note = @()) {
     $cur = Get-EnvValue $Key
     $curExists = ($cur) -and (Test-Path -LiteralPath $cur -PathType Container)
     $curIsInternal = ($null -ne $cur) -and ($cur -eq '') -and $AllowEmpty
@@ -59,6 +60,8 @@ function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpt
     if ($curExists) { $keep = $cur }
     elseif ($curIsInternal) { $keep = '-' }
 
+    # 需要提问时才显示说明（已经设置过就直接返回，不打印）
+    foreach ($line in $Note) { Write-Host "  $line" -ForegroundColor DarkGray }
     while ($true) {
         Write-Host ""
         Write-Host "【$Desc】" -ForegroundColor Cyan
@@ -97,72 +100,142 @@ function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpt
 }
 
 function Setup-Dirs([bool]$Force) {
-    Write-Host "  说明：Windows 上把用户数据放在真机文件夹，可能出现 SSH 私钥权限报错、Chrome 偶尔变慢；" -ForegroundColor DarkGray
-    Write-Host "        放在 Docker 内部存储最稳定（会占用 Docker 虚拟磁盘 1-2 GB）。" -ForegroundColor DarkGray
-    Ask-Dir 'DATA_DIR' '用户数据目录（Chrome 资料、Claude 登录状态，里面有登录凭证）' '-' $true $Force
+    $note = @(
+        '说明：Windows 上把用户数据放在真机文件夹，可能出现 SSH 私钥权限报错、Chrome 偶尔变慢；',
+        '      放在 Docker 内部存储最稳定（会占用 Docker 虚拟磁盘 1-2 GB）。'
+    )
+    Ask-Dir 'DATA_DIR' '用户数据目录（Chrome 资料、Claude 登录状态，里面有登录凭证）' '-' $true $Force $note
 }
 
-# 浏览器会沿用上次保存的窗口大小，--start-maximized 只在第一次生效：等应用窗口出现后再把它最大化。
-# 只认 Chrome / Edge 进程里标题完全相同的可见窗口，不会动到别的程序
-function Maximize-AppWindow([string]$Title) {
-    try {
-        if (-not ('GcWin' -as [type])) {
-            Add-Type -TypeDefinition @"
-using System; using System.Text; using System.Runtime.InteropServices;
+# 浏览器会沿用上次保存的窗口大小，--start-maximized 只在第一次生效，所以打开后自己把窗口最大化。
+# 要在页面连上桌面之前就最大化：连上之后再改大小，桌面背景有时不会重画新出来的区域（留黑边）。
+# 只认 Chrome / Edge 进程里新出现的可见窗口，不会动到别的程序
+function Add-GcWin {
+    if ('GcWin' -as [type]) { return }
+    Add-Type -TypeDefinition @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class GcWin {
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
-    public static IntPtr Find(string title, uint[] pids) {
-        IntPtr found = IntPtr.Zero;
+    public static IntPtr[] List(uint[] pids) {
+        var r = new List<IntPtr>();
         EnumWindows((h, l) => {
-            if (!IsWindowVisible(h)) return true;
-            var sb = new StringBuilder(256); GetWindowText(h, sb, 256);
-            if (sb.ToString() != title) return true;
+            if (!IsWindowVisible(h) || GetWindowTextLength(h) == 0) return true;
             uint pid; GetWindowThreadProcessId(h, out pid);
-            if (Array.IndexOf(pids, pid) < 0) return true;
-            found = h; return false;
+            if (Array.IndexOf(pids, pid) >= 0) r.Add(h);
+            return true;
         }, IntPtr.Zero);
-        return found;
+        return r.ToArray();
     }
+    public static string Title(IntPtr h) { var sb = new StringBuilder(256); GetWindowText(h, sb, 256); return sb.ToString(); }
 }
 "@
-        }
-        # 新数据卷第一次启动时，页面标题要等桌面连上才变成 $Title，最多等 60 秒
-        for ($i = 0; $i -lt 120; $i++) {
-            $pids = [uint32[]]@(Get-Process chrome, msedge -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-            $h = [GcWin]::Find($Title, $pids)
-            if ($h -ne [IntPtr]::Zero) { [void][GcWin]::ShowWindow($h, 3); return }
-            Start-Sleep -Milliseconds 500
+}
+
+function Get-BrowserWindows {
+    $pids = [uint32[]]@(Get-Process chrome, msedge -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    return @([GcWin]::List($pids))
+}
+
+function Open-AppWindow([string]$Browser, [string]$Url, [string]$Title) {
+    $before = @()
+    try { Add-GcWin; $before = Get-BrowserWindows } catch { }
+    Start-Process -FilePath $Browser -ArgumentList "--app=$Url", '--start-maximized'
+    try {
+        # 每 0.1 秒找一次新窗口；10 秒后还没找到，就按页面标题找（新数据卷第一次启动时标题最多要等 60 秒）
+        for ($i = 0; $i -lt 600; $i++) {
+            $wins = Get-BrowserWindows
+            $hit = $wins | Where-Object { $before -notcontains $_ } | Select-Object -First 1
+            if (-not $hit -and $i -ge 100) { $hit = $wins | Where-Object { [GcWin]::Title($_) -eq $Title } | Select-Object -First 1 }
+            if ($hit) { [void][GcWin]::ShowWindow($hit, 3); return }
+            Start-Sleep -Milliseconds 100
         }
     } catch { }
 }
 
-# ---------- 启动 ----------
-function Start-Box {
-    Setup-Dirs $false
-    $d = Get-EnvValue 'DATA_DIR'
-    Write-Host ""
-    if ($d) { Write-Host "数据目录：$d" } else { Write-Host "数据目录：（Docker 内部存储）" }
+# Chrome 优先，其次 Edge（Windows 10/11 自带）；都没有时返回空
+function Get-Browser {
+    return @(
+        (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+        (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe')
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+}
 
-    docker info *> $null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "正在启动 Docker Desktop..."
-        $exe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-        if (Test-Path $exe) { Start-Process $exe }
-        for ($i = 0; $i -lt 60; $i++) {
-            Start-Sleep -Seconds 2
-            docker info *> $null
-            if ($LASTEXITCODE -eq 0) { break }
+# 作者自用（.env 里 LICENSE_KEY 的 SHA-256 对得上）：不显示署名声明，也不在桌面放图标
+function Test-AuthorMode {
+    $k = Get-EnvValue 'LICENSE_KEY'
+    if (-not $k) { return $false }
+    $kh = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($k)) | ForEach-Object { $_.ToString('x2') })
+    return ($kh -eq '2f1792f6f93acdbae1c68d219296b179a6f3851d2bb3b49c6e14f055606a66d7')
+}
+
+# 和 Mac 版一样用独立的应用窗口打开，并且最大化（桌面分辨率跟着窗口走）：优先 Chrome，其次 Edge（Windows 10/11 自带），都没有时用默认浏览器
+function Open-Desktop([string]$url) {
+    $browser = Get-Browser
+    if ($browser) {
+        $title = Get-EnvValue 'UI_TITLE'; if (-not $title) { $title = 'Desktop' }
+        Open-AppWindow $browser $url $title
+    } else { Start-Process $url }
+}
+
+# 桌面图标「GoldCage 金丝笼」：第一次启动成功后放一个，双击直接用浏览器的独立窗口打开桌面网页
+# （Docker Desktop 开机自启、容器常驻后台，所以不经过脚本）。项目搬家、端口或浏览器变了会自动更新；
+# 用户自己删掉后不再放回（.env 里记 DESKTOP_SHORTCUT=1）；作者自用时不放
+function Update-DesktopShortcut([string]$url) {
+    try {
+        if (Test-AuthorMode) { return }
+        $browser = Get-Browser
+        if (-not $browser) { return }
+        $desk = [Environment]::GetFolderPath('Desktop')
+        if (-not $desk) { return }
+        $lnk = Join-Path $desk 'GoldCage 金丝笼.lnk'
+        $arguments = "--app=$url --start-maximized"
+        $icon = Join-Path $Root 'docs\assets\favicon.ico'
+        if (Test-Path -LiteralPath $icon) { $iconLoc = "$icon,0" } else { $iconLoc = "$browser,0" }
+        $ws = New-Object -ComObject WScript.Shell
+        $isNew = -not (Test-Path -LiteralPath $lnk)
+        if (-not $isNew) {
+            $cur = $ws.CreateShortcut($lnk)
+            if ($cur.TargetPath -eq $browser -and $cur.Arguments -eq $arguments -and $cur.IconLocation -eq $iconLoc) { return }
+        } elseif (Get-EnvValue 'DESKTOP_SHORTCUT') {
+            return
         }
-        docker info *> $null
-        if ($LASTEXITCODE -ne 0) { Fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试" }
-    }
+        $s = $ws.CreateShortcut($lnk)
+        $s.TargetPath = $browser
+        $s.Arguments = $arguments
+        $s.WorkingDirectory = Split-Path -Parent $browser
+        $s.IconLocation = $iconLoc
+        $s.Description = '打开 GoldCage 隔离桌面'
+        $s.Save()
+        Set-EnvValue 'DESKTOP_SHORTCUT' '1'
+        if ($isNew) { Write-Host "已在桌面放了「GoldCage 金丝笼」图标，以后双击它就能直接打开。" -ForegroundColor Green }
+    } catch { }
+}
 
-    # 每台安装独立的主机名和数据卷名：缺失或还是旧版本固定默认值时生成，之后保持不变
+function Ensure-Docker {
+    docker info *> $null
+    if ($LASTEXITCODE -eq 0) { return }
+    Write-Host "正在启动 Docker Desktop..."
+    $exe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+    if (Test-Path $exe) { Start-Process $exe }
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Seconds 2
+        docker info *> $null
+        if ($LASTEXITCODE -eq 0) { return }
+    }
+    Fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试"
+}
+
+# 每台安装独立的主机名和数据卷名：缺失或还是旧版本固定默认值时生成，之后保持不变
+function Ensure-Identity {
     $h = Get-EnvValue 'BOX_HOSTNAME'
     if (-not $h -or $h -eq 'debian-desktop') {
         $names = 'alex amy andrew anna ben beth brian carlos chris claire daniel david diana emily emma eric ethan grace hannah henry isaac jack james jason jenny jessica john jordan josh julia kate kevin kyle laura leo linda lucas luke maria mark matt maya megan michael mike nate nick nina noah olivia omar paul peter rachel ryan sam sara sean sophia steve tom tony tyler victor will zoe' -split ' '
@@ -178,18 +251,25 @@ function Start-Box {
         Set-EnvValue 'DATA_VOLUME' $vol
     }
     docker volume create $vol *> $null
+}
 
-    Write-Host "检查镜像更新..."
-    docker compose pull --ignore-buildable -q *> $null
+# ---------- 启动 ----------
+function Start-Box {
+    Setup-Dirs $false
+    $d = Get-EnvValue 'DATA_DIR'
+    Write-Host ""
+    if ($d) { Write-Host "数据目录：$d" } else { Write-Host "数据目录：（Docker 内部存储）" }
+
+    Ensure-Docker
+    Ensure-Identity
+    # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 windows\rebuild.bat）；只有第一次没有镜像时才构建
     $img = Get-EnvValue 'DESKTOP_IMAGE'; if (-not $img) { $img = 'goldcage-desktop:latest' }
     docker image inspect $img *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
         docker compose build
-    } else {
-        docker compose build -q
+        if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     }
-    if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
 
     # Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层
     Remove-Item -LiteralPath (Join-Path $Root 'compose.override.yaml') -ErrorAction SilentlyContinue
@@ -206,31 +286,23 @@ function Start-Box {
     $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
     $url = "http://127.0.0.1:$port"
     Write-Host "等待桌面就绪..."
-    for ($i = 0; $i -lt 60; $i++) {
+    $t0 = Get-Date; $told = $false
+    while (((Get-Date) - $t0).TotalMinutes -lt 5) {
         try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; break } catch { Start-Sleep -Seconds 2 }
+        if (-not $told -and ((Get-Date) - $t0).TotalSeconds -gt 30) {
+            Write-Host "（新数据卷第一次启动时，要在桌面里装好 Claude Code，网络慢时需要几分钟）" -ForegroundColor DarkGray
+            $told = $true
+        }
     }
-    # 和 Mac 版一样用独立的应用窗口打开，并且最大化（桌面分辨率跟着窗口走）：优先 Chrome，其次 Edge（Windows 10/11 自带），都没有时用默认浏览器
-    $browser = @(
-        (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
-        (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
-        (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe')
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-    if ($browser) {
-        Start-Process -FilePath $browser -ArgumentList "--app=$url", '--start-maximized'
-        $title = Get-EnvValue 'UI_TITLE'; if (-not $title) { $title = 'Desktop' }
-        Maximize-AppWindow $title
-    } else { Start-Process $url }
+    Open-Desktop $url
     Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
+    Update-DesktopShortcut $url
     # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）；作者自用（LICENSE_KEY 哈希匹配）时不显示
-    $k = Get-EnvValue 'LICENSE_KEY'
-    $kh = ''
-    if ($k) { $kh = -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($k)) | ForEach-Object { $_.ToString('x2') }) }
-    if ($kh -ne '2f1792f6f93acdbae1c68d219296b179a6f3851d2bb3b49c6e14f055606a66d7') {
+    if (-not (Test-AuthorMode)) {
         Write-Host ""
         Write-Host " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
         Write-Host " 作者 jidouqie · 欢迎抖音关注「吉豆茄」" -ForegroundColor Yellow
+        Write-Host " 源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
     }
     Start-Sleep -Seconds 5
 }
@@ -293,6 +365,28 @@ if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBox
 }
 if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
 
+# 容器常驻后台：已经在运行就直接打开窗口，没运行才走完整的启动
+if ($Action -eq 'start') {
+    $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
+    $url = "http://127.0.0.1:$port"
+    $up = $false
+    try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; $up = $true } catch { }
+    if ($up) {
+        Write-Host "GoldCage 已在运行，正在打开桌面..."
+        Open-Desktop $url
+        Update-DesktopShortcut $url
+        exit 0
+    }
+}
+if ($Action -eq 'rebuild') {
+    Ensure-Docker
+    Ensure-Identity
+    Write-Host "正在更新镜像：下载最新的基础镜像并重新构建，通常需要几分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
+    docker compose pull --ignore-buildable
+    docker compose build --pull
+    if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，原来的容器没有动。请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
+    Write-Host "镜像已更新，正在用新镜像重启（登录状态在数据卷里，不会丢）..." -ForegroundColor Green
+}
 if ($Action -eq 'config') {
     Setup-Dirs $true
     Write-Host ""

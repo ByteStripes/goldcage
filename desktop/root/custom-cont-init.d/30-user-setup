@@ -53,6 +53,14 @@ Name=Reserve Keycodes
 Exec=bash -c 'xmodmap -e "keycode 8 = VoidSymbol" -e "keycode 93 = VoidSymbol" -e "keycode 197 = VoidSymbol" -e "keycode 202 = VoidSymbol" 2>/dev/null || true'
 X-GNOME-Autostart-enabled=true
 EOF
+# 屏幕尺寸跟着浏览器窗口变了以后，让桌面按新尺寸重画（见 /usr/local/bin/desktop-resize-watch）
+cat > "$H/.config/autostart/desktop-resize.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Desktop Resize
+Exec=/usr/local/bin/desktop-resize-watch
+X-GNOME-Autostart-enabled=true
+EOF
 # 移除后台 fcitx5 自启动（避免东亚输入法进程特征；Mac 宿主机输入法可直接经 Selkies 输入中文）
 rm -f "$H/.config/autostart/org.fcitx.Fcitx5.desktop"
 
