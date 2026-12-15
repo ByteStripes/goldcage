@@ -6,5 +6,5 @@ echo ############ 容器内看到的信息 ############
 docker compose exec -u root desktop /usr/local/bin/box-check
 echo.
 echo ############ 真机信息（仅显示在你屏幕上，用于对比） ############
-powershell -NoProfile -Command "Get-CimInstance Win32_BIOS | Select-Object SerialNumber; Get-CimInstance Win32_ComputerSystemProduct | Select-Object Name,UUID; Get-NetAdapter | Select-Object Name,MacAddress"
+powershell -NoProfile -Command "Get-CimInstance Win32_BIOS | Format-List SerialNumber; Get-CimInstance Win32_ComputerSystemProduct | Format-List Name,UUID; Get-NetAdapter | Format-Table Name,MacAddress -AutoSize"
 pause

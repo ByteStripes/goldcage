@@ -98,7 +98,7 @@ goldcage/
 ├─ tools/
 │  └─ input-repro/              丢字复现与回归测试工具（在桌面容器里运行）
 ├─ mac/                         macOS 双击脚本（start / stop / update / check / config / rebuild）
-└─ windows/                     Windows 双击脚本与 .wslconfig 示例（未在真机实测）
+└─ windows/                     Windows 双击脚本与 .wslconfig 示例
 ```
 
 ---
@@ -107,7 +107,7 @@ goldcage/
 
 ### 1. 环境要求
 
-- **macOS**（Apple Silicon / Intel）或 **Windows 10/11 64 位**（WSL 2）。主要在 macOS（Apple 芯片）上测试；Windows 脚本还没有在真机上验证过。
+- **macOS**（Apple Silicon / Intel）或 **Windows 10/11 64 位**（WSL 2）。主要在 macOS（Apple 芯片）上测试；Windows 脚本已在 Windows 11 + Docker Desktop 4.55（WSL 2）上实测。
 - 建议宿主机内存 **16 GB+**，Docker Desktop 默认推荐分配 **10 核 CPU / 8 GB 内存**（容器 `MEM_LIMIT=6g` 留出 2 GB 余量防 OOM；按需动态占用），磁盘剩余 **15 GB+**
 - 已安装 **Docker Desktop** 和本机代理软件（Clash / Mihomo / sing-box / Karing 等支持 SOCKS5 的客户端）
 - 本机浏览器建议使用 **Chrome** 或 **Edge**
@@ -147,6 +147,8 @@ cp proxy/sing-box.json.example proxy/sing-box.json
 
 > **macOS 快捷方式**：首次直接双击 `mac/start.command` 时，如果未创建 `.env` 和 `proxy/sing-box.json`，脚本会自动从模板复制并交互询问代理端口和共享目录。
 > 若 macOS 15+ 提示无法打开下载的脚本，可在项目目录执行一次：`xattr -dr com.apple.quarantine .`
+>
+> **Windows 快捷方式**：首次双击 `windows\start.bat` 时，脚本同样会从模板生成配置。代理软件在这台电脑上时只填端口；代理在局域网另一台电脑上时填 `IP:端口`（那台电脑的代理要开启"允许局域网连接"）。脚本会当场测试代理能不能连通，再询问数据目录，并按 Windows 的显示缩放设置 `BOX_SCALE`：200% 及以上用 2，其余用 1。启动完成后，用 Chrome（没有时用 Edge）的独立应用窗口打开桌面并最大化。代理软件请用全局模式：规则模式下国内网站会直连，暴露真实 IP，双击 `windows\check.bat` 可以看到两个出口是否一致。
 
 ### 3. 构建并启动
 

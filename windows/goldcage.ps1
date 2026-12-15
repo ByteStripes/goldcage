@@ -102,6 +102,45 @@ function Setup-Dirs([bool]$Force) {
     Ask-Dir 'DATA_DIR' '用户数据目录（Chrome 资料、Claude 登录状态，里面有登录凭证）' '-' $true $Force
 }
 
+# 浏览器会沿用上次保存的窗口大小，--start-maximized 只在第一次生效：等应用窗口出现后再把它最大化。
+# 只认 Chrome / Edge 进程里标题完全相同的可见窗口，不会动到别的程序
+function Maximize-AppWindow([string]$Title) {
+    try {
+        if (-not ('GcWin' -as [type])) {
+            Add-Type -TypeDefinition @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class GcWin {
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+    public static IntPtr Find(string title, uint[] pids) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            if (!IsWindowVisible(h)) return true;
+            var sb = new StringBuilder(256); GetWindowText(h, sb, 256);
+            if (sb.ToString() != title) return true;
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            if (Array.IndexOf(pids, pid) < 0) return true;
+            found = h; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+}
+"@
+        }
+        # 新数据卷第一次启动时，页面标题要等桌面连上才变成 $Title，最多等 60 秒
+        for ($i = 0; $i -lt 120; $i++) {
+            $pids = [uint32[]]@(Get-Process chrome, msedge -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+            $h = [GcWin]::Find($Title, $pids)
+            if ($h -ne [IntPtr]::Zero) { [void][GcWin]::ShowWindow($h, 3); return }
+            Start-Sleep -Milliseconds 500
+        }
+    } catch { }
+}
+
 # ---------- 启动 ----------
 function Start-Box {
     Setup-Dirs $false
@@ -142,7 +181,14 @@ function Start-Box {
 
     Write-Host "检查镜像更新..."
     docker compose pull --ignore-buildable -q *> $null
-    docker compose build -q
+    $img = Get-EnvValue 'DESKTOP_IMAGE'; if (-not $img) { $img = 'goldcage-desktop:latest' }
+    docker image inspect $img *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
+        docker compose build
+    } else {
+        docker compose build -q
+    }
     if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
 
     # Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层
@@ -163,7 +209,19 @@ function Start-Box {
     for ($i = 0; $i -lt 60; $i++) {
         try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; break } catch { Start-Sleep -Seconds 2 }
     }
-    Start-Process $url
+    # 和 Mac 版一样用独立的应用窗口打开，并且最大化（桌面分辨率跟着窗口走）：优先 Chrome，其次 Edge（Windows 10/11 自带），都没有时用默认浏览器
+    $browser = @(
+        (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+        (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe')
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    if ($browser) {
+        Start-Process -FilePath $browser -ArgumentList "--app=$url", '--start-maximized'
+        $title = Get-EnvValue 'UI_TITLE'; if (-not $title) { $title = 'Desktop' }
+        Maximize-AppWindow $title
+    } else { Start-Process $url }
     Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
     # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）；作者自用（LICENSE_KEY 哈希匹配）时不显示
     $k = Get-EnvValue 'LICENSE_KEY'
@@ -178,23 +236,61 @@ function Start-Box {
     Start-Sleep -Seconds 5
 }
 
-# 首次使用（例如刚克隆开源仓库）：从 .example 模板生成本机配置，并询问宿主机上游代理端口
+# 从 Windows 这一侧试一次代理：本机代理用 127.0.0.1，局域网代理用填写的地址
+function Test-Proxy([string]$ProxyHost, [int]$Port) {
+    $h = $ProxyHost
+    if ($h -eq 'host.docker.internal') { $h = '127.0.0.1' }
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if (Test-Path -LiteralPath $curl) {
+        $code = & $curl -s -o NUL -m 8 -w '%{http_code}' --socks5-hostname "${h}:$Port" 'https://www.gstatic.com/generate_204' 2>$null
+        return ($code -eq '204')
+    }
+    $c = New-Object Net.Sockets.TcpClient
+    try { return ($c.ConnectAsync($h, $Port).Wait(3000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
+}
+
+# 首次使用（例如刚克隆开源仓库）：从 .example 模板生成本机配置，并询问上游代理
 $Example = Join-Path $Root '.env.example'
 if (-not (Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath $Example)) {
     Copy-Item -LiteralPath $Example -Destination $EnvFile
+    # 模板按 Mac Retina 屏默认 2 倍缩放；Windows 按系统显示缩放选：200% 及以上用 2，其余用 1
+    $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
+    if (-not $dpi) { $dpi = 96 }
+    if ($dpi -ge 192) { Set-EnvValue 'BOX_SCALE' '2' } else { Set-EnvValue 'BOX_SCALE' '1' }
 }
 $SingBox = Join-Path $Root 'proxy/sing-box.json'
 $SingBoxExample = Join-Path $Root 'proxy/sing-box.json.example'
 if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBoxExample)) {
     Write-Host ""
-    Write-Host "【首次配置：宿主机上游代理端口】" -ForegroundColor Cyan
-    Write-Host "  容器全部流量会通过 sing-box 透明网关转发到宿主机 SOCKS5 全局代理端口。"
-    $port = (Read-Host "  请输入宿主机代理端口（直接回车默认 7890）").Trim()
-    if ($port -notmatch '^[0-9]+$') { $port = '7890' }
-    $json = [IO.File]::ReadAllText($SingBoxExample) -replace '"server_port": [0-9]+', ('"server_port": ' + $port)
+    Write-Host "【首次配置：上游代理】" -ForegroundColor Cyan
+    Write-Host "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
+    Write-Host "  代理软件装在这台电脑上：只填端口，例如 7890"
+    Write-Host "  代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（那台电脑的代理要开启「允许局域网连接」）"
+    while ($true) {
+        $raw = Read-Host "  请输入代理（直接回车默认 7890）"
+        if ($null -eq $raw) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
+        $ans = $raw.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
+        if ($ans -eq '') { $ans = '7890' }
+        if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
+        elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
+        else { Write-Host "  ✗ 格式不对：只填端口（7890），或者填 IP:端口（192.168.1.10:7890）" -ForegroundColor Yellow; continue }
+        if ($port -lt 1 -or $port -gt 65535) { Write-Host "  ✗ 端口要在 1 到 65535 之间" -ForegroundColor Yellow; continue }
+        # 容器里的 127.0.0.1 是容器自己，本机代理要经 host.docker.internal 访问
+        if ($proxyHost -in 'localhost', '127.0.0.1') { $proxyHost = 'host.docker.internal' }
+        Write-Host "  正在测试代理..." -NoNewline
+        if (Test-Proxy $proxyHost $port) { Write-Host " 可以连通" -ForegroundColor Green; break }
+        Write-Host " 连不通" -ForegroundColor Yellow
+        $yn = Read-Host "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址"
+        if ($null -eq $yn) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
+        if ($yn -match '^[yY]') { break }
+    }
+    $json = [IO.File]::ReadAllText($SingBoxExample)
+    $json = $json -replace '"server": "host\.docker\.internal"', ('"server": "' + $proxyHost + '"')
+    $json = $json -replace '"server_port": [0-9]+', ('"server_port": ' + $port)
     [IO.File]::WriteAllText($SingBox, $json, (New-Object Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $EnvFile) { Set-EnvValue 'PROXY_URL' "http://host.docker.internal:$port" }
-    Write-Host "  已写入上游代理端口：$port" -ForegroundColor Green
+    if (Test-Path -LiteralPath $EnvFile) { Set-EnvValue 'PROXY_URL' "http://${proxyHost}:$port" }
+    if ($proxyHost -eq 'host.docker.internal') { $shown = "本机端口 $port" } else { $shown = "${proxyHost}:$port" }
+    Write-Host "  已写入上游代理：$shown" -ForegroundColor Green
 }
 if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
 

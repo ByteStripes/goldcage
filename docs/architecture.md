@@ -65,7 +65,7 @@
   - 默认用同一个端口既当 SOCKS5、又当 HTTP，所以需要"混合端口"。Clash / Mihomo、Karing、v2rayN 等软件的默认端口就是这种。
   - 如果你的软件把两种协议分在两个端口：`sing-box.json` 填 SOCKS5 端口，`PROXY_URL` 填 HTTP 端口。
   - 不支持带账号密码的上游，需要的话手动在 `outbounds[0]` 里加 `username` / `password`。
-  - 代理在局域网另一台机器上时，把 `server` 和 `PROXY_URL` 改成那台机器的地址（未实测）。
+  - 代理在局域网另一台机器上时，把 `server` 和 `PROXY_URL` 改成那台机器的地址，那台机器的代理要允许局域网连接。Windows 的 `start.bat` 首次运行时直接填 `IP:端口` 即可。已实测：Windows 11 用局域网里 Mac 上的 Karing。
 - **UDP**：能不能经 SOCKS5 转出去，取决于代理软件对 SOCKS5 UDP 的支持。在维护者的环境里（macOS + Karing）实测 UDP 转不出去。影响很小：
   - Claude、Chrome、git 都走 TCP；
   - DNS 走 DoH（TCP），不受影响；
@@ -184,7 +184,7 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 
 | 脚本 | 作用 |
 |---|---|
-| `start` | 首次运行时从模板生成 `.env` 和 `sing-box.json`，并询问代理端口和数据目录 → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 构建镜像 → 检测 DMI → `docker compose up -d` → 打开浏览器 |
+| `start` | 首次运行时从模板生成 `.env` 和 `sing-box.json`，并询问代理端口（Windows 版也接受局域网的 `IP:端口`，并当场测试能否连通）和数据目录 → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 构建镜像 → 检测 DMI → `docker compose up -d` → 打开浏览器 |
 | `new-instance`（仅 Mac） | 新建一套：生成 `instances/<名字>/` 下的 env 和 sing-box 配置（新端口、随机主机名、独立数据卷、可选不同的代理端口）→ 启动 |
 | `stop` | `docker compose stop`，数据保留；有多套时可以选一套或全部 |
 | `update` | 在容器里运行 `box-update` |
