@@ -4,6 +4,7 @@
 proxy/sing-box.json
 compose.override.yaml
 instances/
+/作者版/
 
 # 内部交接与备份文件
 HANDOFF.md
