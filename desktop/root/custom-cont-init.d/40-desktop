@@ -1,0 +1,19 @@
+#!/usr/bin/with-contenv bash
+set -eu
+
+# Migrate persisted desktop settings as the desktop user, before XFCE starts.
+if ! s6-setuidgid abc env HOME=/config /usr/local/bin/box-desktop-setup; then
+  echo "[init] Could not migrate desktop preferences. Check /config permissions." >&2
+fi
+
+# Use the fixed-scale Selkies client and sync the base image's app icons.
+web=/usr/share/selkies/web-fixed
+dpr="${GDK_SCALE:-2}"
+[[ "$dpr" =~ ^[0-9]+([.][0-9]+)?$ ]] || dpr=2
+sed -i -E "s#/\*dpr\*/[0-9.]+/\*/dpr\*/#/*dpr*/${dpr}/*/dpr*/#" "$web/index.html"
+for file in manifest.json favicon.ico icon.png icon-512.png; do
+  if [ -f "/usr/share/selkies/web/$file" ]; then
+    cp -f "/usr/share/selkies/web/$file" "$web/$file"
+  fi
+done
+printf '%s' "$web" > /run/s6/container_environment/SELKIES_WEB_ROOT

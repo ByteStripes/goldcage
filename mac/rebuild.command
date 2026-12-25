@@ -106,7 +106,6 @@ done
 if [ "$ok" = 1 ] && dc exec -T desktop test -d /config/.config; then
   log "6/6 完成：桌面已用新镜像启动，GTK_IM_MODULE=keysync，数据目录 /config 在"
   log "在浏览器里重新打开 http://127.0.0.1:${PORT} 即可"
-  show_notice
   pause; exit 0
 fi
 

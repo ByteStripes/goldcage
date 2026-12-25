@@ -75,8 +75,6 @@ services:
       SELKIES_MAC_CMD_AS_CTRL: "true"
       # 浏览器标签页标题和"安装为 App"时的名字。容器里的进程也能读到它，所以默认用通用名字
       TITLE: ${UI_TITLE:-Desktop}
-      # 作者自用开关（见 desktop/root/usr/local/lib/notice.sh）；其他人留空即可，署名声明会正常显示
-      LICENSE_KEY: ${LICENSE_KEY:-}
       # 硬件身份（DMI）、machine-id 不再通过环境变量传入：由 10-identity 首次启动时随机生成，存在数据卷里
     # 不使用 privileged，不挂 docker.sock，不直通任何设备；
     # 默认能力集里没有 SYS_ADMIN / NET_ADMIN。

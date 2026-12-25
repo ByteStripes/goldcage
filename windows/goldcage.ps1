@@ -169,7 +169,6 @@ function Get-Browser {
     ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 }
 
-# 作者自用（.env 里 LICENSE_KEY 的 SHA-256 对得上）：不显示署名声明，也不在桌面放图标
 function Test-AuthorMode {
     $k = Get-EnvValue 'LICENSE_KEY'
     if (-not $k) { return $false }
@@ -297,13 +296,6 @@ function Start-Box {
     Open-Desktop $url
     Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
     Update-DesktopShortcut $url
-    # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）；作者自用（LICENSE_KEY 哈希匹配）时不显示
-    if (-not (Test-AuthorMode)) {
-        Write-Host ""
-        Write-Host " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
-        Write-Host " 作者 jidouqie · 欢迎抖音关注「吉豆茄」" -ForegroundColor Yellow
-        Write-Host " 源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
-    }
     Start-Sleep -Seconds 5
 }
 

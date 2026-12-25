@@ -1,5 +1,5 @@
 # GoldCage 桌面镜像：Debian + XFCE 桌面（Selkies 串流，浏览器访问）
-# 预装：Claude 桌面版（官方 apt 源）、Google Chrome（arm64 无官方包时退回 Chromium）、
+# 预装：T3 Code、Claude 桌面版（官方 apt 源）、Google Chrome（arm64 无官方包时退回 Chromium）、
 #       中文字体、fcitx5（已安装，默认不启动）、gnome-keyring（保存 Claude 登录状态）、ssh 客户端、keysync 输入法模块
 ARG BASE_IMAGE=lscr.io/linuxserver/webtop:debian-xfce
 
@@ -19,7 +19,7 @@ RUN gcc -shared -fPIC -O2 -Wall -Werror -o /src/im-keysync.so /src/im-keysync.c 
 FROM ${BASE_IMAGE}
 
 LABEL org.opencontainers.image.title="GoldCage" \
-      org.opencontainers.image.description="GoldCage 金丝笼：免费、源码公开的 Claude 隔离桌面方案。作者 jidouqie，欢迎抖音关注「吉豆茄」。" \
+      org.opencontainers.image.description="GoldCage Debian XFCE desktop with T3 Code" \
       org.opencontainers.image.authors="jidouqie" \
       org.opencontainers.image.source="https://github.com/jidouqie/goldcage" \
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
@@ -79,6 +79,31 @@ RUN set -eux; \
     \
     apt-get clean; rm -rf /var/lib/apt/lists/*
 
+# Pin the official T3 Code Debian package by version and architecture.
+ARG T3_CODE_VERSION=0.1.17
+ARG T3_CODE_SHA256_AMD64=d6aedf0ced4587e54fe2742e71de649cad8388d94be1e6ac663a8798ef797507
+ARG T3_CODE_SHA256_ARM64=3c8d452343c61ab76dd945f123b1ee519c2875d4bbd309be1a61048bde4ecded
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+        amd64) digest="$T3_CODE_SHA256_AMD64" ;; \
+        arm64) digest="$T3_CODE_SHA256_ARM64" ;; \
+        *) echo "Unsupported T3 Code architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    pkg="/tmp/t3code.deb"; \
+    curl --retry 5 --retry-all-errors --connect-timeout 15 --proto '=https' -fsSL \
+        "https://github.com/pingdotgg/t3code/releases/download/v${T3_CODE_VERSION}/T3-Code-${T3_CODE_VERSION}-${arch}.deb" -o "$pkg"; \
+    printf '%s  %s\n' "$digest" "$pkg" | sha256sum -c -; \
+    test "$(dpkg-deb -f "$pkg" Package)" = t3code; \
+    test "$(dpkg-deb -f "$pkg" Architecture)" = "$arch"; \
+    test "$(dpkg-deb -f "$pkg" Version)" = "$T3_CODE_VERSION"; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$pkg"; \
+    rm -f "$pkg"; \
+    apt-get clean; rm -rf /var/lib/apt/lists/*; \
+    test -x /usr/bin/t3code; \
+    sed -i 's|^Exec=.*|Exec=/usr/bin/t3code --no-sandbox %U|' /usr/share/applications/t3code.desktop
+
 # keysync 输入法模块：装进 GTK 3 模块目录并登记；ENV GTK_IM_MODULE=keysync 让所有 GTK 程序
 # （Chrome、Claude 桌面版、终端）使用它。它不是中文输入法，也不起任何进程。
 COPY --from=keysync /src/im-keysync.so /tmp/im-keysync.so
@@ -95,17 +120,9 @@ COPY root/ /
 RUN find /custom-cont-init.d /usr/local/bin /defaults/startwm.sh -type f \
         -exec sed -i 's/\r$//' {} + -exec chmod 755 {} +
 
-# 网页客户端的两份副本（40-notice 启动时选用其中一份）：
-# - web-fixed：在页面最前面固定像素密度，浏览器拖到不同显示器上时，远程桌面的分辨率和界面大小保持不变
-# - web-notice：web-fixed 再加上顶部署名条（GoldCage · jidouqie · 抖音「吉豆茄」），作者模式之外使用
-# 交互式终端的署名：bash.bashrc 读取 /etc/profile.d/zz-notice.sh（启用时才存在）
+# Keep fixed pixel density for the Selkies client when moving between displays.
 RUN set -eux; \
     cp -a /usr/share/selkies/web /usr/share/selkies/web-fixed; \
-    perl -0pi -e 'BEGIN { local $/; open my $f, "<", "/usr/local/share/notice/dpr-snippet.html" or die; $s = <$f> } s#<head>#<head>$s#' \
+    perl -0pi -e 'BEGIN { local $/; open my $f, "<", "/usr/local/share/desktop/dpr-snippet.html" or die; $s = <$f> } s#<head>#<head>$s#' \
         /usr/share/selkies/web-fixed/index.html; \
-    grep -q '/\*dpr\*/' /usr/share/selkies/web-fixed/index.html; \
-    cp -a /usr/share/selkies/web-fixed /usr/share/selkies/web-notice; \
-    perl -0pi -e 'BEGIN { local $/; open my $f, "<", "/usr/local/share/notice/web-snippet.html" or die; $s = <$f> } s#</body>#$s</body>#' \
-        /usr/share/selkies/web-notice/index.html; \
-    grep -q gc-notice /usr/share/selkies/web-notice/index.html; \
-    printf '\n[ -r /etc/profile.d/zz-notice.sh ] && . /etc/profile.d/zz-notice.sh\n' >> /etc/bash.bashrc
+    grep -q '/\*dpr\*/' /usr/share/selkies/web-fixed/index.html

@@ -1,0 +1,56 @@
+#!/bin/bash
+set -eu
+
+config="${HOME:?}"
+desktop="$config/Desktop"
+apps="$config/.local/share/applications"
+autostart="$config/.config/autostart"
+wallpaper=/usr/share/backgrounds/desktop/wallpaper.png
+mkdir -p "$desktop" "$apps" "$autostart"
+
+# Remove the previous release's generated notices, leaving unrelated files alone.
+for file in "$apps/about-this-desktop.desktop" "$desktop/about-this-desktop.desktop"; do
+  if [ -f "$file" ] && [ ! -L "$file" ] && grep -Fq '/usr/local/share/notice/notice.txt' "$file"; then
+    rm -f -- "$file"
+  fi
+done
+for file in "$desktop/关于本桌面·免费开源.txt" "$desktop/免费开源·禁止商用.txt"; do
+  if [ -f "$file" ] && [ ! -L "$file" ] && grep -Eiq 'jidouqie|吉豆茄' "$file"; then
+    rm -f -- "$file"
+  fi
+done
+
+# Change the old default wallpapers in place. Keep any user-selected image.
+xfce_desktop="$config/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml"
+if [ -f "$xfce_desktop" ] && [ ! -L "$xfce_desktop" ]; then
+  sed -i -e "s|value=\"/usr/local/share/notice/wallpaper.jpg\"|value=\"$wallpaper\"|g" \
+         -e "s|value=\"/usr/share/backgrounds/desktop/wallpaper.jpg\"|value=\"$wallpaper\"|g" "$xfce_desktop"
+fi
+wallpaper_entry="$autostart/desktop-wallpaper.desktop"
+if [ ! -e "$wallpaper_entry" ] && [ ! -L "$wallpaper_entry" ]; then
+  cat > "$wallpaper_entry" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Desktop Wallpaper
+Exec=/usr/local/bin/box-wallpaper $wallpaper
+X-GNOME-Autostart-enabled=true
+DESKTOP
+elif [ -f "$wallpaper_entry" ] && [ ! -L "$wallpaper_entry" ]; then
+  sed -i -E "s#^Exec=/usr/local/bin/box-wallpaper( --force)? /usr/(local/share/notice|share/backgrounds/desktop)/wallpaper\.jpg\r?\$#Exec=/usr/local/bin/box-wallpaper $wallpaper#" "$wallpaper_entry"
+fi
+
+# Reuse existing standard or compatibility icons. Migrate only recognized T3
+# launchers that still use the stock command. Keep the previously created icon.
+found_desktop_icon=0
+for file in "$desktop"/*.desktop "$apps"/*.desktop; do
+  [ -f "$file" ] && [ ! -L "$file" ] || continue
+  grep -Eq '^Icon=t3code[[:space:]]*$' "$file" || continue
+  sed -i -E 's#^Exec=("/opt/T3 Code \(Beta\)/t3code"|/usr/bin/t3code)([[:blank:]]+%[uU])?\r?$#Exec=/usr/bin/t3code --no-sandbox\2#' "$file"
+  if [ "${file%/*}" = "$desktop" ] && grep -Eq '^Exec=/usr/bin/t3code --no-sandbox([[:space:]]|$)' "$file"; then
+    chmod u+x "$file"
+    found_desktop_icon=1
+  fi
+done
+if [ "$found_desktop_icon" = 0 ] && [ ! -e "$desktop/t3code.desktop" ] && [ ! -L "$desktop/t3code.desktop" ]; then
+  install -m 0755 /usr/share/applications/t3code.desktop "$desktop/t3code.desktop"
+fi

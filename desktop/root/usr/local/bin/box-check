@@ -107,4 +107,3 @@ old_files="$(ls -d /etc/sudoers.d/claudebox /etc/profile.d/99-claudebox-env.sh /
 [ "$bad" = 0 ] && ok "没有发现固定默认值或项目名"
 
 echo; echo "自检完成。请把第 1、2 部分和真机信息对比（Mac：关于本机；Windows：Get-CimInstance Win32_BIOS / ipconfig /all）。"
-. /usr/local/lib/notice.sh 2>/dev/null && { notice_hidden || notice_print; }

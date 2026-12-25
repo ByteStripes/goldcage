@@ -15,6 +15,5 @@ fi
 new_instance "$name"
 ensure_docker
 start_instance "$name"
-show_notice
 echo "以后双击 start.command 时会出现实例列表，可以选择启动哪一套。"
 [ -t 0 ] && { echo "按回车关闭"; read -r; }

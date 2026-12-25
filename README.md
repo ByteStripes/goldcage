@@ -281,11 +281,17 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 
 ---
 
+## T3 Code 原生桌面版
+
+桌面镜像内置 T3 Code 0.1.17。构建时会从官方版本下载对应架构的 Debian 包，并核对 SHA-256。重建镜像后，打开 GoldCage 桌面，双击原有的 **T3 Code (GoldCage)** 快捷方式，或使用新部署时生成的 **T3 Code (Beta)** 图标。Windows 可以在现有部署目录执行 `cmd /c windows\rebuild.bat` 应用新镜像。保留原有 `/config` 挂载即可继续使用存放在其中的设置与项目。
+
+GoldCage 的默认容器权限无法启动 T3 Code 的 Chromium 沙箱，所以桌面入口为 T3 Code 单独传入 `--no-sandbox`。这会降低渲染进程隔离性。请在可信项目中使用。
+
 ## 许可证
 
 Copyright © 2026 [jidouqie](https://github.com/jidouqie)。作者 jidouqie，欢迎抖音关注「吉豆茄」。
 
-镜像里多处写有署名声明（桌面壁纸、桌面说明文件、终端提示、网页客户端顶部、脚本输出）。二次分发时请保留署名。
+镜像内的版权声明和许可证链接见 `/usr/local/share/doc/goldcage/copyright`。
 
 本项目自己的代码、脚本、配置和文档，按 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 授权（SPDX：`PolyForm-Noncommercial-1.0.0`）。这是"源码公开、禁止商用"的许可证，不属于 OSI 定义的开源许可证。
 

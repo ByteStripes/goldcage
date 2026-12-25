@@ -45,12 +45,6 @@
 
 #define KEYSYNC_ID "keysync"
 
-/* GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）。 */
-__attribute__((used)) static const char goldcage_notice[] =
-  "GoldCage keysync module by jidouqie (Douyin: \xe5\x90\x89\xe8\xb1\x86\xe8\x8c\x84). "
-  "Free and source-available. "
-  "https://github.com/jidouqie/goldcage";
-
 typedef struct {
   GtkIMContext parent;
   GtkIMContext *slave;
