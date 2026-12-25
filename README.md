@@ -21,7 +21,7 @@
   <a href="docs/architecture.md">技术架构</a> ·
   <a href="#一机多开多个账号">一机多开</a> ·
   <a href="docs/architecture.md#10-安全模型与已知限制">已知限制</a> ·
-  <a href="https://jidouqie.github.io/goldcage/">项目主页</a>
+  <a href="https://github.com/ByteStripes/goldcage">项目仓库</a>
 </p>
 
 <table>
@@ -292,8 +292,6 @@ GoldCage 的默认容器权限无法启动 T3 Code 的 Chromium 沙箱，所以�
 
 ## 许可证
 
-Copyright © 2026 [jidouqie](https://github.com/jidouqie)。
-
 镜像内的版权声明和许可证链接见 `/usr/local/share/doc/goldcage/copyright`。
 
 本项目自己的代码、脚本、配置和文档，按 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 授权（SPDX：`PolyForm-Noncommercial-1.0.0`）。这是"源码公开、禁止商用"的许可证，不属于 OSI 定义的开源许可证。
@@ -306,11 +304,11 @@ Copyright © 2026 [jidouqie](https://github.com/jidouqie)。
 **不允许：**
 - 任何商业用途。例如：公司或个人用它开展业务、拿它做付费服务或付费产品、把它或修改版出售或打包出售。公司内部用于业务也算商业用途。
 
-需要商用授权，请先通过 GitHub 联系作者 [jidouqie](https://github.com/jidouqie)。以上只是通俗说明，一切以 [LICENSE](LICENSE) 原文为准。
+如需商用授权，请联系 [LICENSE](LICENSE) 所列的著作权人。许可条款以该文件为准。
 
 ### 形象素材
 
-`docs/assets/` 里的图片是「Claude 大小姐 · 金丝笼」形象，由 jidouqie 用 AI 生成，形象基于 B 站画师 ZipZipPipe 的「Claude娘」二创。这些图片不包含在上面的代码许可证里。
+「Claude 大小姐 · 金丝笼」的图片来源见[素材说明](docs/assets/README.md)。这些图片不包含在代码许可证里。
 
 ### 第三方软件
 

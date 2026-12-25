@@ -15,7 +15,7 @@ for file in "$apps/about-this-desktop.desktop" "$desktop/about-this-desktop.desk
   fi
 done
 for file in "$desktop/关于本桌面·免费开源.txt" "$desktop/免费开源·禁止商用.txt"; do
-  if [ -f "$file" ] && [ ! -L "$file" ] && grep -Eiq 'jidouqie|吉豆茄' "$file"; then
+  if [ -f "$file" ] && [ ! -L "$file" ] && grep -Fqi -e '吉豆茄' -e 'GoldCage is free, source-available software by ' "$file"; then
     rm -f -- "$file"
   fi
 done

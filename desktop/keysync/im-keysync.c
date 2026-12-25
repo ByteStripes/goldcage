@@ -1,7 +1,6 @@
 /*
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
- * Copyright 2026 jidouqie (https://github.com/jidouqie)
- * Part of GoldCage. Free for noncommercial use only; see LICENSE in the repository root.
+ * Part of GoldCage. See LICENSE in the repository root for copyright and terms.
  *
  * keysync — a GTK 3 input-method module that stops remote-desktop text from being lost.
  *

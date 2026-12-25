@@ -20,8 +20,7 @@ FROM ${BASE_IMAGE}
 
 LABEL org.opencontainers.image.title="GoldCage" \
       org.opencontainers.image.description="GoldCage Debian XFCE desktop with T3 Code" \
-      org.opencontainers.image.authors="jidouqie" \
-      org.opencontainers.image.source="https://github.com/jidouqie/goldcage" \
+      org.opencontainers.image.source="https://github.com/ByteStripes/goldcage" \
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
 
 ARG CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
