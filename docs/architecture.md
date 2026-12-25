@@ -104,7 +104,7 @@
 
 - desktop 不是特权容器，没有挂载 `docker.sock`，也没有直通任何设备。
 - 容器里 sudo 不用密码，但即使是 root，也只有 Docker 默认的 14 项能力：没有 `SYS_ADMIN`、`NET_ADMIN`、`SYS_TIME`、`SYS_PTRACE`、`SYS_MODULE`。所以 root 也卸载不了 DMI 覆盖层，改不了路由和系统时钟。
-- 使用 Docker 默认的 seccomp 规则。
+- 桌面使用基于 Moby 默认配置的 seccomp 规则，另外允许 Chromium 用户命名空间沙箱所需的少量 `clone` 和 `unshare` 调用。网关沿用 Docker 默认配置。规则和来源见 `desktop/seccomp/`。
 - 内存上限由 `MEM_LIMIT` 控制（建议设为 Docker 虚拟机内存减 2 GB），`/dev/shm` 为 2 GB。
 
 ## 6. 桌面与串流层（Selkies）
@@ -136,7 +136,7 @@
 | Google Chrome | 官方 apt 源（arm64 没有官方包时退回 Chromium） | 托管策略强制安装 Claude in Chrome 插件；启动参数 `--password-store=basic` |
 | Claude Duet | Chrome `--app` 方式打开 `https://claude.ai/duet` | 只是一个启动器 |
 
-所有启动器由 `box-launchers` 生成，写在 `/config/.local/share/applications` 和桌面上，系统包升级不会覆盖。Chrome 和 Claude 桌面版都带 `--no-sandbox` 启动，因为 Docker 默认的 seccomp 规则不允许它们自带的沙箱创建 user namespace。见第 10 节。
+所有启动器由 `box-launchers` 生成，写在 `/config/.local/share/applications` 和桌面上，系统包升级不会覆盖。Chrome、Chromium 和 Claude Duet 使用浏览器沙箱。Claude 桌面版和 T3 Code 保留原有的 Electron 兼容参数。见第 10 节。
 
 ## 9. 宿主机通道（hostrun，可选）
 
@@ -161,7 +161,7 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 
    需要更强隔离时，可以不开启 hostrun；或者在 `authorized_keys` 里用 `restrict,command="<白名单脚本>"` 限制这把密钥；并把模板 `desktop/root/opt/claude-vm-hostrun/templates/CLAUDE.md.tmpl` 里的 `{{HOST_USER}}`、`{{HOST_SPEC}}` 去掉。
 2. **网页桌面没有登录验证。** 端口只绑定 `127.0.0.1`，局域网连不上，但宿主机上任何程序都能连到 3000 端口，操控桌面并通过命令通道执行命令。宿主机浏览器里打开的网页能不能连过来，取决于浏览器自己的本地网络保护。需要时，可以在 `compose.yaml` 的 `desktop.environment` 里设置 `CUSTOM_USER` / `PASSWORD`，把 `SELKIES_ALLOWED_ORIGINS` 限定为 `http://127.0.0.1:3000`，并设 `SELKIES_COMMAND_ENABLED=false`。
-3. **浏览器沙箱是关着的**（`--no-sandbox`）。网页漏洞可以直接在容器里执行代码，容器里 sudo 又不用密码。要恢复沙箱，需要一个允许 user namespace 的 seccomp 配置。
+3. **Chrome 沙箱依赖 Docker 内核的非特权用户命名空间。** 可以访问 `chrome://sandbox` 检查 Layer 1 Sandbox 为 Namespace、Seccomp-BPF sandbox 为 Yes。Claude 桌面版与 T3 Code 的 Chromium 沙箱仍由 `--no-sandbox` 关闭。
 4. **中文输入丢字只在测试台里验证过。** keysync 在测试台（Google Chrome）里已经做到 0 丢字，Claude 桌面版（Electron）上的效果要靠日常使用确认，见第 7 节。
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。

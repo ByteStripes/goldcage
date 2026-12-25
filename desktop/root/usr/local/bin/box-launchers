@@ -1,14 +1,14 @@
 #!/bin/bash
-# 生成用户级启动器：给 Chrome / Claude 桌面版加 --no-sandbox，并放一个"Claude Code"终端入口。
+# 生成 Chrome、Claude 桌面版和 Claude Code 的用户级启动器。
 # 写在 /config/.local/share/applications，优先级高于系统文件，软件升级不会覆盖。
 H=/config
 APPS="$H/.local/share/applications"
 # 全流量已由 sing-box TUN 透明代理接管，不传明文 --proxy-server；仅保留沙箱、美区语言、HiDPI 与防 WebRTC 泄漏参数
 SCALE="${GDK_SCALE:-$(cat /run/s6/container_environment/GDK_SCALE 2>/dev/null || echo 2)}"
 SCALE_FLAG=""; [ "$SCALE" != "1" ] && SCALE_FLAG=" --force-device-scale-factor=${SCALE}"
-EXTRA_FLAGS="--no-sandbox --lang=en-US --force-webrtc-ip-handling-policy=disable_non_proxied_udp${SCALE_FLAG}"
+EXTRA_FLAGS="--lang=en-US --force-webrtc-ip-handling-policy=disable_non_proxied_udp${SCALE_FLAG}"
 # Claude Desktop 在 XFCE 下需显式指定 gnome-libsecret，Electron safeStorage 才会持久化 OAuth token，避免每次重弹 Approve
-CLAUDE_FLAGS="${EXTRA_FLAGS} --password-store=gnome-libsecret"
+CLAUDE_FLAGS="--no-sandbox ${EXTRA_FLAGS} --password-store=gnome-libsecret"
 # Chrome/Chromium 额外加 --password-store=basic 避免刚开机时弹出 GNOME Keyring 解锁授权窗
 CHROME_FLAGS="${EXTRA_FLAGS} --password-store=basic --no-first-run --no-default-browser-check"
 mkdir -p "$APPS" "$H/Desktop"
@@ -24,13 +24,16 @@ for f in /usr/share/applications/*[Cc]laude*.desktop \
     rm -f "$H/Desktop/chromium.desktop"
     continue
   fi
-  flags="$EXTRA_FLAGS"
   case "$base" in
-    *[Cc]laude*) flags="$CLAUDE_FLAGS" ;;
-    *chrome*|*Chrome*|*chromium*) flags="$CHROME_FLAGS" ;;
+    *[Cc]laude*)
+      sed -E "/--no-sandbox/!s#^(Exec=[^ ]+)#\1 ${CLAUDE_FLAGS}#" "$f" > "$APPS/$base"
+      ;;
+    *)
+      # Rewrite all Chrome Exec entries, including actions such as New Window.
+      sed -E '/^Exec=/ s/[[:blank:]]+--no-sandbox([[:blank:]]|$)/\1/g' "$f" \
+        | sed -E "s#^(Exec=[^ ]+)#\1 ${CHROME_FLAGS}#" > "$APPS/$base"
+      ;;
   esac
-  # 在每一行 Exec= 的可执行文件后面插入沙箱、语言与防弹窗参数（已有则不重复）
-  sed -E "/--no-sandbox/!s#^(Exec=[^ ]+)#\1 ${flags}#" "$f" > "$APPS/$base"
   # 避免桌面同时出现 google-chrome.desktop 和 com.google.Chrome.desktop 两个重复图标
   [ "$base" = "com.google.Chrome.desktop" ] || cp "$APPS/$base" "$H/Desktop/"
 done

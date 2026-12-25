@@ -296,7 +296,7 @@ document.getElementById("steps").innerHTML=steps.map(([t,d,c])=>`<li><div><h3>${
 const lim=[
  ["hostrun 有完整权限","开启后，容器能以你的身份在宿主机上执行任意命令；setup 还会把宿主机用户名和硬件配置写进 Claude 读取的 CLAUDE.md。"],
  ["网页桌面不需要登录","端口只绑定 127.0.0.1，但本机任何程序都能连上来操控桌面。需要时可设置密码、限制来源、关闭命令通道。"],
- ["浏览器沙箱是关着的","Chrome 和 Claude 桌面版带 --no-sandbox 运行，网页漏洞可以直接在容器里执行代码。"],
+ ["Chrome 沙箱依赖用户命名空间","在 Chrome 中打开 chrome://sandbox 可查看沙箱状态。Claude 桌面版与 T3 Code 保留 --no-sandbox 兼容参数。"],
  ["中文偶尔会丢字","应用主线程卡顿时，Chrome 偶尔会吞掉远程桌面送来的汉字。keysync 消除了错字，丢字只是减少，没有根除。"],
  ["底座镜像没有固定版本","每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。"],
  ["Windows 未实测","Windows 脚本还没有在真机上验证过。"]

@@ -281,6 +281,12 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 
 ---
 
+## Chrome 沙箱
+
+桌面镜像里的 Chrome、Chromium 和 Claude Duet 使用浏览器沙箱。升级旧部署时，请重新构建桌面镜像并重建 `desktop` 服务，让 Compose 配置里的 seccomp 规则生效。打开 Chrome 后，访问 `chrome://sandbox`，检查 **Layer 1 Sandbox** 显示 **Namespace**，**Seccomp-BPF sandbox** 显示 **Yes**。
+
+如果 Chrome 提示 `No usable sandbox` 或 `Operation not permitted`，请检查 Docker 是否允许普通用户创建用户命名空间，以及桌面服务是否已使用仓库自带的 seccomp 配置。
+
 ## T3 Code 原生桌面版
 
 桌面镜像内置 T3 Code 0.1.17。构建时会从官方版本下载对应架构的 Debian 包，并核对 SHA-256。重建镜像后，打开 GoldCage 桌面，双击原有的 **T3 Code (GoldCage)** 快捷方式，或使用新部署时生成的 **T3 Code (Beta)** 图标。Windows 可以在现有部署目录执行 `cmd /c windows\rebuild.bat` 应用新镜像。保留原有 `/config` 挂载即可继续使用存放在其中的设置与项目。

@@ -78,6 +78,8 @@ services:
       # 硬件身份（DMI）、machine-id 不再通过环境变量传入：由 10-identity 首次启动时随机生成，存在数据卷里
     # 不使用 privileged，不挂 docker.sock，不直通任何设备；
     # 默认能力集里没有 SYS_ADMIN / NET_ADMIN。
+    security_opt:
+      - seccomp=./desktop/seccomp/chrome-userns.json
     shm_size: "2gb"
     # DMI 硬件信息目录的伪造覆盖层在 compose.dmi.yaml 里：
     # 启动脚本检测到 Docker 虚拟机里有 DMI 信息时，会自动启用它（复制为 compose.override.yaml）。
