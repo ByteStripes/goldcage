@@ -24,9 +24,6 @@
   <a href="https://jidouqie.github.io/goldcage/">项目主页</a>
 </p>
 
-> [!IMPORTANT]
-> **本方案免费、源码公开。** 作者 **jidouqie**，欢迎抖音关注 **「吉豆茄」**。
-
 <table>
 <tr>
 <td width="33%" valign="top"><b>开箱即用</b><br>Claude 桌面版、Claude Code、Chrome 和 Claude in Chrome 插件全部预装，桌面上一键升级。</td>
@@ -295,7 +292,7 @@ GoldCage 的默认容器权限无法启动 T3 Code 的 Chromium 沙箱，所以�
 
 ## 许可证
 
-Copyright © 2026 [jidouqie](https://github.com/jidouqie)。作者 jidouqie，欢迎抖音关注「吉豆茄」。
+Copyright © 2026 [jidouqie](https://github.com/jidouqie)。
 
 镜像内的版权声明和许可证链接见 `/usr/local/share/doc/goldcage/copyright`。
 
