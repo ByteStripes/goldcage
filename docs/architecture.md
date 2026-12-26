@@ -7,15 +7,15 @@
 - **把 Claude 关进一个干净的桌面。** Claude 桌面版、Claude Code、Chrome 都运行在 Docker 容器里的 Linux 桌面中，用户在本机浏览器里操作这个桌面。
 - **环境统一、可预测。** 时区、语言、浏览器语言、网络出口在容器里固定下来，不随宿主机变化。
 - **网络只走代理。** 容器的全部流量都经宿主机的代理出去，代理断了就断网，不会退回直连。
-- **重活交回宿主机（可选）。** 开启 `hostrun` 后，Claude 可以把编译、转码等重任务交给宿主机执行（"大脑在容器，身体在宿主机"）。这一项会改变隔离边界，见第 9 节。
+- **重活交回宿主机（默认打通，可一键切纯隔离）。** 默认通过 `hostrun` 把编译、硬件转码、全局工具与共用 Skill 库交给物理宿主机（macOS 或 Windows）原生执行（"大脑在容器，身体在宿主机"）。这一项会改变隔离边界，见第 9、10 节。
 
 ## 2. 总体结构
 
 ```
-宿主机（macOS / Windows）
- ├─ 浏览器 ──► http://127.0.0.1:3000（Selkies 网页客户端）
+宿主机（macOS / Windows 10/11 测试版）
+ ├─ 浏览器 ──► http://127.0.0.1:3000（Selkies 网页客户端，双向剪贴板与文件传输）
  ├─ 代理软件：SOCKS5 端口（例如 7890）
- ├─ 远程登录 sshd（仅开启 hostrun 时使用）
+ ├─ SSH 服务 sshd（默认打通 hostrun：macOS 远程登录 / Windows 自带 OpenSSH Server）
  └─ Docker Desktop 的 Linux 虚拟机
      ├─ net 容器（ghcr.io/sagernet/sing-box）
      │    持有 NET_ADMIN 和 /dev/net/tun；整个网络命名空间归它
@@ -24,7 +24,7 @@
           network_mode: service:net（共用 net 的网络，自己没有网卡，也没有网络权限）
           Selkies → Xvfb :1 → XFCE → Claude 桌面版 / Chrome / Claude Code
           /config                          ← 数据卷（DATA_VOLUME，每套一个）
-          /skills、/workspace/{Desktop,Downloads,code} ← 宿主机目录（可选，可读写）
+          /skills、/workspace/{Desktop,Downloads,code} ← 宿主机共享目录（默认映射；纯隔离模式下为空占位卷）
 ```
 
 ### 组成部分
@@ -138,35 +138,35 @@
 
 所有启动器由 `box-launchers` 生成，写在 `/config/.local/share/applications` 和桌面上，系统包升级不会覆盖。Chrome、Chromium 和 Claude Duet 使用浏览器沙箱。Claude 桌面版和 T3 Code 保留原有的 Electron 兼容参数。见第 10 节。
 
-## 9. 宿主机通道（hostrun，可选）
+## 9. 宿主机通道（hostrun，默认开启，支持 macOS 与 Windows 测试版）
 
-默认不开启。开启方法见 README 的"可选进阶"一节。
+基于 `claude-vm-hostrun` 实现，首次运行 `mac/start.command` 或 `windows\start.bat` 时默认自动打通（在 `.env` 中设 `HOSTRUN_ENABLED=0` 或运行 `config` 脚本选 `n` 可切回纯隔离模式）。使用方法见 [README](../README.md) 的"宿主机互通"一节。
 
-- **建立**：`box-hostrun-setup --host-user <宿主机用户名>` 在容器里生成 SSH 密钥（存在 `/config/.ssh`），用户把公钥加进宿主机的 `~/.ssh/authorized_keys`。再运行一次，`setup-host.sh` 会在宿主机上做这些事：
-  - 安装 tmux；
-  - 在 `~/.zshenv` 里保存交互 shell 的环境快照，让非交互的 SSH 命令拿到和终端一样的 PATH 等变量；
-  - 建好任务日志目录；
-  - 可选：安装一个登录后启动的 LaunchAgent，让任务能读钥匙串。
-- **执行**：`hostrun <命令>` 把容器里的当前目录换算成宿主机路径（按 `/workspace/*`、`/skills` 的对应关系），经 SSH 在宿主机上一个独立的 tmux 服务（`tmux -L vmjobs`）里运行。前台模式跟着输出看；本地中断后，任务在宿主机上继续，可以用 `--ls`、`--attach`、`--kill` 管理。`-d` 在后台运行。
-- **给 Claude 的说明**：同时写入全局 `~/.claude/CLAUDE.md` 和 `claude-vm-hostrun` skill，告诉 Claude 什么时候、怎么用 hostrun。
-- **skill 共享**：宿主机的 skill 库挂在 `/skills`，`hostrun --sync` 把它们链接进 `~/.claude/skills/`。
+- **自动建立（免手工拷公钥）**：
+  - **容器侧**：`box-hostrun-setup --print-pubkey` 在 `/config/.ssh` 生成每套实例独立的 Ed25519 密钥。
+  - **macOS 宿主机侧**：`mac/lib-instance.sh`（及 `mac/hostrun.command`）检测本机 22 端口（未开时自动拉起系统设置共享面板并轮询等待），将公钥幂等写入 `~/.ssh/authorized_keys`，再调用容器内 `box-hostrun-setup` 通过 SSH 执行 `setup-host.sh`：安装 `tmux`、在 `~/.zshenv` 保存交互登录 `zsh` 的 `PATH` 与环境变量快照、创建 `~/.cache/vmjobs`，并默认启用 `--keychain on`（安装桌面会话 LaunchAgent `com.claude-vm-hostrun.tmux`，使任务能读取 macOS 钥匙串）。
+  - **Windows 宿主机侧**：`windows/goldcage.ps1`（及 `windows\hostrun.bat`）在首次发现免密未通时通过一次 UAC 提权，自动启用并启动 Windows 自带 `OpenSSH.Server`（`sshd`）、放行防火墙 TCP 22 端口、同时写入 `%USERPROFILE%\.ssh\authorized_keys` 与管理员组专用的 `C:\ProgramData\ssh\administrators_authorized_keys`（用语言无关的系统 SID `*S-1-5-18` 与 `*S-1-5-32-544` 锁定严格 ACL）。随后 `box-hostrun-setup` 自动识别宿主机为 Windows，部署 `setup-host.ps1` 与 `~/.config/claude-vm-hostrun/hostjob.ps1`，采集 CPU / 内存 / 独显型号并回传。
+- **跨平台执行与防断线守护**：
+  - **路径自动换算**：`hostrun <命令>` 自动将容器当前工作目录（及 `--shim` 转发命令中的共享路径参数）换算为宿主机路径，同时支持 UNIX 路径（`/Users/...`）和 Windows 盘符路径（`C:/...`、`D:/...`，大小写不敏感与正反斜杠自动归一）。`box-hostrun-setup` 也能直接从 `/proc/self/mountinfo` 识别 macOS `virtiofs`（`/run/host_mark/*`）和 Windows WSL 2 `drvfs`（`/run/desktop/mnt/host/<盘符>`）挂载源，并自动过滤 `scratch-*` 空占位卷。
+  - **macOS / Linux 守护**：任务在宿主机独立的 tmux 服务（`tmux -L vmjobs`）中运行。
+  - **Windows 守护**：任务通过 `powershell.exe -EncodedCommand`（UTF-16LE Base64，规避 `cmd.exe` 转义差异与 8191 长度限制）调用宿主机本地 `hostjob.ps1`，再经 WMI `Win32_Process.Create` 拉起脱离 `sshd` 会话的独立后台进程，无需 WSL 发行版或 `tmux`；多参数调用通过 `__ARGV__` 逐项 Base64 无损直传，单字符串命令在 Windows PowerShell 5.1 下遇到 `&&` / `||` 时自动降级调度 Git Bash 或 `cmd.exe`，`--kill` 调用 `taskkill /T /F` 清理完整进程树。
+  - 两端均支持前台实时流式输出（stdout / stderr 分离、NamedPipe 标准输入转发）、本地超时或断线后后台继续运行，并用 `--ls`、`--attach`、`--wait -T`、`--log -f`、`--kill`、`--clean` 统一管理。
+- **给 Claude 的说明与多实例身体共享**：`box-hostrun-setup` 按识别到的宿主机系统渲染全局 `~/.claude/CLAUDE.md` 和 `claude-vm-hostrun` skill；宿主机全局工具可通过 `hostrun --shim <命令>` 映射进容器，宿主机 `~/.agents/skills`（挂在 `/skills`）通过 `hostrun --link-skill` / `hostrun --sync` 记入宿主机 `~/.config/claude-vm-hostrun/manifest` 清单，多开实例自动同步共用。
 
 ## 10. 安全模型与已知限制
 
 GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主机的硬件、网络和地区特征。它**不是**防御恶意代码的沙箱。下面几处边界需要使用者心里有数：
 
-1. **开启 hostrun 后，容器对宿主机有完整的 shell 权限。** 默认的 SSH 密钥没有 `command=` 或 `restrict` 限制。容器里任何程序（包括 Claude，或被网页攻破的浏览器）都能以你的身份在宿主机上执行任意命令，读到真实硬件、文件和网络信息。另外：
-   - `box-hostrun-setup` 会把宿主机用户名和硬件配置（CPU 型号、核数、内存）写进 Claude 读取的全局 CLAUDE.md；
-   - 共享目录的环境变量（`HOST_*_DIR`）里带着宿主机路径，路径里有用户名。
+1. **默认开启 hostrun 后，容器对宿主机有完整的命令执行权限。** 默认生成的 SSH 密钥没有 `command=` 或 `restrict` 限制。容器里任何程序（包括 Claude，或被网页攻破的浏览器）都能以你的当前用户身份在宿主机上执行任意命令，读到真实硬件、文件和网络信息；同时 `box-hostrun-setup` 会把宿主机用户名和硬件配置（CPU、核数、内存、显卡）写进 Claude 读取的全局 `CLAUDE.md`，且共享目录挂载在 `/proc/self/mountinfo` 中包含宿主机路径。
 
-   需要更强隔离时，可以不开启 hostrun；或者在 `authorized_keys` 里用 `restrict,command="<白名单脚本>"` 限制这把密钥；并把模板 `desktop/root/opt/claude-vm-hostrun/templates/CLAUDE.md.tmpl` 里的 `{{HOST_USER}}`、`{{HOST_SPEC}}` 去掉。
+   需要完全不碰真机的隔离时，可在首次启动或运行 `mac/config.command` / `windows\config.bat` 时输入 `n` 切为**纯隔离模式**（`HOSTRUN_ENABLED=0`，不挂真机目录、不连真机 SSH）；或者在宿主机 `authorized_keys`（Windows 管理员为 `C:\ProgramData\ssh\administrators_authorized_keys`）里用 `restrict,command="<白名单脚本>"` 限制这把密钥。
 2. **网页桌面没有登录验证。** 端口只绑定 `127.0.0.1`，局域网连不上，但宿主机上任何程序都能连到 3000 端口，操控桌面并通过命令通道执行命令。宿主机浏览器里打开的网页能不能连过来，取决于浏览器自己的本地网络保护。需要时，可以在 `compose.yaml` 的 `desktop.environment` 里设置 `CUSTOM_USER` / `PASSWORD`，把 `SELKIES_ALLOWED_ORIGINS` 限定为 `http://127.0.0.1:3000`，并设 `SELKIES_COMMAND_ENABLED=false`。
 3. **Chrome 沙箱依赖 Docker 内核的非特权用户命名空间。** 可以访问 `chrome://sandbox` 检查 Layer 1 Sandbox 为 Namespace、Seccomp-BPF sandbox 为 Yes。Claude 桌面版与 T3 Code 的 Chromium 沙箱仍由 `--no-sandbox` 关闭。
 4. **中文输入丢字只在测试台里验证过。** keysync 在测试台（Google Chrome）里已经做到 0 丢字，Claude 桌面版（Electron）上的效果要靠日常使用确认，见第 7 节。
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
 7. **不会自动更新。** 启动时不检查镜像，容器里也不自动升级 Claude 桌面版和 Chrome，只有你在桌面点「Update Claude」或运行 `update` 脚本时才升级。这样的升级装在容器层里，重建容器（例如运行 `rebuild`）后会回到镜像里的版本，要再点一次。
-8. **Windows 脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主要测试平台，Windows 脚本在 Windows 11 上实测过。
+8. **Windows 版目前为测试版（Beta），且图形脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主力开发与测试平台；Windows 基础脚本在 Windows 11 上验证过，Windows 原生 OpenSSH / PowerShell `hostrun` 互通处于测试阶段。
 9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 GoldCage。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
 10. **旧安装的数据卷名还是 `claudebox-home`**，会出现在挂载信息里。想改名需要迁移数据：停止这套 → 新建一个通用名字的卷并把数据复制过去 → 在 env 文件里设置 `DATA_VOLUME` → 启动。`box-check` 会对此报警。
 
@@ -184,12 +184,13 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 
 | 脚本 | 作用 |
 |---|---|
-| `start` | 已经在运行就直接打开桌面窗口。否则：首次运行时从模板生成 `.env` 和 `sing-box.json`，并询问代理（本机代理只填端口，局域网代理填 `IP:端口`，填完当场测试能否连通）和数据目录 → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 只有本机还没有镜像时才构建（平时不检查更新）→ 检测 DMI → `docker compose up -d` → 打开浏览器 → 第一次成功后在桌面放「GoldCage 金丝笼」图标（双击直接用浏览器的独立窗口打开桌面网页；作者自用时不放） |
-| `new-instance`（仅 Mac） | 新建一套：生成 `instances/<名字>/` 下的 env 和 sing-box 配置（新端口、随机主机名、独立数据卷、可选不同的代理）→ 启动 |
+| `start` | 已经在运行就检查一次 `hostrun` 并直接打开桌面窗口。否则：首次运行时从模板生成 `.env` 和 `sing-box.json`，询问代理（本机代理只填端口，局域网代理填 `IP:端口`，填完当场实测连通）、数据目录与宿主机互通目录（默认开启） → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 只有本机还没有镜像时才构建 → 检测 DMI → `docker compose up -d` → **自动完成宿主机 SSH 免密授权与 `box-hostrun-setup` 对接** → 打开浏览器 → 第一次成功后在桌面放「GoldCage 金丝笼」图标 |
+| `hostrun` | 一键打通、修复或刷新宿主机 SSH 互通（Mac 自动写 `~/.ssh/authorized_keys` 并刷新 `zsh` 环境快照；Windows 自动安装启动 `OpenSSH.Server`、配置 `administrators_authorized_keys` 严格 ACL 并部署 PowerShell 任务引擎），同时同步宿主机共用 Skill 清单 |
+| `new-instance`（仅 Mac） | 新建一套：生成 `instances/<名字>/` 下的 env 和 sing-box 配置（新端口、随机主机名、独立数据卷、可选不同的代理）→ 启动并自动接上宿主机的 `hostrun`、工具与共用 Skill 库 |
 | `stop` | `docker compose stop`，数据保留；有多套时可以选一套或全部 |
 | `update` | 在容器里运行 `box-update`，升级 Claude 桌面版、Claude Code 和 Chrome |
 | `check` | 在容器里运行 `box-check` |
-| `config` | 重新设置数据目录并重启 |
+| `config` | 重新设置数据目录、宿主机共享目录及 `hostrun` 互通开关（可在此切回纯隔离模式）并重启 |
 | `rebuild` | 更新镜像。Mac：给当前镜像打回滚标签 → 构建 → 停止桌面 → 把数据卷备份到 `~/goldcage-backups/` → 重建 → 自检，失败自动回滚，`--check` 只检查。Windows：拉取最新的底座镜像并重新构建 → 用新镜像重启 |
 
 Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command work`；`rebuild` 还接受 `--check`。

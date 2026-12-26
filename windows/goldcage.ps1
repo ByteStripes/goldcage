@@ -1,9 +1,10 @@
-﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat 调用）
-#   -Action start  ：已在运行就直接打开窗口；否则启动（第一次运行、或保存的目录在这台电脑上不存在时询问目录）
-#   -Action config ：重新设置目录，然后重启
-#   修订：qGfMmHo-LjKCFXmV22SXjxnX
+﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat / rebuild.bat / hostrun.bat 调用）
+#   -Action start  ：已在运行就直接检查宿主机互通并打开窗口；否则启动（首次自动配置共享目录并打通宿主机 SSH / hostrun）
+#   -Action config ：重新设置数据目录与宿主机共享目录 / hostrun 开关，然后重启
 #   -Action rebuild：拉取最新的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
-param([ValidateSet('start', 'config', 'rebuild')][string]$Action = 'start')
+#   -Action hostrun：一键开启/修复 Windows OpenSSH Server、授权容器公钥并刷新 hostrun（由 hostrun.bat 调用）
+#   修订：qGfMmHo-LjKCFXmV22SXjxnX
+param([ValidateSet('start', 'config', 'rebuild', 'hostrun')][string]$Action = 'start')
 
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -47,7 +48,7 @@ function Clean-Path([string]$p) {
     return $p
 }
 
-function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpty, [bool]$Force, [string[]]$Note = @()) {
+function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpty, [bool]$Force, [string[]]$Note = @(), [bool]$WarnUser = $true) {
     $cur = Get-EnvValue $Key
     $curExists = ($cur) -and (Test-Path -LiteralPath $cur -PathType Container)
     $curIsInternal = ($null -ne $cur) -and ($cur -eq '') -and $AllowEmpty
@@ -65,27 +66,29 @@ function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpt
     while ($true) {
         Write-Host ""
         Write-Host "【$Desc】" -ForegroundColor Cyan
-        if ($keep -eq '-') { Write-Host "  直接回车使用：Docker 内部存储" } else { Write-Host "  直接回车使用：$keep" }
-        if ($AllowEmpty) { Write-Host "  输入 - 表示不放在真机，存在 Docker 内部存储里" }
+        if ($keep -eq '-') { Write-Host "  直接回车使用：不挂载真机目录（使用容器内部存储或空占位）" } else { Write-Host "  直接回车使用：$keep" }
+        if ($AllowEmpty) { Write-Host "  输入 - 表示不放在真机" }
         Write-Host "  也可以把文件夹直接拖进这个窗口"
         $ans = Clean-Path (Read-Host "  请输入目录路径")
         if ($ans -eq '') { $ans = $keep }
 
         if ($ans -eq '-' -and $AllowEmpty) {
             Set-EnvValue $Key ''
-            Write-Host "  已设置：Docker 内部存储" -ForegroundColor Green
+            Write-Host "  已设置：不挂载真机目录" -ForegroundColor Green
             return
         }
         if ($ans -notmatch '^[A-Za-z]:/.+') {
-            Write-Host "  ✗ 请输入完整路径，例如 D:/goldcage/data（不能直接用盘符根目录）" -ForegroundColor Yellow
+            Write-Host "  ✗ 请输入完整路径，例如 D:/code（不能直接用盘符根目录）" -ForegroundColor Yellow
             continue
         }
-        $user = $env:USERNAME
-        $profileDir = ($env:USERPROFILE -replace '\\', '/')
-        if (($ans -like "$profileDir*") -or ($user -and $ans -match "/$([regex]::Escape($user))(/|$)")) {
-            Write-Host "  ⚠ 这个路径里含有本机用户名（$user），容器里能看到挂载路径，用户名会因此暴露。" -ForegroundColor Yellow
-            $yn = Read-Host "  仍然使用？(y/N)"
-            if ($yn -notmatch '^[yY]') { continue }
+        if ($WarnUser) {
+            $user = $env:USERNAME
+            $profileDir = ($env:USERPROFILE -replace '\\', '/')
+            if (($ans -like "$profileDir*") -or ($user -and $ans -match "/$([regex]::Escape($user))(/|$)")) {
+                Write-Host "  ⚠ 这个路径里含有本机用户名（$user），容器里能看到挂载路径，用户名会因此暴露。" -ForegroundColor Yellow
+                $yn = Read-Host "  仍然使用？(y/N)"
+                if ($yn -notmatch '^[yY]') { continue }
+            }
         }
         try {
             New-Item -ItemType Directory -Force -Path $ans -ErrorAction Stop | Out-Null
@@ -99,12 +102,263 @@ function Ask-Dir([string]$Key, [string]$Desc, [string]$Default, [bool]$AllowEmpt
     }
 }
 
+function Setup-HostrunDirs([bool]$Force) {
+    $hr = Get-EnvValue 'HOSTRUN_ENABLED'
+    $curCode = Get-EnvValue 'CODE_DIR'
+    $curSkills = Get-EnvValue 'SKILLS_DIR'
+
+    if (-not $Force) {
+        if ($hr -eq '0') { return }
+        if ($curCode -and (Test-Path -LiteralPath $curCode -PathType Container) -and
+            $curSkills -and (Test-Path -LiteralPath $curSkills -PathType Container)) {
+            if (-not $hr) { Set-EnvValue 'HOSTRUN_ENABLED' '1' }
+            return
+        }
+    }
+
+    Write-Host ""
+    Write-Host "【宿主机算力与目录互通（hostrun，Windows 测试版，默认开启）】" -ForegroundColor Cyan
+    Write-Host "  开启后自动启用 Windows 自带 OpenSSH 并打通容器到真机的免密 SSH："
+    Write-Host "  · 编译、独显转码（ffmpeg）、全局工具和 Skill 都交回真机满血运行（大脑在笼子，身体在真机）"
+    Write-Host "  · 自动映射真机的 ~/.agents/skills、桌面、下载和代码目录到容器 /skills 与 /workspace/*"
+    Write-Host "  （注：开启后容器对真机有完整命令权限；若需要完全不碰真机的纯隔离模式，请输入 n）" -ForegroundColor DarkGray
+    $ans = Read-Host "  是否开启宿主机互通？(Y/n，直接回车默认开启)"
+    if ($ans -match '^[nN]') {
+        Set-EnvValue 'HOSTRUN_ENABLED' '0'
+        Set-EnvValue 'SKILLS_DIR' ''
+        Set-EnvValue 'DESKTOP_DIR' ''
+        Set-EnvValue 'DOWNLOADS_DIR' ''
+        Set-EnvValue 'CODE_DIR' ''
+        Write-Host "  已设为：纯隔离模式（不挂载真机工作目录、不开启 SSH 互通）" -ForegroundColor Yellow
+        return
+    }
+
+    Set-EnvValue 'HOSTRUN_ENABLED' '1'
+    $profileNorm = ($env:USERPROFILE -replace '\\', '/').TrimEnd('/')
+    $defSkills = if ($curSkills) { $curSkills } else { "$profileNorm/.agents/skills" }
+    New-Item -ItemType Directory -Force -Path $defSkills -ErrorAction SilentlyContinue | Out-Null
+    Set-EnvValue 'SKILLS_DIR' $defSkills
+
+    $curDesk = Get-EnvValue 'DESKTOP_DIR'
+    if (-not $curDesk) {
+        $deskRaw = [Environment]::GetFolderPath('Desktop')
+        if ($deskRaw -and (Test-Path -LiteralPath $deskRaw -PathType Container)) {
+            Set-EnvValue 'DESKTOP_DIR' (($deskRaw -replace '\\', '/').TrimEnd('/'))
+        }
+    }
+    $curDl = Get-EnvValue 'DOWNLOADS_DIR'
+    if (-not $curDl) {
+        $dlRaw = Join-Path $env:USERPROFILE 'Downloads'
+        if (Test-Path -LiteralPath $dlRaw -PathType Container) {
+            Set-EnvValue 'DOWNLOADS_DIR' (($dlRaw -replace '\\', '/').TrimEnd('/'))
+        }
+    }
+
+    $defCode = if ($curCode) { $curCode } elseif (Test-Path -LiteralPath 'D:\') { 'D:/code' } else { "$profileNorm/code" }
+    $codeNote = @('提示：如果电脑有 D 盘等非系统盘，把代码目录放在独立盘上更整洁（如 D:/code）。')
+    Ask-Dir 'CODE_DIR' '宿主机代码工作目录（容器内挂载为 /workspace/code，供 Claude 与 hostrun 直接读写编译）' $defCode $true $Force $codeNote $false
+
+    Write-Host "  ✓ 共享目录映射已就绪：" -ForegroundColor Green
+    Write-Host "    /skills              ⇔ $(Get-EnvValue 'SKILLS_DIR')"
+    if (Get-EnvValue 'DESKTOP_DIR')   { Write-Host "    /workspace/Desktop   ⇔ $(Get-EnvValue 'DESKTOP_DIR')" }
+    if (Get-EnvValue 'DOWNLOADS_DIR') { Write-Host "    /workspace/Downloads ⇔ $(Get-EnvValue 'DOWNLOADS_DIR')" }
+    if (Get-EnvValue 'CODE_DIR')      { Write-Host "    /workspace/code      ⇔ $(Get-EnvValue 'CODE_DIR')" }
+}
+
 function Setup-Dirs([bool]$Force) {
     $note = @(
         '说明：Windows 上把用户数据放在真机文件夹，可能出现 SSH 私钥权限报错、Chrome 偶尔变慢；',
         '      放在 Docker 内部存储最稳定（会占用 Docker 虚拟磁盘 1-2 GB）。'
     )
-    Ask-Dir 'DATA_DIR' '用户数据目录（Chrome 资料、Claude 登录状态，里面有登录凭证）' '-' $true $Force $note
+    $hrCur = Get-EnvValue 'HOSTRUN_ENABLED'
+    $warnData = ($hrCur -eq '0')
+    Ask-Dir 'DATA_DIR' '用户数据目录（Chrome 资料、Claude 登录状态，建议直接回车放 Docker 内部存储）' '-' $true $Force $note $warnData
+    Setup-HostrunDirs $Force
+}
+
+function Test-PortLocal([int]$Port) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { return ($c.ConnectAsync('127.0.0.1', $Port).Wait(1200) -and $c.Connected) } catch { return $false } finally { $c.Close() }
+}
+
+function Add-KeyLine([string]$Path, [string]$KeyLine) {
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    $existing = @()
+    if (Test-Path -LiteralPath $Path) {
+        $existing = @([IO.File]::ReadAllLines($Path, $utf8NoBom))
+    }
+    foreach ($l in $existing) {
+        if ($l.Trim() -eq $KeyLine.Trim()) { return $false }
+    }
+    $list = New-Object System.Collections.Generic.List[string]
+    foreach ($l in $existing) { if ($l.Trim() -ne '') { $list.Add($l) } }
+    $list.Add($KeyLine.Trim())
+    [IO.File]::WriteAllText($Path, (($list -join "`n") + "`n"), $utf8NoBom)
+    return $true
+}
+
+# 自动启用 Windows OpenSSH Server、配置防火墙与 administrators_authorized_keys 权限，并在容器内跑通 box-hostrun-setup
+function Ensure-Hostrun([bool]$Force) {
+    $hr = Get-EnvValue 'HOSTRUN_ENABLED'
+    if ($hr -eq '0' -and -not $Force) { return }
+
+    # 快速检查：已经打通时直接跳过，不弹 UAC
+    if (-not $Force -and (Test-PortLocal 22)) {
+        docker compose exec -T -u abc desktop test -f /config/.config/claude-vm-hostrun/env *> $null
+        if ($LASTEXITCODE -eq 0) {
+            docker compose exec -T -u abc desktop ssh -n -o BatchMode=yes -o ConnectTimeout=3 host "echo ok" *> $null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "  ✓ 宿主机 SSH 互通（hostrun）已就绪" -ForegroundColor Green
+                return
+            }
+        }
+    }
+
+    Write-Host "正在自动打通 Windows 宿主机 SSH 互通（hostrun）..." -ForegroundColor Cyan
+    for ($i = 0; $i -lt 30; $i++) {
+        docker compose exec -T desktop id abc *> $null
+        if ($LASTEXITCODE -eq 0) { break }
+        Start-Sleep -Seconds 1
+    }
+
+    $pubLines = @(docker compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --print-pubkey 2>$null)
+    $pub = ($pubLines | Select-Object -Last 1)
+    if ($pub) { $pub = $pub.Trim() }
+    if (-not $pub -or $pub -notmatch '^ssh-') {
+        Write-Host "  ! 未能读取容器 SSH 公钥，稍后可双击 windows\hostrun.bat 重试" -ForegroundColor Yellow
+        return
+    }
+
+    # 1) 写入普通用户的 ~/.ssh/authorized_keys
+    $userAk = Join-Path $env:USERPROFILE '.ssh\authorized_keys'
+    try { [void](Add-KeyLine $userAk $pub) } catch { }
+
+    # 2) 检测是否需要提权开启 sshd / 防火墙 / administrators_authorized_keys（Windows 管理员组用户必须走 ProgramData）
+    $needElev = -not (Test-PortLocal 22)
+    if (-not $needElev) {
+        $probeTarget = "$($env:USERNAME)@host.docker.internal"
+        docker compose exec -T -u abc desktop ssh -n -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=4 -i /config/.ssh/id_host $probeTarget "echo ok" *> $null
+        if ($LASTEXITCODE -ne 0) { $needElev = $true }
+    }
+
+    if ($needElev) {
+        $statusFile = Join-Path $env:TEMP "goldcage-sshd-status-$PID.txt"
+        $elevScript = Join-Path $env:TEMP "goldcage-sshd-setup-$PID.ps1"
+        Remove-Item -LiteralPath $statusFile, $elevScript -Force -ErrorAction SilentlyContinue
+        $qPub = $pub.Replace("'", "''")
+        $qStatus = $statusFile.Replace("'", "''")
+
+        $elevCode = @"
+`$ErrorActionPreference = 'Continue'
+`$utf8NoBom = New-Object Text.UTF8Encoding(`$false)
+`$pubKey = '$qPub'
+`$stFile = '$qStatus'
+
+function Write-St([string]`$s) { [IO.File]::WriteAllText(`$stFile, `$s, `$utf8NoBom) }
+
+try {
+    `$svc = Get-Service -Name sshd -ErrorAction SilentlyContinue
+    if (-not `$svc) {
+        Write-Host '正在安装 Windows 自带 OpenSSH Server 组件（首次需要 20-60 秒，请稍候）...' -ForegroundColor Cyan
+        Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' -ErrorAction SilentlyContinue | Out-Null
+        `$svc = Get-Service -Name sshd -ErrorAction SilentlyContinue
+    }
+    if (-not `$svc) {
+        & "`$env:SystemRoot\System32\dism.exe" /Online /Add-Capability /CapabilityName:OpenSSH.Server~~~~0.0.1.0 /NoRestart *> `$null
+        `$svc = Get-Service -Name sshd -ErrorAction SilentlyContinue
+    }
+    if (-not `$svc -and (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        Write-Host '正在通过 winget 安装 Microsoft OpenSSH...' -ForegroundColor Cyan
+        & winget.exe install --id Microsoft.OpenSSH.Preview -e --accept-package-agreements --accept-source-agreements *> `$null
+        `$svc = Get-Service -Name sshd -ErrorAction SilentlyContinue
+    }
+    if (-not `$svc) {
+        Write-St 'NO_SSHD:系统未找到 OpenSSH Server 组件，请在「设置 → 系统 → 可选功能」中添加 OpenSSH 服务器后重试'
+        exit 1
+    }
+
+    Set-Service -Name sshd -StartupType Automatic -ErrorAction Stop
+    if (`$svc.Status -ne 'Running') { Start-Service -Name sshd -ErrorAction Stop }
+
+    # 放行防火墙 TCP 22 端口（供本机 Docker 容器连接 host.docker.internal:22）
+    `$fw = Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
+    if (`$fw) {
+        Enable-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Out-Null
+    }
+    `$gcFw = Get-NetFirewallRule -Name 'GoldCage-OpenSSH-In-TCP' -ErrorAction SilentlyContinue
+    if (-not `$gcFw) {
+        New-NetFirewallRule -Name 'GoldCage-OpenSSH-In-TCP' -DisplayName 'GoldCage OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -ErrorAction SilentlyContinue | Out-Null
+    } else {
+        Enable-NetFirewallRule -Name 'GoldCage-OpenSSH-In-TCP' -ErrorAction SilentlyContinue | Out-Null
+    }
+
+    # Windows 默认 sshd_config 对管理员组用户强制读取 C:\ProgramData\ssh\administrators_authorized_keys，
+    # 且 ACL 必须严格仅允许 SYSTEM (*S-1-5-18) 与 Administrators (*S-1-5-32-544) 访问（用 SID 兼容所有语言系统）
+    `$sshDir = Join-Path `$env:ProgramData 'ssh'
+    New-Item -ItemType Directory -Force -Path `$sshDir | Out-Null
+    `$admAk = Join-Path `$sshDir 'administrators_authorized_keys'
+    `$lines = New-Object System.Collections.Generic.List[string]
+    `$found = `$false
+    if (Test-Path -LiteralPath `$admAk) {
+        foreach (`$l in [IO.File]::ReadAllLines(`$admAk, `$utf8NoBom)) {
+            if (`$l.Trim() -eq `$pubKey.Trim()) { `$found = `$true }
+            if (`$l.Trim() -ne '') { `$lines.Add(`$l) }
+        }
+    }
+    if (-not `$found) { `$lines.Add(`$pubKey.Trim()) }
+    [IO.File]::WriteAllText(`$admAk, ((`$lines -join "`n") + "`n"), `$utf8NoBom)
+    & "`$env:SystemRoot\System32\icacls.exe" `$admAk /inheritance:r /grant '*S-1-5-18:F' /grant '*S-1-5-32-544:F' *> `$null
+
+    Write-St 'OK'
+    exit 0
+} catch {
+    Write-St ("ERR:" + `$_.Exception.Message)
+    exit 1
+}
+"@
+        [IO.File]::WriteAllText($elevScript, $elevCode, (New-Object Text.UTF8Encoding($true)))
+
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        $psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        if ($isAdmin) {
+            & $psExe -NoProfile -ExecutionPolicy Bypass -File $elevScript
+        } else {
+            Write-Host "  请在弹出的 Windows 管理员授权框中点击「是」，以自动开启本机 OpenSSH 服务与容器免密登录..." -ForegroundColor Yellow
+            try {
+                Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $elevScript) -Verb RunAs -Wait -ErrorAction Stop
+            } catch {
+                Remove-Item -LiteralPath $elevScript, $statusFile -Force -ErrorAction SilentlyContinue
+                Write-Host "  ! 未授予管理员权限，暂未开启宿主机 SSH 互通（桌面仍可正常使用；需要时双击 windows\hostrun.bat 即可开启）。" -ForegroundColor Yellow
+                return
+            }
+        }
+
+        $st = if (Test-Path -LiteralPath $statusFile) { ([IO.File]::ReadAllText($statusFile)).Trim() } else { '' }
+        Remove-Item -LiteralPath $elevScript, $statusFile -Force -ErrorAction SilentlyContinue
+        if ($st -ne 'OK') {
+            Write-Host "  ! Windows OpenSSH 自动配置未完成：$st" -ForegroundColor Yellow
+            Write-Host "    排查后可双击 windows\hostrun.bat 重新打通。" -ForegroundColor Yellow
+            return
+        }
+        Write-Host "  ✓ Windows OpenSSH 服务与容器公钥授权已完成" -ForegroundColor Green
+    }
+
+    $mapArgs = @()
+    $d = Get-EnvValue 'SKILLS_DIR';    if ($d) { $mapArgs += @('--map', "/skills=$d") }
+    $d = Get-EnvValue 'DESKTOP_DIR';   if ($d) { $mapArgs += @('--map', "/workspace/Desktop=$d") }
+    $d = Get-EnvValue 'DOWNLOADS_DIR'; if ($d) { $mapArgs += @('--map', "/workspace/Downloads=$d") }
+    $d = Get-EnvValue 'CODE_DIR';      if ($d) { $mapArgs += @('--map', "/workspace/code=$d") }
+
+    & docker compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --host-user $env:USERNAME @mapArgs
+    if ($LASTEXITCODE -eq 0) {
+        if ($hr -eq '0') { Set-EnvValue 'HOSTRUN_ENABLED' '1' }
+    } else {
+        Write-Host "  ! hostrun 容器侧自检未通过，可根据上方提示排查后双击 windows\hostrun.bat 重试" -ForegroundColor Yellow
+    }
 }
 
 # 浏览器会沿用上次保存的窗口大小，--start-maximized 只在第一次生效，所以打开后自己把窗口最大化。
@@ -253,7 +507,7 @@ function Ensure-Identity {
 }
 
 # ---------- 启动 ----------
-function Start-Box {
+function Start-Box([bool]$OpenBrowser = $true) {
     Setup-Dirs $false
     $d = Get-EnvValue 'DATA_DIR'
     Write-Host ""
@@ -293,10 +547,13 @@ function Start-Box {
             $told = $true
         }
     }
-    Open-Desktop $url
-    Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
-    Update-DesktopShortcut $url
-    Start-Sleep -Seconds 5
+    Ensure-Hostrun $false
+    if ($OpenBrowser) {
+        Open-Desktop $url
+        Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
+        Update-DesktopShortcut $url
+        Start-Sleep -Seconds 5
+    }
 }
 
 # 从 Windows 这一侧试一次代理：本机代理用 127.0.0.1，局域网代理用填写的地址
@@ -357,7 +614,28 @@ if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBox
 }
 if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
 
-# 容器常驻后台：已经在运行就直接打开窗口，没运行才走完整的启动
+if ($Action -eq 'hostrun') {
+    Ensure-Docker
+    if ((Get-EnvValue 'HOSTRUN_ENABLED') -eq '0' -or -not ((Get-EnvValue 'SKILLS_DIR') -or (Get-EnvValue 'CODE_DIR'))) {
+        Setup-HostrunDirs $true
+        if ((Get-EnvValue 'HOSTRUN_ENABLED') -eq '0') {
+            Write-Host "当前为纯隔离模式，未开启宿主机互通。" -ForegroundColor Yellow
+            Read-Host "按回车关闭" | Out-Null
+            exit 0
+        }
+        Write-Host "正在重新挂载共享目录并启动容器..."
+        Ensure-Identity
+        docker compose up -d
+        if ($LASTEXITCODE -ne 0) { Fail "容器启动失败" }
+    } elseif (-not (docker compose ps -q desktop 2>$null)) {
+        Start-Box $false
+    }
+    Ensure-Hostrun $true
+    Read-Host "按回车关闭" | Out-Null
+    exit 0
+}
+
+# 容器常驻后台：已经在运行就直接检查一次 hostrun 并打开窗口，没运行才走完整的启动
 if ($Action -eq 'start') {
     $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
     $url = "http://127.0.0.1:$port"
@@ -365,6 +643,7 @@ if ($Action -eq 'start') {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; $up = $true } catch { }
     if ($up) {
         Write-Host "GoldCage 已在运行，正在打开桌面..."
+        Ensure-Hostrun $false
         Open-Desktop $url
         Update-DesktopShortcut $url
         exit 0
@@ -382,9 +661,9 @@ if ($Action -eq 'rebuild') {
 if ($Action -eq 'config') {
     Setup-Dirs $true
     Write-Host ""
-    Write-Host "提示：数据目录改了以后，之前的登录状态不会自动搬过去，需要重新登录（或者自己把旧目录里的文件拷过去）。"
-    $yn = Read-Host "现在重启 GoldCage 让新目录生效？(Y/n)"
+    Write-Host "提示：如果改动了「用户数据目录（DATA_DIR）」，之前的登录状态不会自动搬过去；仅修改共享目录不影响登录状态。"
+    $yn = Read-Host "现在重启 GoldCage 让新配置生效？(Y/n)"
     if ($yn -match '^[nN]') { exit 0 }
     docker compose down *> $null
 }
-Start-Box
+Start-Box $true

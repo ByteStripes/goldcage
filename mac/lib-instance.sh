@@ -241,15 +241,109 @@ open_desktop() {
   else open "http://127.0.0.1:$1"; fi
 }
 
+# 自动完成容器到这台 Mac 的免密 SSH 公钥授权与 hostrun 配置（默认开启，已打通时快速跳过）
+# 用法：ensure_hostrun [--force] [--keychain on|off]
+# shellcheck disable=SC2120
+ensure_hostrun() {
+  local force=0 kc="" hr skip_ans pub ak d map_args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=1; shift ;;
+      --keychain) kc="${2:-}"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+
+  hr="$(get_env HOSTRUN_ENABLED)"
+  if [ "$hr" = "0" ] && [ "$force" -eq 0 ]; then
+    return 0
+  fi
+
+  # 快速检查：如果已经配好且免密 SSH 正常，不重复执行完整初始化（--force 时除外）
+  if [ "$force" -eq 0 ] && nc -z -G 2 127.0.0.1 22 >/dev/null 2>&1 \
+     && dc exec -T -u abc desktop test -f /config/.config/claude-vm-hostrun/env >/dev/null 2>&1 \
+     && dc exec -T -u abc desktop ssh -n -o BatchMode=yes -o ConnectTimeout=3 host "echo ok" >/dev/null 2>&1; then
+    echo "  ✓ 宿主机 SSH 互通（hostrun）已就绪"
+    return 0
+  fi
+
+  if ! nc -z -G 2 127.0.0.1 22 >/dev/null 2>&1; then
+    if [ ! -t 0 ] || [ "${NO_BROWSER:-0}" = 1 ]; then
+      echo "  ! 宿主机未开启「远程登录（SSH）」，暂未自动打通 hostrun（开启后运行 mac/hostrun.command 即可一键接通）"
+      return 0
+    fi
+    echo
+    echo "【开启宿主机远程登录（SSH）】"
+    echo "  正在为你打开「系统设置 → 通用 → 共享」，请打开「远程登录」开关"
+    echo "  （建议点右侧 ⓘ 勾选「允许远程用户完全磁盘访问」）。"
+    echo "  开关打开后这里会在 1 秒内自动检测并继续；暂不开启请输入 s 回车跳过："
+    open "x-apple.systempreferences:com.apple.Sharing-Settings.extension" >/dev/null 2>&1 || true
+    while ! nc -z -G 1 127.0.0.1 22 >/dev/null 2>&1; do
+      if read -r -t 1 skip_ans; then
+        case "$skip_ans" in
+          [sS]*)
+            echo "  已跳过宿主机 SSH 对接，之后随时可双击 mac/hostrun.command 一键打通。"
+            return 0 ;;
+        esac
+      fi
+    done
+    echo "  ✓ 检测到宿主机远程登录（22 端口）已开启"
+  fi
+
+  echo "正在自动打通宿主机 SSH 互通（hostrun）..."
+  local _
+  for _ in $(seq 1 30); do
+    dc exec -T desktop id abc >/dev/null 2>&1 && break
+    sleep 1
+  done
+
+  pub="$(dc exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --print-pubkey --vm-name "${INSTANCE}" 2>/dev/null | tr -d '\r' | tail -n 1)"
+  if [ -z "$pub" ]; then
+    echo "  ! 未能读取容器 SSH 公钥，稍后可双击 mac/hostrun.command 重试"
+    return 1
+  fi
+
+  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+  ak="$HOME/.ssh/authorized_keys"
+  touch "$ak" && chmod 600 "$ak"
+  if ! grep -qF -- "$pub" "$ak" 2>/dev/null; then
+    { [ -s "$ak" ] && echo; printf '%s\n' "$pub"; } >> "$ak"
+    echo "  ✓ 已自动将实例 ${INSTANCE} 的 SSH 公钥加入宿主机 ~/.ssh/authorized_keys"
+  fi
+
+  d="$(get_env SKILLS_DIR)";    [ -n "$d" ] && map_args+=( "--map" "/skills=${d}" )
+  d="$(get_env DESKTOP_DIR)";   [ -n "$d" ] && map_args+=( "--map" "/workspace/Desktop=${d}" )
+  d="$(get_env DOWNLOADS_DIR)"; [ -n "$d" ] && map_args+=( "--map" "/workspace/Downloads=${d}" )
+  d="$(get_env CODE_DIR)";      [ -n "$d" ] && map_args+=( "--map" "/workspace/code=${d}" )
+
+  # 首次自动配置默认启用钥匙串支持（让 gh、lark-cli 等在 hostrun 下开箱可用）；之后重跑沿用已有设置
+  if [ -z "$kc" ] && ! dc exec -T -u abc desktop test -f /config/.config/claude-vm-hostrun/env >/dev/null 2>&1; then
+    kc="on"
+  fi
+
+  if dc exec -T -u abc desktop /usr/local/bin/box-hostrun-setup \
+       --host-user "$(id -un)" \
+       --vm-name "${INSTANCE}" \
+       ${kc:+--keychain "$kc"} \
+       ${map_args[@]+"${map_args[@]}"}; then
+    [ "$hr" = "0" ] && set_env HOSTRUN_ENABLED 1
+    return 0
+  else
+    echo "  ! hostrun 自动配置未完成，可根据上方提示排查后双击 mac/hostrun.command 重试"
+    return 1
+  fi
+}
+
 start_instance() {
   local port img t0 told
   instance_use "$1" || fail "没有这个实例：$1"
   port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
   echo
   echo "======== 实例 $INSTANCE ========"
-  # 容器常驻后台：已经在运行就直接打开窗口
+  # 容器常驻后台：已经在运行就直接检查一次 hostrun 并打开窗口
   if curl -s -o /dev/null -m 2 "http://127.0.0.1:$port"; then
     echo "实例 $INSTANCE 已在运行，正在打开桌面..."
+    ensure_hostrun
     open_desktop "$port"
     return 0
   fi
@@ -274,6 +368,7 @@ start_instance() {
       echo "（新数据卷第一次启动时，要在桌面里装好 Claude Code，网络慢时需要几分钟）"; told=1
     fi
   done
+  ensure_hostrun
   open_desktop "$port"
   echo "实例 $INSTANCE 已启动：http://127.0.0.1:$port"
 }
