@@ -117,7 +117,7 @@ function Setup-HostrunDirs([bool]$Force) {
     }
 
     Write-Host ""
-    Write-Host "【宿主机算力与目录互通（hostrun，默认开启）】" -ForegroundColor Cyan
+    Write-Host "【宿主机算力与目录互通（hostrun，Windows 测试版，默认开启）】" -ForegroundColor Cyan
     Write-Host "  开启后自动启用 Windows 自带 OpenSSH 并打通容器到真机的免密 SSH："
     Write-Host "  · 编译、独显转码（ffmpeg）、全局工具和 Skill 都交回真机满血运行（大脑在笼子，身体在真机）"
     Write-Host "  · 自动映射真机的 ~/.agents/skills、桌面、下载和代码目录到容器 /skills 与 /workspace/*"
@@ -557,7 +557,7 @@ function Start-Box([bool]$OpenBrowser = $true) {
     # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）；作者自用（LICENSE_KEY 哈希匹配）时不显示
     if (-not (Test-AuthorMode)) {
         Write-Host ""
-        Write-Host " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
+        Write-Host " GoldCage 金丝笼（Windows 测试版）· 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
         Write-Host " 作者 jidouqie · 欢迎抖音关注「吉豆茄」" -ForegroundColor Yellow
         Write-Host " 源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
     }

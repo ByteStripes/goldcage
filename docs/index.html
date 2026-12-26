@@ -220,7 +220,7 @@ footer h3{font-size:16px;margin-bottom:6px}
  <div class="wrap">
   <div class="copy">
    <h2>大脑在笼子，身体在真机：hostrun</h2>
-   <p class="lead">安装启动默认打通，同时支持 macOS 与 Windows 10/11。Claude 可以把编译、独显视频转码（ffmpeg）、全局工具和共用 Skill 交给物理宿主机满血执行：容器里的共享路径会自动换算成宿主机路径，任务由宿主机后台独立守护（Mac 用独立 tmux，Windows 用原生 PowerShell 后台引擎），断线或超时后也能随时接回。</p>
+   <p class="lead">安装启动默认打通，支持 macOS 与 Windows 10/11（测试版）。Claude 可以把编译、独显视频转码（ffmpeg）、全局工具和共用 Skill 交给物理宿主机满血执行：容器里的共享路径会自动换算成宿主机路径，任务由宿主机后台独立守护（Mac 用独立 tmux，Windows 用原生 PowerShell 后台引擎），断线或超时后也能随时接回。</p>
    <p class="lead">双击 <code>mac/start.command</code> 或 <code>windows\start.bat</code> 时会自动完成容器 SSH 公钥授权、OpenSSH 服务配置与端到端自检，无需手工复制公钥；日常刷新只需双击 <code>hostrun.command</code> / <code>hostrun.bat</code>。</p>
    <p class="warn">开启互通后，容器对宿主机有完整的命令执行权限。需要完全不碰真机的纯隔离模式时，首次启动或运行 <code>config</code> 脚本输入 <code>n</code> 即可一键关闭；也可在 <code>authorized_keys</code> 里用 <code>restrict,command="…"</code> 限制为白名单脚本。</p>
   </div>
@@ -232,7 +232,7 @@ footer h3{font-size:16px;margin-bottom:6px}
   <h2>快速开始</h2>
   <p class="lead">需要 Docker Desktop（建议给它 8 GB 内存）、一个提供 SOCKS5 端口的本机代理软件，以及 Chrome 或 Edge 浏览器。</p>
   <ol class="steps" id="steps"></ol>
-  <p class="mac"><b>双击脚本更省事（Mac &amp; Windows）：</b>macOS 双击 <code>mac/start.command</code>，Windows 双击 <code>windows\start.bat</code>。第一次运行时会自动生成配置、实测代理端口、映射共享目录并自动打通宿主机 SSH（<code>hostrun</code>），随后构建、启动并打开独立桌面窗口。日常维护用 <code>stop</code>、<code>hostrun</code>、<code>update</code>、<code>check</code>、<code>config</code>、<code>rebuild</code> 即可。</p>
+  <p class="mac"><b>双击脚本更省事（Mac &amp; Windows 测试版）：</b>macOS 双击 <code>mac/start.command</code>，Windows（测试版）双击 <code>windows\start.bat</code>。第一次运行时会自动生成配置、实测代理端口、映射共享目录并自动打通宿主机 SSH（<code>hostrun</code>），随后构建、启动并打开独立桌面窗口。日常维护用 <code>stop</code>、<code>hostrun</code>、<code>update</code>、<code>check</code>、<code>config</code>、<code>rebuild</code> 即可。</p>
  </div>
 </section>
 
@@ -299,7 +299,7 @@ const lim=[
  ["浏览器沙箱是关着的","Chrome 和 Claude 桌面版带 --no-sandbox 运行，网页漏洞可以直接在容器里执行代码。"],
  ["中文偶尔会丢字","应用主线程卡顿时，Chrome 偶尔会吞掉远程桌面送来的汉字。keysync 消除了错字，丢字只是减少，没有根除。"],
  ["底座镜像没有固定版本","每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。"],
- ["Windows 多开需命令行","Windows 双击脚本已在 Windows 11（WSL 2）上实测并支持一键打通 OpenSSH/hostrun，但图形脚本暂只管理默认实例，多开需用命令行。"]
+ ["Windows 版为测试版（Beta）","macOS（Apple 芯片）为主力测试平台；Windows 脚本与 OpenSSH/hostrun 宿主机互通目前为测试版，且图形脚本暂只管理默认实例（多开需用命令行）。"]
 ];
 document.getElementById("lim").innerHTML=lim.map(([t,d])=>`<div><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 

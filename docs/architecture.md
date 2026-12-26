@@ -12,7 +12,7 @@
 ## 2. 总体结构
 
 ```
-宿主机（macOS / Windows 10/11）
+宿主机（macOS / Windows 10/11 测试版）
  ├─ 浏览器 ──► http://127.0.0.1:3000（Selkies 网页客户端，双向剪贴板与文件传输）
  ├─ 代理软件：SOCKS5 端口（例如 7890）
  ├─ SSH 服务 sshd（默认打通 hostrun：macOS 远程登录 / Windows 自带 OpenSSH Server）
@@ -138,7 +138,7 @@
 
 所有启动器由 `box-launchers` 生成，写在 `/config/.local/share/applications` 和桌面上，系统包升级不会覆盖。Chrome 和 Claude 桌面版都带 `--no-sandbox` 启动，因为 Docker 默认的 seccomp 规则不允许它们自带的沙箱创建 user namespace。见第 10 节。
 
-## 9. 宿主机通道（hostrun，默认开启，支持 macOS 与 Windows）
+## 9. 宿主机通道（hostrun，默认开启，支持 macOS 与 Windows 测试版）
 
 基于 `claude-vm-hostrun` 实现，首次运行 `mac/start.command` 或 `windows\start.bat` 时默认自动打通（在 `.env` 中设 `HOSTRUN_ENABLED=0` 或运行 `config` 脚本选 `n` 可切回纯隔离模式）。使用方法见 [README](../README.md) 的"宿主机互通"一节。
 
@@ -166,7 +166,7 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
 7. **不会自动更新。** 启动时不检查镜像，容器里也不自动升级 Claude 桌面版和 Chrome，只有你在桌面点「Update Claude」或运行 `update` 脚本时才升级。这样的升级装在容器层里，重建容器（例如运行 `rebuild`）后会回到镜像里的版本，要再点一次。
-8. **Windows 脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主要测试平台，Windows 脚本在 Windows 11 上实测过。
+8. **Windows 版目前为测试版（Beta），且图形脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主力开发与测试平台；Windows 基础脚本在 Windows 11 上验证过，Windows 原生 OpenSSH / PowerShell `hostrun` 互通处于测试阶段。
 9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 GoldCage。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
 10. **旧安装的数据卷名还是 `claudebox-home`**，会出现在挂载信息里。想改名需要迁移数据：停止这套 → 新建一个通用名字的卷并把数据复制过去 → 在 env 文件里设置 `DATA_VOLUME` → 启动。`box-check` 会对此报警。
 
