@@ -226,13 +226,24 @@ EOF
     fi ;;
 esac
 
-# ---------- 结果（setup-vm.sh 会解析这几行）----------
-CPU=$(sysctl -n machdep.cpu.brand_string)
-NCPU=$(sysctl -n hw.ncpu)
-MEM_GB=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))
+# ---------- 结果（setup-vm.sh / box-hostrun-setup 会解析这几行）----------
+OS_NAME=$(uname -s 2>/dev/null || echo Darwin)
+if [ "$OS_NAME" = "Darwin" ]; then
+  CPU=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "Apple/Intel Mac")
+  NCPU=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+  MEM_GB=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024 / 1024 ))
+  HOST_OS_OUT="darwin"
+else
+  CPU=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | xargs || uname -m)
+  NCPU=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
+  MEM_KB=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  MEM_GB=$(( MEM_KB / 1024 / 1024 ))
+  HOST_OS_OUT="linux"
+fi
+echo "HOST_OS=$HOST_OS_OUT"
 echo "HOST_HOME=$HOME"
-echo "HOST_SPEC=${CPU}，$NCPU 核，$MEM_GB GB 内存"
+echo "HOST_SPEC=${CPU}，${NCPU} 核，${MEM_GB} GB 内存"
 echo "HOST_HAS_TMUX=$([ -n "$TMUX_BIN" ] && echo 1 || echo 0)"
 # 不管这次有没有改动，都报告实际状态
-launchctl print "$GUI_DOMAIN/$LABEL" 2>/dev/null | grep -q 'state = running' && HOST_KEYCHAIN=1
+[ "$OS_NAME" = "Darwin" ] && launchctl print "$GUI_DOMAIN/$LABEL" 2>/dev/null | grep -q 'state = running' && HOST_KEYCHAIN=1
 echo "HOST_KEYCHAIN=$HOST_KEYCHAIN"

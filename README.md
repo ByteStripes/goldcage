@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="#快速部署">快速开始</a> ·
+  <a href="#宿主机互通大脑在笼子身体在真机hostrun">宿主机互通（Mac / Win）</a> ·
   <a href="docs/architecture.md">技术架构</a> ·
   <a href="#一机多开多个账号">一机多开</a> ·
   <a href="docs/architecture.md#10-安全模型与已知限制">已知限制</a> ·
@@ -36,12 +37,12 @@
 <tr>
 <td valign="top"><b>每台身份随机</b><br>主机名、硬件身份、machine-id 首次启动时随机生成，像真实的商用电脑，之后不再变化。</td>
 <td valign="top"><b>一机多开</b><br>每套有独立的端口、数据卷和上游代理，可以各登录一个账号。</td>
-<td valign="top"><b>重活交回宿主机</b><br>可选的 hostrun 把编译、转码等重任务交给宿主机执行，发挥真机性能。</td>
+<td valign="top"><b>开箱打通真机算力</b><br>安装启动默认打通 Mac / Windows 宿主机 SSH（<code>hostrun</code>）与目录共享，编译、独显转码、工具和 Skill 交回真机满血跑；也可一键切为纯隔离模式。</td>
 </tr>
 </table>
 
 > [!NOTE]
-> GoldCage 防的是 Claude 和它打开的网页通过常见途径读到你电脑的硬件、网络和地区特征，它不是防御恶意代码的沙箱。开启 hostrun 后，容器对宿主机有完整的 shell 权限；网页桌面默认不需要登录。部署前请先读 [已知限制](docs/architecture.md#10-安全模型与已知限制)。
+> GoldCage 防的是 Claude 和它打开的网页通过常见途径读到你电脑的硬件、网络和地区特征，它不是防御恶意代码的沙箱。默认开启 `hostrun` 宿主机互通后，容器对宿主机有完整的命令执行权限（如需完全不碰真机，首次启动或运行 `config` 脚本时输入 `n` 即可切为纯隔离模式）；网页桌面默认不需要登录。部署前请先读 [已知限制](docs/architecture.md#10-安全模型与已知限制)。
 
 ## 为什么选择 GoldCage（对比传统虚拟机）
 
@@ -97,8 +98,8 @@ goldcage/
 │  └─ input-drop.md             中文输入丢字的原因、证据与修复
 ├─ tools/
 │  └─ input-repro/              丢字复现与回归测试工具（在桌面容器里运行）
-├─ mac/                         macOS 双击脚本（start / stop / update / check / config / rebuild）
-└─ windows/                     Windows 双击脚本与 .wslconfig 示例
+├─ mac/                         macOS 双击脚本（start / stop / hostrun / update / check / config / rebuild）
+└─ windows/                     Windows 双击脚本（start / stop / hostrun / update / check / config / rebuild）与 .wslconfig 示例
 ```
 
 ---
@@ -135,20 +136,28 @@ cp proxy/sing-box.json.example proxy/sing-box.json
      }
    ]
    ```
-2. 编辑 `.env`，将 `PROXY_URL` 的端口同步改成同一个端口（构建镜像时用 HTTP 协议访问）；如需在容器内直接操作宿主机的 skill 库、桌面、下载或代码目录（并由 `hostrun` 自动换算到宿主机满血执行），按需配置以下映射（全部支持自定义目录）：
+2. 编辑 `.env`，将 `PROXY_URL` 的端口同步改成同一个端口（构建镜像时用 HTTP 协议访问）；默认 `HOSTRUN_ENABLED=1` 开启宿主机互通，按宿主机系统填写共享目录（双击 `mac/start.command` 或 `windows\start.bat` 时会自动填入并自动打通免密 SSH，无需手写）：
    ```env
    PROXY_URL=http://host.docker.internal:7890
-   # 可选：自定义宿主机目录映射（容器内统一挂载在 /skills 与 /workspace/*）
+   HOSTRUN_ENABLED=1
+
+   # macOS 路径示例（容器内统一挂载在 /skills 与 /workspace/*）
    SKILLS_DIR=/Users/yourname/.agents/skills
    DESKTOP_DIR=/Users/yourname/Desktop
    DOWNLOADS_DIR=/Users/yourname/Downloads
    CODE_DIR=/Users/yourname/code
+
+   # Windows 路径示例（请用正斜杠 /）
+   # SKILLS_DIR=C:/Users/yourname/.agents/skills
+   # DESKTOP_DIR=C:/Users/yourname/Desktop
+   # DOWNLOADS_DIR=C:/Users/yourname/Downloads
+   # CODE_DIR=D:/code
    ```
 
-> **macOS 快捷方式**：首次直接双击 `mac/start.command` 时，如果未创建 `.env` 和 `proxy/sing-box.json`，脚本会自动从模板复制并询问代理：代理软件在这台电脑上时只填端口；代理在局域网另一台电脑上时填 `IP:端口`（那台电脑的代理要开启"允许局域网连接"）。填完会当场测试能不能连通，再询问共享目录。
+> **macOS 快捷方式（推荐）**：首次直接双击 `mac/start.command` 时，脚本会自动生成 `.env` 和 `proxy/sing-box.json`、询问并实测代理端口、默认开启宿主机共享目录（`~/.agents/skills`、桌面、下载、`~/code`），并**自动将容器 SSH 公钥写入本机 `~/.ssh/authorized_keys`、一键打通 `hostrun`**（若系统尚未开启「远程登录」，会自动弹出系统设置共享面板并在你打开开关后 1 秒内自动接通）。
 > 若 macOS 15+ 提示无法打开下载的脚本，可在项目目录执行一次：`xattr -dr com.apple.quarantine .`
 >
-> **Windows 快捷方式**：首次双击 `windows\start.bat` 时，脚本同样会从模板生成配置、询问代理（填法同上）并当场测试，再询问数据目录，并按 Windows 的显示缩放设置 `BOX_SCALE`：200% 及以上用 2，其余用 1。启动完成后，用 Chrome（没有时用 Edge）的独立应用窗口打开桌面并最大化。代理软件请用全局模式：规则模式下国内网站会直连，暴露真实 IP，双击 `windows\check.bat` 可以看到两个出口是否一致。
+> **Windows 快捷方式（推荐）**：首次双击 `windows\start.bat` 时，脚本同样自动生成配置、实测代理、按系统缩放设置 `BOX_SCALE`、默认配置宿主机共享目录（优先 `D:/code` 等非系统盘），并通过一次管理员授权**自动安装启动 Windows 自带 OpenSSH Server、放行本机 22 端口防火墙、自动配置 `administrators_authorized_keys` 严格 ACL 权限、一键打通 `hostrun`**。启动完成后自动用 Chrome（没有时用 Edge）的独立应用窗口打开桌面并最大化。代理软件请用全局模式：规则模式下国内网站会直连，暴露真实 IP，双击 `windows\check.bat` 可以看到两个出口是否一致。
 >
 > **桌面图标**：第一次启动成功后，脚本会在桌面放一个「GoldCage 金丝笼」图标（Mac 上是一个小程序，Windows 上是浏览器快捷方式）。双击它直接用 Chrome（Windows 上没有 Chrome 时用 Edge）的独立窗口打开 `http://127.0.0.1:3000`，不经过脚本。容器常驻后台，所以请把 Docker Desktop 设成开机自启（Settings → General → Start Docker Desktop when you sign in）。端口或项目位置变了，下次启动会自动更新图标；把图标删掉后，脚本不会再放回来；作者自用时不放图标。
 
@@ -185,9 +194,10 @@ http://127.0.0.1:3000
 | 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `windows\start.bat`，之后也可以双击桌面图标 | `docker compose up -d` |
 | 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
 | **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
+| **打通 / 刷新宿主机 SSH 互通（`hostrun`）** | 终端运行 `box-hostrun-setup` | 双击 `mac/hostrun.command` | 双击 `windows\hostrun.bat` | `docker compose exec -u abc desktop box-hostrun-setup` |
 | **一键升级 Claude 全家桶** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
 | 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
-| 修改共享 / 数据目录 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
+| 修改数据目录 / 共享目录 / 互通开关 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
 | 更新镜像：更新了项目代码、改了 `desktop/` 后，或者想换上最新的底座（平时启动不会自动更新） | — | 双击 `mac/rebuild.command`（先自动备份数据卷到 `~/goldcage-backups/`，失败自动回滚；加 `--check` 只检查） | 双击 `windows\rebuild.bat` | `docker compose build --pull` 后 `docker compose up -d` |
 
 Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command work`、`mac/rebuild.command --check work`。命令行方式操作某一套时，加上项目名和它的 env 文件：`docker compose -p goldcage-work --env-file instances/work/.env <命令>`。
@@ -226,19 +236,114 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 
 ---
 
-## 可选进阶：对接宿主机满血性能（`hostrun`）
+## 宿主机互通：大脑在笼子，身体在真机（`hostrun`）
 
-容器镜像已内置 `hostrun` 与一键对接工具 `box-hostrun-setup`（默认未激活，不影响纯隔离模式）。当需要让容器内的 Claude Code 把编译、视频硬件转码（`ffmpeg`）、本地工具等重活交给物理宿主机执行时，可按以下两步开启：
+GoldCage 内置并深度集成了 `claude-vm-hostrun`（跨机 SSH 算力、工具与 Skill 调度方案），**安装启动后默认即为打通状态**，同时完整支持 **macOS** 与 **Windows 10/11** 宿主机。
 
-1. 在宿主机开启 SSH（macOS：**系统设置 → 通用 → 共享 → 远程登录**）。
-2. 在容器终端运行：
-   ```bash
-   box-hostrun-setup --host-user <你的宿主机用户名>
-   ```
-   - 首次运行会在容器内生成独立 SSH 密钥并打印公钥；按提示将公钥追加到宿主机 `~/.ssh/authorized_keys` 后，再重跑一次 `box-hostrun-setup` 即可自动完成宿主机 `tmux` 环境快照、`/workspace/*` 与 `/skills` 路径映射、宿主机 skill 全量符号链接同步（`hostrun --sync`）、全局 `CLAUDE.md` 与 skill 写入和端到端自检。
-   - **自定义目录映射**：如需挂载其他自定义目录，可在 `compose.yaml` 中添加挂载并在运行 `box-hostrun-setup` 时追加 `--map 容器路径=宿主机路径`（可多次指定）。
-   - 如需读取宿主机钥匙串（如 `gh` / `lark-cli`），加 `--keychain on`。
-   - 如只需限制宿主机可执行命令，可在宿主机 `authorized_keys` 对应公钥前加上 `restrict,command="<你的白名单脚本>"`。
+### 1. 设计思想：为什么把“大脑”和“身体”拆开？
+
+| 角色 | 运行在哪里 | 负责什么 | 生命周期 |
+|---|---|---|---|
+| **大脑** | **Docker 容器（金丝笼）** | Claude 桌面版、Claude Code、Chrome、纯净美区英文环境、透明代理出口、随机设备身份；读代码、改代码、轻量操作 | 随时可重建、多开、换号，互不污染 |
+| **身体** | **物理宿主机（Mac / Win）** | 代码仓库、全局命令行工具（`brew` / `winget` / `node` / `python` / `ffmpeg`）、共用 Skill 库（`~/.agents/skills`）、100% 原生 CPU 与独显算力 | 只有一份正本，长期保留，多实例共享 |
+
+这样既保住了容器里的**账号环境纯净与网络防泄漏**，又彻底消除了传统虚拟机/容器算力缩水、无 GPU 直通、每开一套都要重装工具和 Skill 的痛点。多开多个实例（`mac/new-instance.command`）时，每个新“大脑”启动后会自动接上同一副“身体”。
+
+---
+
+### 2. 开箱自动打通机制（macOS 与 Windows 方案对比）
+
+首次双击 `mac/start.command` 或 `windows\start.bat` 时，宿主机脚本会自动生成容器专用 Ed25519 密钥、写入宿主机授权并运行 `box-hostrun-setup` 完成端到端自检，**全程无需手动复制粘贴 SSH 公钥**。
+
+| 环节 | macOS 宿主机方案 | Windows 10/11 宿主机方案 |
+|---|---|---|
+| **SSH 服务开启** | 检测本机 22 端口；未开启时自动弹出「系统设置 → 通用 → 共享」，打开**远程登录**开关后 1 秒内自动接通 | 通过一次 UAC 管理员授权，自动安装并设为开机自启 Windows 自带 **OpenSSH Server（`sshd`）**，自动放行本机防火墙 TCP 22 端口 |
+| **免密公钥下发** | 启动脚本自动将容器公钥幂等写入宿主机 `~/.ssh/authorized_keys`（自动设置 `700`/`600` 权限） | 自动同时写入 `%USERPROFILE%\.ssh\authorized_keys` 与管理员强制路径 `C:\ProgramData\ssh\administrators_authorized_keys`，并用系统 SID（`*S-1-5-18` / `*S-1-5-32-544`，兼容中英文系统）锁死严格 ACL |
+| **后台任务守护** | 宿主机独立 `tmux` 服务（`tmux -L vmjobs`），与用户自己的 tmux 会话完全隔离 | 宿主机原生 **PowerShell 守护引擎（`hostjob.ps1`）**，通过 WMI `Win32_Process` 创建脱离 `sshd` 会话的独立后台进程，**无需安装 WSL 发行版或 `tmux`** |
+| **环境与 Shell** | 自动抓取宿主机交互登录 `zsh` 的 `PATH` 与环境变量快照写入 `~/.zshenv` | 自动合并 Windows 注册表系统级/用户级 `Path` 与常见工具目录（`winget` / `scoop` / `npm` / `cargo` / `Git`）；原生兼容 PowerShell 命令与 `&&` / `||` 串联语法（自动调度 `pwsh` / Git Bash / `cmd`） |
+| **硬件与凭据** | 默认开启 `--keychain on`（通过桌面会话 LaunchAgent 运行任务，`gh`、`lark-cli` 等可直接读 macOS 钥匙串） | 自动识别物理 CPU 与独立显卡（NVIDIA / AMD / Intel），`ffmpeg` NVENC 硬件转码、本地推理可直接满血调用独显；`~/.ssh` 与 `%APPDATA%` 凭据直接可用 |
+| **日常刷新 / 修复** | 双击 **`mac/hostrun.command`** | 双击 **`windows\hostrun.bat`** |
+
+> **什么时候需要双击 `hostrun.command` / `hostrun.bat`？**
+> 1. 首次启动时跳过了开启 SSH，之后想重新接通；
+> 2. 在宿主机新装了命令行工具、修改了 `~/.zshrc` 或系统环境变量，需要刷新容器侧快照；
+> 3. 手动编辑了 `.env` 里的共享目录，想重新同步路径映射与 Skill 清单。
+
+---
+
+### 3. 目录映射与路径自动换算
+
+容器与宿主机通过目录挂载共享同一份文件（无需来回拷贝），`hostrun` 在下发命令时会自动把容器当前工作目录和转发命令参数换算成宿主机真实路径：
+
+| 容器内路径 | `.env` 变量 | macOS 默认路径 | Windows 默认路径 | 用途 |
+|---|---|---|---|---|
+| `/skills` | `SKILLS_DIR` | `~/.agents/skills` | `C:/Users/<用户名>/.agents/skills` | 宿主机全局共用 Skill 库（通过 `hostrun --link-skill` / `--sync` 软链到容器 `~/.claude/skills/`） |
+| `/workspace/code` | `CODE_DIR` | `~/code`（可自定义） | `D:/code`（无 D 盘时为 `C:/Users/<用户名>/code`） | 代码与项目主工作区；容器内改代码，宿主机原地编译运行 |
+| `/workspace/Desktop` | `DESKTOP_DIR` | `~/Desktop` | 系统桌面目录（兼容 OneDrive 桌面重定向） | 桌面文件直通读写 |
+| `/workspace/Downloads` | `DOWNLOADS_DIR` | `~/Downloads` | `C:/Users/<用户名>/Downloads` | 下载目录直通读写 |
+
+- **自定义额外共享目录**：在 `compose.yaml` 的 `desktop.volumes` 中添加挂载后，在容器内运行 `box-hostrun-setup --map /容器路径=/宿主机路径`（Windows 为 `--map /容器路径=E:/目录`，可重复指定）。
+- **容器私有目录提示**：容器自己的 `/config`、`/tmp` 等目录宿主机看不到；需要交给宿主机编译、转码或处理的文件，请一律放在 `/workspace/*` 下。
+- **Windows 磁盘性能建议**：Windows 下容器通过 WSL 2 挂载宿主机盘符（9P 协议），日常改代码加上由 `hostrun` 在 Windows 原生跑 `npm install` / 编译没有任何性能损耗（因为编译跑在原生 NTFS 上，不经过容器文件层！）；切勿反过来在容器内部对 `/workspace/code` 跑海量小文件的 `npm install` 或重度编译。
+
+---
+
+### 4. `hostrun` 常用命令与工作流
+
+`box-hostrun-setup` 已经把完整分工规则写进了容器的 `~/.claude/CLAUDE.md` 和 `claude-vm-hostrun` skill——**平时在 Claude Desktop 或 Claude Code 里直接用自然语言交代任务，Claude 会自动用 `hostrun` 在宿主机执行重活、安装工具和同步 Skill**。你也可以在容器终端手动调用：
+
+```bash
+# 1) 在共享目录项目中直接跑重活（自动换算当前路径，输出与退出码原样返回）
+cd /workspace/code/my-app
+hostrun npm run build
+hostrun 'npm ci && npm test'
+
+# 2) 耗时超过 1 分钟的重任务放后台（断线、命令超时任务也不会停！）
+hostrun -d build npm run build
+hostrun --wait build -T 300        # 分段等待最多 300 秒；超时返回 124，任务仍在宿主机继续跑
+hostrun --ls                       # 查看宿主机运行中和最近结束的任务（区分不同多开实例）
+hostrun --log build -f             # 持续查看日志
+hostrun --attach fg-xxxx           # 前台命令意外中断后，重新接回完整输出与退出码
+hostrun --kill build               # 结束宿主机任务（Windows 下自动连同子进程树一起终止）
+
+# 3) 与当前目录无关的命令（加 -H 在宿主机主目录执行，例如给真机装工具）
+hostrun -H 'brew install ffmpeg'           # macOS
+hostrun -H 'winget install Gyan.FFmpeg'    # Windows
+
+# 4) 给宿主机工具建容器内转发命令（shim）：建好后在容器里直接敲 ffmpeg 即可调用真机命令，路径参数自动换算
+hostrun --shim ffmpeg
+ffmpeg -i /workspace/Desktop/in.mp4 /workspace/Desktop/out.mp4
+hostrun --shims                    # 查看已有转发命令（删除用 --unshim）
+
+# 5) Skill 装在宿主机共用库，容器只建链接（多开实例一键同步）
+hostrun -H 'npx -y skills add <包或仓库> -g -y'
+hostrun --link-skill <skill名字>    # 链接到容器 ~/.claude/skills/ 并记入宿主机清单
+hostrun --sync                     # 多开的新实例按宿主机清单一次接齐全部 Skill 与转发命令
+
+# 6) 目录缓存与权限维护
+hostrun --path /workspace/code/app # 测试容器路径 → 宿主机路径换算
+hostrun --heal                     # 宿主机有文件但容器共享目录突然看不到时，一键刷新缓存
+hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的组写权限
+```
+
+---
+
+### 5. 其他日常互通方式（剪贴板、临时传文件、本地端口互访）
+
+- **双向剪贴板**：使用 **Chrome** 或 **Edge** 打开 `http://127.0.0.1:3000`（首次粘贴时在浏览器地址栏允许剪贴板权限），宿主机与容器即可双向复制粘贴文字（macOS 下 `Cmd+C` / `Cmd+V` 已自动映射为容器桌面内的 `Ctrl+C` / `Ctrl+V`；容器终端内粘贴为 `Ctrl+Shift+V`）。
+- **临时拖拽上传 / 下载文件**：不想挂载整个目录时，可直接把宿主机文件拖进浏览器桌面窗口上传，或点击浏览器左侧隐藏的 Selkies 侧边栏上传 / 下载单个文件。
+- **本地网络端口双向互访**：
+  - **容器访问宿主机本地服务**（如宿主机跑的本地 API、数据库、Ollama 等）：宿主机服务监听 `0.0.0.0`，容器内直接访问 `http://host.docker.internal:<端口>`（`sing-box` 网关已对宿主机通信网段做直连放行，不经过外部代理）。
+  - **宿主机浏览器访问容器内开发端口**：推荐直接用 `hostrun -d dev npm run dev` 把开发服务器跑在宿主机上，宿主机浏览器直接访问 `localhost:<端口>`；若服务必须跑在容器内部，因 `desktop` 共用 `net` 容器的网络命名空间（`network_mode: "service:net"`），端口映射**必须加在 `compose.yaml` 的 `net` 服务 `ports:` 下**（例如 `- "127.0.0.1:5173:5173"`），不要加在 `desktop` 服务下。
+
+---
+
+### 6. 隔离边界与切换「纯隔离模式」
+
+- **默认互通模式的边界**：开启 `hostrun` 后，容器里的进程（包括 Claude）能以你当前宿主机用户的身份在真机执行命令，且全局 `CLAUDE.md` 中会写入宿主机硬件规格以指导算力调度。
+- **一键切换纯隔离模式**：如果你需要完全不碰真机（不挂载任何真机目录、不连接真机 SSH）：
+  - 首次启动询问是否开启宿主机互通时输入 `n`；或随时双击 `mac/config.command` / `windows\config.bat` 选择 `n`（等价于 `.env` 中 `HOSTRUN_ENABLED=0` 并清空 `*_DIR`），重启后所有挂载位均自动替换为容器内部的空占位卷（`scratch-*`）。
+- **仅放行指定命令（白名单收紧）**：如果既想用真机硬件转码、又不想开放完整 Shell，可在宿主机 `authorized_keys`（Windows 管理员为 `C:\ProgramData\ssh\administrators_authorized_keys`）对应容器公钥前加上 `restrict,command="<你的白名单脚本>"`。
 
 ---
 

@@ -1,52 +1,57 @@
 ---
 name: claude-vm-hostrun
-description: 在物理宿主机上运行命令的详细用法和排错（hostrun、ssh {{HOST_ALIAS}}）。要把构建、测试、渲染等重活交给宿主机，要处理后台任务或接回被中断的任务，或者遇到 Permission denied、dubious ownership、宿主机连不上、钥匙串读不到、路径换算、环境变量不一致这类问题时使用。
+description: 在物理宿主机（macOS / Windows）上运行命令的详细用法和排错（hostrun、ssh {{HOST_ALIAS}}）。要把构建、测试、渲染、转码等重活交给宿主机，要处理后台任务或接回被中断的任务，或者遇到 Permission denied、dubious ownership、宿主机连不上、凭据/钥匙串读不到、路径换算、环境变量不一致这类问题时使用。
 ---
 
-# claude-vm-hostrun：在宿主机上干活
+# claude-vm-hostrun：在物理宿主机上干活
 
-这台机器是虚拟机，Claude 运行在这里；重活通过 SSH 交给物理宿主机执行。
+当前环境是 GoldCage Docker Linux 桌面容器，Claude 运行在容器内；耗时、占算力的重活通过 SSH 交给物理宿主机执行。
 
-- 宿主机：{{HOST_IP}}，用户 {{HOST_USER}}，主目录 {{HOST_HOME}}，配置 {{HOST_SPEC}}
-- SSH 别名：`{{HOST_ALIAS}}`（免密）
-- 方案仓库：`{{REPO}}`（README 里有完整说明和「踩过的坑」）
+- 宿主机系统：**{{HOST_OS_LABEL}}**
+- 宿主机地址：`{{HOST_IP}}`，用户 `{{HOST_USER}}`，主目录 `{{HOST_HOME}}`
+- 宿主机硬件：{{HOST_SPEC}}
+- SSH 别名：`{{HOST_ALIAS}}`（已配免密）
+- 重新检测 / 刷新配置命令：`box-hostrun-setup`
 
 ## 路径对应关系
 
 {{PATH_MAP}}
 
-- `hostrun` 会把当前目录自动换算成宿主机上的同一个目录。`hostrun --path <路径>` 只做换算，符号链接和 Finder 替身都能识别。
-- 虚拟机自己的目录（`/Users/{{VM_USER}}/…`、/tmp、临时目录）宿主机看不到。要让宿主机处理的文件必须在共享目录里。
-- 脚本放在虚拟机自己的目录里、宿主机看不到时，把内容从标准输入传过去：`hostrun 'bash -s' < 脚本.sh`。
-- 宿主机文件系统不区分大小写。
+- `hostrun` 会把当前工作目录自动换算成宿主机上的同一个目录。`hostrun --path <路径>` 只做换算，符号链接也能识别。
+- 容器自己的目录（`/config/…`、`/tmp`）宿主机看不到。要让宿主机处理的文件必须在共享目录（`/workspace/*` 或 `/skills`）里。
+- 脚本放在容器本地目录、宿主机看不到时，可通过标准输入传过去执行（macOS/Linux：`hostrun 'bash -s' < 脚本.sh`；Windows：`hostrun python - < script.py`）。
 
 ## hostrun 完整用法
 
-```
+```text
 hostrun [-C 目录] [-n] 命令 [参数…]    前台执行，输出（stdout、stderr 分开）和退出码原样返回
-hostrun [-C 目录] -d 任务名 命令…      后台执行，立刻返回；日志在宿主机 ~/.cache/vmjobs/任务名.log，最后一行是 EXIT=退出码
+hostrun -H [-d 任务名] 命令…           在宿主机主目录执行（和当前目录无关的命令用）
+hostrun [-C 目录] -d 任务名 命令…      后台执行，立刻返回；日志在宿主机 ~/.cache/vmjobs/任务名.log
 hostrun [-C 目录] -t 命令…             分配终端直接执行（交互式命令；连接断开命令就结束）
-hostrun --ls                          运行中的任务，以及最近结束的任务和退出码
+hostrun --ls                          列出运行中的任务，以及最近结束的任务和退出码
 hostrun --attach 任务名 [-T 秒]        接回任务：从头输出并跟到结束，以任务的退出码退出
 hostrun --wait 任务名 [-T 秒]          等任务结束，打印日志结尾，以任务的退出码退出
-hostrun --log 任务名 [-n 行数] [-f]    看日志
-hostrun --kill 任务名                  结束任务
+hostrun --log 任务名 [-n 行数] [-f]    查看日志（-f 持续跟踪）
+hostrun --kill 任务名                  结束任务（含子进程树）
 hostrun --clean                       删除已结束任务的日志
-hostrun --fixperms 路径…              让共享目录里的文件对组可写
+hostrun --path 路径…                   把容器路径换算成宿主机路径
+hostrun --fixperms 路径…               让共享目录里的文件对组可写（macOS/Linux）
+hostrun --heal                        核对共享目录与 skill 链接，刷新过期的目录缓存
+hostrun --refresh 路径…                刷新单个共享路径的缓存
 ```
 
-- 只有一个参数时，它是一整串 shell 命令：`hostrun 'npm ci && npm test'`。多个参数时逐个转义：`hostrun python3 "带 空格.py"`。
-- `-T 秒` 超时后返回 124，任务继续运行。等长任务时用它分段等，避免命令工具超时。
+- 只有一个参数时，它被当作一整串命令执行：`hostrun 'npm ci && npm test'`。多个参数时逐个无损传递（空格、`==`、`$`、引号原样保留）：`hostrun python "带 空格.py"`。
+- `-T 秒` 超时后返回 `124`，**任务继续在宿主机后台运行**。等长任务时用它分段等待，避免命令工具超时。
 - 标准输入默认会转发给前台命令。在 `while read` 循环里调用时加 `-n`，否则会吞掉循环的输入。
-- 后台任务读不到键盘输入，需要确认的命令加 `-y` 之类的参数。
-- 任务名只能用字母、数字、`_`、`-`。同名任务在运行时不能再启动。
+- 后台任务读不到键盘输入，需要确认的命令加 `-y` / `--yes` 参数。
+- 任务名只能用字母、数字、`_`、`-`。同名任务正在运行时不能重复启动。
 
-### 任务都在 tmux 里
+### 后台守护机制（防断线 / 防超时）
 
-所有任务（前台和后台）都跑在宿主机上独立的 tmux 服务里（`tmux -L vmjobs`），和用户自己的 tmux 会话互不影响。
-
-- 前台命令超时、被中断、SSH 断开：任务**继续运行**。用 `hostrun --ls` 找到它（前台任务名是 `fg-时分秒-进程号`），然后 `--attach` 接回，或 `--kill` 结束。不要直接重跑，否则会有两份在跑。
-- 在终端里按 Ctrl-C 会同时结束宿主机上的任务。
+- **macOS / Linux 宿主机**：所有任务跑在宿主机独立的 tmux 服务里（`tmux -L vmjobs`），与用户自己的 tmux 会话互不影响。
+- **Windows 宿主机**：所有任务作为独立于 `sshd` 会话的后台守护进程运行（WMI `Win32_Process` + 日志流管道），无需安装 tmux，支持 PowerShell、`cmd` 与 Git Bash（`&&` / `||` 自动兼容）。
+- 前台命令超时、被中断、SSH 断开：任务**继续在宿主机运行**。用 `hostrun --ls` 找到它（前台任务名是 `fg-` 开头），然后 `--attach` 接回，或 `--kill` 结束。不要直接重跑，否则会有两份同时运行。
+- 在终端里按 `Ctrl-C` 会同时结束宿主机上的任务进程树。
 - 前台任务的记录在结束 10 分钟后自动清理，后台任务的日志保留 7 天。
 
 ### 什么时候用哪种
@@ -54,101 +59,57 @@ hostrun --fixperms 路径…              让共享目录里的文件对组可�
 | 情况 | 用法 |
 |---|---|
 | 一分钟内能跑完 | `hostrun 命令` |
-| 可能超过一分钟（构建、装依赖、测试、渲染） | `hostrun -d 名字 命令`，然后 `hostrun --wait 名字 -T 300` 分段等 |
+| 可能超过一分钟（构建、装依赖、测试、渲染、转码） | `hostrun -d 名字 命令`，然后 `hostrun --wait 名字 -T 300` 分段等 |
 | 长期运行的服务（dev server） | `hostrun -d 名字 命令`，用 `--log` 看输出，用完 `--kill` |
-| 和目录无关的命令（装工具、查登录状态） | `hostrun -H 命令`（在宿主机主目录里执行；耗时长的加 `-d 名字`） |
+| 和目录无关的命令（装工具、查登录状态） | `hostrun -H 命令`（耗时长的加 `-d 名字`） |
 | 交互式命令 | `hostrun -t 命令` |
 
-宿主机上的 dev server 要从虚拟机访问时，让它监听 0.0.0.0，在虚拟机里打开 `http://{{HOST_IP}}:端口`。
+宿主机上的 dev server 要从容器内浏览器访问时，让它监听 `0.0.0.0`，在容器 Chrome 里打开 `http://{{HOST_IP}}:端口`。
 
-## 工具和 skill 装在哪里
+## 工具和 skill 装在哪里（大脑与身体分离）
 
-虚拟机里只留 Claude 自己（大脑）。命令行工具、运行时、全局包、skill 都装在宿主机上（身体），使用也在宿主机上。这样换一台虚拟机、换一个 Claude，接上的还是同一副身体。
+容器里只留 Claude 自己（大脑）。命令行工具、运行时、全局包、skill 都装在宿主机上（身体），执行也在宿主机上。这样多开多个容器实例、切换不同 Claude 账号或重建容器时，接上的都是同一副身体。
 
-用户给的安装指令，哪怕是可以直接复制运行的命令，也要改到宿主机上执行。
+**装命令行工具**（用户说「装一下 xxx」，或给了 `{{HOST_PKG_EXAMPLES}}` 等命令）：
+1. 在宿主机上安装：`hostrun -H '安装命令'`（耗时长的加 `-d 任务名` 放后台，再 `hostrun --wait 任务名 -T 300`）。
+2. 确认装好：在宿主机验证版本（如 `hostrun -H 'xxx --version'`）。若刚装完找不到 PATH，运行 `box-hostrun-setup` 刷新环境。
+3. 需要在容器里直接敲 `xxx` 调用时：`hostrun --shim xxx`。之后在容器里运行 `xxx 参数…` 会自动转发到宿主机执行，指向共享目录的路径参数也会自动换算成宿主机路径。
+4. 告诉用户：装在宿主机的哪里，容器里如何调用。
 
-**装命令行工具**（用户说「装一下 xxx」，或给了 `brew install xxx`、`npm i -g xxx` 这样的命令）：
-1. 在宿主机上装：`hostrun -H 'brew install xxx'`（`npm i -g`、`pip install`、`uv tool install`、`cargo install` 同理）。耗时长的用 `hostrun -H -d 任务名 'brew install xxx'` 放后台，再 `hostrun --wait 任务名 -T 300`。
-2. 确认装好：`hostrun -H 'command -v xxx && xxx --version'`。找不到的话重新运行 `bash "{{REPO}}/scripts/setup-vm.sh"` 刷新 PATH 快照。
-3. 需要在虚拟机里直接敲 `xxx` 调用时（比如某个 skill 的脚本里写死了这个命令名）：`hostrun --shim xxx`。之后 `xxx 参数…` 会在宿主机上执行，输出和退出码原样返回。
-4. 告诉用户：装在宿主机上，路径是什么，虚拟机里怎么调用。
+**装 skill**（用户说「装一个 skill」，或给了 `npx skills add …`、GitHub 地址、压缩包）：
+1. 让文件落在宿主机的共用 skill 库 `{{HOST_HOME}}/.agents/skills/<名字>/`（在容器里对应 `/skills/<名字>/`）：
+   - 用安装器：`hostrun -H 'npx -y skills add <包或地址> -g -y'`
+   - 用 git：`hostrun -H 'git clone <地址> ~/.agents/skills/<名字>'`（Windows PowerShell 下可用 `"$HOME/.agents/skills/<名字>"`）
+   - 或直接写入容器挂载的 `/skills/<名字>/`。
+2. 运行 `hostrun --link-skill <名字>`：在容器 `~/.claude/skills/` 里建立指向 `/skills/<名字>` 的符号链接，并自动写入宿主机清单（`~/.config/claude-vm-hostrun/manifest`）。
+3. 确认：`head -5 ~/.claude/skills/<名字>/SKILL.md` 可正常读取。
+4. 多开的其他容器实例只需运行一次 `hostrun --sync`，即可按清单把所有 skill 和转发命令一次接齐。
 
-**转发命令（shim）的行为：**
-- 放在虚拟机的 `~/.local/bin/` 里。`hostrun --shims` 列出，`hostrun --unshim xxx` 删除。
-- 当前目录在共享目录里时，在宿主机对应的目录里执行；否则在宿主机的主目录里执行。
-- 参数里指向共享目录的绝对路径会自动换成宿主机路径（包括 `--选项=路径` 的写法）。指向虚拟机本地文件的参数宿主机看不到，会给出提醒：先把文件放到共享目录里。
-- 命令在宿主机上生成的文件（比如下载的附件）落在宿主机上；在共享目录里的话，虚拟机对应路径下能直接看到。
-- 虚拟机里如果还装着同名的命令并且排在 PATH 前面，转发命令不会生效；要先卸载虚拟机里的那一份。卸载前先用 `hostrun xxx 状态命令` 确认宿主机上的那份能正常工作（尤其是登录状态）。
+## 文件权限与平台注意事项
 
-**装 skill**（用户说「装一个 skill」，或给了 `npx skills add …`、一个 GitHub 地址、一个压缩包）：
-1. 让文件落在宿主机的 skill 库 `~/.agents/skills/<名字>/`。这是宿主机上所有 AI 工具共用的一份，Claude、Codex 等都从这里链接。
-   - 用安装器：`hostrun -H 'npx -y skills add <包或地址> -g -y'`（`-g` 装到全局库，`-y` 免确认；只装仓库里的某一个加 `-s <skill 名>`，先看有哪些用 `-l`）。实测它会把文件放进 `~/.agents/skills/<名字>/`，并给宿主机上的各个 AI 工具建好链接。
-   - 用 git：`hostrun -H 'git clone <地址> ~/.agents/skills/<名字>'`。
-   - 用户给的是文件或压缩包：放到共享目录里，再在宿主机上解压或移动到 `~/.agents/skills/<名字>/`。
-2. `hostrun --link-skill <名字>`：在虚拟机的 `~/.claude/skills/` 里建一个指向它的符号链接，并记进清单。新开的会话里生效（当前会话的技能列表通常也会自动刷新）。
-3. 确认：`head -5 ~/.claude/skills/<名字>/SKILL.md` 读得到。
-4. skill 依赖的命令行工具、Python 包、node 依赖，按上面的办法装在宿主机。skill 自带的脚本就在共享目录里，用 `hostrun` 在宿主机上原地运行。
-5. 告诉用户：skill 装在宿主机的哪里，已经链接进虚拟机。
+{{HOST_PERM_NOTE}}
 
-不要把 skill 直接装进虚拟机的 `~/.claude/skills/`（会变成只有这台虚拟机有的一份，换虚拟机就丢）。安装器如果把它装到了虚拟机里，运行 `bash "{{REPO}}/scripts/migrate-skills.sh"` 预览，再加 `--apply` 把它搬到宿主机。
-
-修改 skill：直接改 `~/.claude/skills/<名字>/` 里的文件，改到的就是宿主机上那一份，所有虚拟机都会看到。
-
-**清单和同步：**
-- 清单在宿主机的 `~/.config/claude-vm-hostrun/manifest`，记录链接了哪些 skill、建了哪些转发命令。`--link-skill`、`--shim` 会自动写进去；`hostrun --manifest` 查看。
-- `hostrun --sync`：照清单把这台虚拟机接上，可以重复运行。新虚拟机运行 `setup-vm.sh` 时会自动执行；别的虚拟机里新装了东西之后，在这台上运行一次就能用上。
-
-**例外，先告诉用户再做：**
-- 必须和 Claude 在同一台机器上的东西：Claude 应用本身的插件、桌面扩展。
-- MCP 服务默认由 Claude 在本机启动，会用到虚拟机里的 node 或 python。想让它也跑在宿主机上，可以把启动命令配置成 `ssh {{HOST_ALIAS}} '原来的启动命令'`（标准输入输出会通过 SSH 转发）；需要钥匙串的 MCP 服务不适合这样做。
-- 登录凭据存在宿主机钥匙串里的工具，通过 SSH 用不了（见下面「SSH 下做不到的事」）。这类工具在让它成为唯一的一份之前，先确认 SSH 下能用。
-
-## 环境
-
-- 通过 SSH 执行时，PATH 和导出的环境变量（Homebrew 镜像、conda、LANG、各种 `*_HOME`）取自宿主机终端的快照，存在宿主机 `~/.zshenv` 的 claude-vm-hostrun 段里。
-- 用户在宿主机 `~/.zshrc` 里改了环境变量或装了新工具之后，快照不会自动更新：重新运行 `bash "{{REPO}}/scripts/setup-vm.sh"` 刷新。
-- 命令找不到（`command not found`）但用户说终端里能用：先刷新快照；还不行就用 `hostrun 'zsh -lic "命令"'` 加载完整的交互环境。
-
-## 文件权限
-
-虚拟机在共享目录里新建的文件和文件夹，到了宿主机上归 **root** 所有。宿主机用户能写，全靠它们对组可写（虚拟机 `umask 002`，宿主机用户在 staff 组里）。
-
-- **新建项目文件夹、`git init`、`git clone` 都放到宿主机上做**：`hostrun -C "{{EXAMPLE_ROOT}}/上级目录" 'git clone <url>'`。这样仓库目录和 `.git` 归宿主机用户所有。之后虚拟机在里面改文件、提交都没问题。
-- 宿主机上 `Permission denied`：多半是虚拟机以前建的文件，运行 `hostrun --fixperms <共享路径>`。
-- 宿主机上 git 报 `dubious ownership`：仓库目录是虚拟机建的，归 root。在宿主机上复制一份（复制出来的归宿主机用户），核对内容一致后替换原目录；动手前先告诉用户。不要为此放宽 git 的 `safe.directory`。
-
-## SSH 下做不到的事，以及替代办法
+## 凭据与钥匙串
 
 {{KEYCHAIN_NOTE}}
 
-钥匙串模式（`setup-vm.sh --keychain on`）的原理：任务用的 tmux 服务由宿主机上的 LaunchAgent（`com.claude-vm-hostrun.tmux`）在桌面登录会话里启动，所以 `hostrun` 的任务和宿主机终端一样能读钥匙串。前提是宿主机有人登录着桌面；宿主机重启后还没登录桌面时，任务会退回到读不到钥匙串的状态，`hostrun` 会给出提醒。`hostrun --ls` 第一行会显示当前状态。
-
-直接用 `ssh {{HOST_ALIAS}} '…'` 运行的命令始终读不到钥匙串，也弹不出图形界面的授权窗口。遇到「未登录」「User interaction is not allowed」「keychain access blocked」时：先确认是不是没走 `hostrun`；钥匙串模式没开或宿主机没登录桌面时，**先找替代路径，不要直接让用户去宿主机终端操作**：
+遇到凭据类报错时，**先找替代路径，不要直接让用户去宿主机终端操作**：
 
 | 操作 | 替代办法 |
 |---|---|
-| git push / pull / clone | 走宿主机的 GitHub SSH 密钥。`hostrun 'ssh -T git@github.com'` 测试；远程地址改成 `git@github.com:用户/仓库.git` |
-| `gh` 显示未登录 | 改用 `hostrun gh …`（钥匙串模式下可用）；没开钥匙串模式时，只读操作可以改用 git 命令 |
-| 需要 token 的命令行工具 | 看它是否支持配置文件或环境变量认证 |
-| 飞书 `lark-cli` 报 `keychain access blocked` | 改用 `hostrun lark-cli …` 或转发命令（钥匙串模式下可用） |
-| `sudo`、网页登录、验证码 | 必须用户本人操作 |
-| 系统设置、隐私授权、`authorized_keys` | 必须用户本人操作 |
+| `git push / pull / clone` | 走宿主机的 GitHub SSH 密钥：`hostrun git push`（远程地址用 `git@github.com:用户/仓库.git`） |
+| 需要 token 的命令行工具 | 优先看是否支持配置文件或环境变量认证，或走 `hostrun`（macOS 开启 `--keychain on` 后可读钥匙串） |
+| `sudo` / 管理员提权、网页登录、验证码 | 说明原因后请用户本人操作，并且只交那一步，其余自己做完 |
 
-交给用户时说明原因，并且只交那一步，其余的自己做完。
-
-## 排错
+## 常见排错
 
 | 现象 | 原因和处理 |
 |---|---|
-| `hostrun: 工作目录不在共享目录里` | 和目录无关的命令加 `-H`；要在项目里执行就先 `cd` 到共享目录里的项目，或用 `-C` 指定 |
-| `hostrun: 连不上宿主机` | 宿主机睡眠、关闭了远程登录，或虚拟机网络变了。告诉用户；网络变了就重新运行 `setup-vm.sh`。不要改在虚拟机里跑重活 |
+| `hostrun: 工作目录不在共享目录里` | 和目录无关的命令加 `-H`；要在项目里执行就先 `cd` 到 `/workspace/*` 下的项目，或用 `-C` 指定 |
+| `hostrun: 连不上宿主机` | 宿主机睡眠、SSH 服务未开，或密钥未授权。提醒用户在宿主机运行 `mac/hostrun.command` 或 `windows\hostrun.bat` 修复，不要改在容器里跑重活 |
 | `No route to host`、`Operation not permitted` | Claude Code 沙箱拦截了对宿主机或共享目录的访问，关闭沙箱重新运行 |
-| 前台命令超时了 | 任务还在跑：`hostrun --ls` → `--attach` 或 `--wait` |
-| 宿主机上有不认识的任务在跑 | `hostrun --ls` 会显示每个任务来自哪台虚拟机、在哪个目录、跑什么命令 |
-| 退出码 97 | 宿主机上不存在换算出来的目录 |
-| 退出码 143 | 任务被 `--kill` 结束，或 tmux 服务被关闭 |
-| 共享目录里的文件或目录，宿主机上有，虚拟机里却看不到（`No such file or directory`），或者一批 skill 突然读不到，甚至当前目录都「不存在」了 | 共享目录驱动的缓存过期了，常见于给运行中的虚拟机拍快照、虚拟机挂起后再恢复之后，文件没有丢。运行 `hostrun --heal`（在任何目录下都能运行）：它向宿主机核对关键目录和 skill 库，发现看不到的就自动刷新。只想刷新某一个路径用 `hostrun --refresh <路径>`。修好后，当前会话里缺的 skill 可能要重开会话才会出现 |
-| 清单里有、但虚拟机里没有的 skill 或转发命令 | `hostrun --sync` |
-| 配置脚本报「标记不成对」 | 配置文件里的 claude-vm-hostrun 标记被改坏了，手动删掉残留的标记行后重跑 |
-
-自检：`bash "{{REPO}}/scripts/verify.sh"`。全部 OK 才算正常。
+| 前台命令超时了（退出码 124 或工具超时） | 任务还在宿主机跑：`hostrun --ls` → `hostrun --attach <任务名>` 或 `--wait` |
+| 退出码 97 | 宿主机上不存在换算出来的目录（先在宿主机或共享目录内创建该目录） |
+| 退出码 143 | 任务被 `--kill` 结束 |
+| 共享目录里的文件或 skill 突然看不到 | 共享文件系统目录缓存过期，运行 `hostrun --heal` 自动刷新 |
+| 多开新容器缺其它实例装过的 skill 或转发命令 | 运行 `hostrun --sync` |

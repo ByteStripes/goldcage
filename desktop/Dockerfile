@@ -92,7 +92,7 @@ RUN set -eux; \
 RUN test -f /defaults/startwm.sh && mv /defaults/startwm.sh /defaults/startwm.base.sh
 
 COPY root/ /
-RUN find /custom-cont-init.d /usr/local/bin /defaults/startwm.sh -type f \
+RUN find /custom-cont-init.d /usr/local/bin /defaults/startwm.sh /opt/claude-vm-hostrun/scripts -type f \
         -exec sed -i 's/\r$//' {} + -exec chmod 755 {} +
 
 # 网页客户端的两份副本（40-notice 启动时选用其中一份）：

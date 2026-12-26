@@ -1,8 +1,8 @@
 #!/bin/bash
-# hostrun：在虚拟机里把命令下发到物理宿主机执行（claude-vm-hostrun）。
-# - 自动把当前目录（共享路径）换算成宿主机路径。
-# - 所有任务都放进宿主机上独立的 tmux 服务里跑：前台模式只是跟着看输出，本地被中断或超时后，
-#   任务还在宿主机上继续，可以用 --ls 找到、用 --attach 接回、用 --kill 结束。
+# hostrun：在容器 / 虚拟机里把命令下发到物理宿主机执行（支持 macOS / Windows / Linux，基于 claude-vm-hostrun）。
+# - 自动把当前目录（共享路径）换算成宿主机路径（支持 UNIX /Users/... 与 Windows C:/...、D:/...）。
+# - 所有任务都在宿主机独立后台守护运行（macOS/Linux 用独立 tmux 服务，Windows 用独立 WMI/PowerShell 守护进程）：
+#   前台模式只是跟着看输出，本地被中断或超时后任务仍在宿主机继续，可用 --ls 找到、--attach 接回、--kill 结束。
 # 兼容 macOS 自带 bash 3.2。
 set -u
 
@@ -11,9 +11,11 @@ SHARE_MAPS=()
 # shellcheck disable=SC1090
 [ -f "$CONF" ] && . "$CONF"
 HOST_ALIAS=${HOST_ALIAS:-host}
+HOST_OS=${HOST_OS:-darwin}
 SHARE_ROOT=${SHARE_ROOT-/Volumes/My Shared Files/Home}
 HOST_HOME=${HOST_HOME:-}
 VM_NAME=${VM_NAME:-$(hostname -s 2>/dev/null || echo vm)}
+REPO=${REPO:-/opt/claude-vm-hostrun}
 
 err() { printf 'hostrun: %s\n' "$*" >&2; }
 
@@ -29,20 +31,20 @@ usage() {
   hostrun --attach 任务名 [-T 秒]              接回一个任务：从头输出它的内容并跟到结束，以任务的退出码退出
   hostrun --wait 任务名 [-T 秒]                等任务结束，打印日志结尾，以任务的退出码退出
   hostrun --log 任务名 [-f] [-n 行数]          查看任务日志（-f 持续跟踪）
-  hostrun --kill 任务名                        结束任务
+  hostrun --kill 任务名                        结束任务（含子进程树）
   hostrun --clean                              删除所有已结束任务的日志
-  hostrun --path 路径…                         把虚拟机路径换算成宿主机路径（支持符号链接和 Finder 替身）
+  hostrun --path 路径…                         把容器路径换算成宿主机路径（支持符号链接）
   hostrun --fixperms 路径…                     让共享目录里的文件对组可写，修复宿主机上 Permission denied
-  hostrun --refresh 路径…                      宿主机上有、虚拟机里却看不到的共享文件：刷新共享目录的缓存
-  hostrun --heal                               核对共享目录和 skill 链接，发现看不到的自动刷新（虚拟机里有定时任务每两分钟做一次）
+  hostrun --refresh 路径…                      宿主机上有、容器里却看不到的共享文件：刷新共享目录的缓存
+  hostrun --heal                               核对共享目录和 skill 链接，发现看不到的自动刷新
 
-工具和 skill 都装在宿主机上，虚拟机里只做转发：
-  hostrun --shim 命令名…                       给宿主机上的命令建一个转发命令（放在 ~/.local/bin），之后在虚拟机里像本地命令一样用
+工具和 skill 都装在宿主机上，容器里只做转发：
+  hostrun --shim 命令名…                       给宿主机上的命令建一个转发命令（放在 ~/.local/bin），之后在容器里像本地命令一样用
   hostrun --unshim 命令名…                     删除转发命令
   hostrun --shims                              列出已有的转发命令
-  hostrun --link-skill 名字或路径…             把宿主机 skill 库（~/.agents/skills）里的 skill 链接进虚拟机，让这里的 Claude 能加载
+  hostrun --link-skill 名字或路径…             把宿主机 skill 库（~/.agents/skills）里的 skill 链接进容器，让这里的 Claude 能加载
   hostrun --unlink-skill 名字…                 取消链接（宿主机上的文件不动）
-  hostrun --sync                               照宿主机上的清单接上所有 skill 和转发命令（新虚拟机、或别的虚拟机加了新东西之后运行）
+  hostrun --sync                               照宿主机上的清单接上所有 skill 和转发命令（新实例、或别的实例加了新东西之后运行）
   hostrun --manifest                           查看清单
 
 前台命令被中断或超时后，任务不会停：用 --ls 找到它（名字是 fg- 开头），再 --attach 接回或 --kill 结束。
@@ -50,17 +52,16 @@ usage() {
 -T 秒：最多等这么久；超时后以退出码 124 返回，任务继续运行。
 -n：不把本地的标准输入转发给命令（在 while read 循环里调用时加上）。
 
-只有一个参数时，它被当作一整串 shell 命令（可以用 && | > 等），例如：hostrun 'npm ci && npm test'
-多个参数时逐个转义后执行，例如：hostrun python3 "带 空格.py"
+只有一个参数时，它被当作一整串命令（可以用 && | > 等），例如：hostrun 'npm ci && npm test'
+多个参数时逐个无损转义后执行，例如：hostrun python3 "带 空格.py"
 管理功能都用 -- 开头，所以 hostrun ls、hostrun kill 之类会照常当作宿主机命令执行。
 EOF
 }
 
-[ -n "$HOST_HOME" ] || { err "缺少配置 HOST_HOME，请先运行 claude-vm-hostrun/scripts/setup-vm.sh"; exit 1; }
+[ -n "$HOST_HOME" ] || { err "缺少配置 HOST_HOME，请先运行 box-hostrun-setup（或在宿主机双击 mac/hostrun.command / windows\\hostrun.bat）"; exit 1; }
 
 # ====================================================================================
-# 在宿主机上运行的部分（zsh）。每次调用时随命令一起发过去，所以宿主机上不用安装任何东西，
-# 也不会出现两边版本不一致。参数都是 base64 或纯字母数字，不需要再转义。
+# macOS / Linux 宿主机端逻辑（zsh；Linux 无 zsh 时用 bash 兜底）。每次调用随命令一起下发。
 # ====================================================================================
 read -r -d '' REMOTE <<'ZSH' || true
 emulate zsh
@@ -77,6 +78,7 @@ running() { have_tmux && $TM has-session -t "=$1" 2>/dev/null }
 known() { [[ -f $J/$1.meta || -f $J/$1.log || -f $J/$1.out ]] }
 meta() { sed -n "s/^$2=//p" $J/$1.meta 2>/dev/null }
 job_code() { if [[ -f $J/$1.exit ]]; then print -r -- ${$(<$J/$1.exit):-1}; else print 143; fi }
+file_size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null }
 
 # 删除一个任务的全部文件。任务名为空或带斜杠时什么都不做，保证只会删到日志目录里的文件
 drop_job() {
@@ -88,8 +90,7 @@ drop_job() {
 
 mkdir -p $J && chmod 700 $J
 
-# 钥匙串模式（setup-vm.sh --keychain on）：tmux 服务由 LaunchAgent 在桌面登录会话里启动，任务才能读钥匙串。
-# 服务没在运行时先让 launchd 把它拉起来，不能从 SSH 直接启动（那样的服务读不到钥匙串）
+# 钥匙串模式（--keychain on）：tmux 服务由 LaunchAgent 在桌面登录会话里启动，任务才能读钥匙串。
 LA=com.claude-vm-hostrun.tmux
 la_installed() { [[ -f $HOME/Library/LaunchAgents/$LA.plist ]] }
 la_running() { launchctl print gui/$UID/$LA 2>/dev/null | grep -q 'state = running' }
@@ -119,7 +120,7 @@ typeset -A OFF
 emit() {
   local f=$1 fd=$2 sz off=${OFF[$1]:-1}
   [[ -f $f ]] || return 0
-  sz=$(stat -f %z $f 2>/dev/null) || return 0
+  sz=$(file_size $f) || return 0
   (( sz >= off )) || return 0
   if (( fd == 2 )); then tail -c +$off $f | head -c $(( sz - off + 1 )) >&2
   else tail -c +$off $f | head -c $(( sz - off + 1 )); fi
@@ -130,7 +131,6 @@ emit() {
 follow() {
   local n=$1 limit=${2:-0} fin i=0 t0=$SECONDS
   while :; do
-    # 先判断是否结束，再输出：这样结束前写入的内容一定能读到
     fin=0; [[ -f $J/$n.exit ]] && fin=1; running $n || fin=1
     emit $J/$n.out 1; emit $J/$n.err 2; emit $J/$n.log 1
     (( fin )) && break
@@ -153,7 +153,6 @@ case $action in
   run)
     mode=$3; cwd=$(dec $4); cmd=$(dec $5); vm=$(dec $6)
     if ! have_tmux; then
-      # 没有 tmux：前台退回到直接执行（中断后无法接回），后台不可用
       if [[ $mode == bg ]]; then print -u2 "宿主机没有 tmux，后台任务不可用。请先在宿主机安装：brew install tmux"; exit 5; fi
       cd -- $cwd || exit 97
       exec zsh -c $cmd
@@ -173,7 +172,6 @@ case $action in
       print -r -- "查看日志：hostrun --log $name    等待结束：hostrun --wait $name"
       exit 0
     fi
-    # 前台：标准输入通过命名管道转给任务，输出写到文件，由 follow 转回来
     mkfifo $J/$name.in || exit 5
     : > $J/$name.out; : > $J/$name.err
     $TM new-session -d -s $name zsh -fc "zsh $B.sh < $B.in > $B.out 2> $B.err; print \$? > $B.exit" || { drop_job $name; exit 5 }
@@ -229,7 +227,6 @@ case $action in
     n=0; nfg=0
     for f in $J/*.meta(Nom[1,60]); do
       s=${f:t:r}; running $s && continue
-      # 前台任务很多，只列最近 3 个；后台任务最多列 10 个
       if [[ $s == fg-* ]]; then (( nfg++ < 3 )) || continue; fi
       (( n++ < 13 )) || break
       if [[ -f $J/$s.exit ]]; then st="退出码 $(job_code $s)"; else st="被结束或中断"; fi
@@ -253,8 +250,55 @@ REMOTE_B64=$(printf '%s' "$REMOTE" | base64 | tr -d '\n')
 
 b64() { if [ -z "$1" ]; then printf -- '-'; else printf '%s' "$1" | base64 | tr -d '\n'; fi; }
 
+# Windows PowerShell -EncodedCommand 所需的 UTF-16LE Base64 编码
+ps_enc() {
+  perl -MEncode -MMIME::Base64 -e 'local $/; my $s = <STDIN>; print encode_base64(Encode::encode("UTF-16LE", $s), "");'
+}
+
+# 若 Windows 宿主机上的 ~/.config/claude-vm-hostrun/hostjob.ps1 被误删，自动重新部署一份
+deploy_win_engine() {
+  local hj_src="$REPO/scripts/hostjob.ps1" hj_b64 payload
+  [ -f "$hj_src" ] || { err "容器内找不到 ${hj_src}，请重新运行 box-hostrun-setup"; return 1; }
+  hj_b64=$(base64 < "$hj_src" | tr -d '\n')
+  payload="\$b = '${hj_b64}'; \$h = if (\$env:USERPROFILE) { \$env:USERPROFILE } else { \$HOME }; \$d = Join-Path \$h '.config\\claude-vm-hostrun'; New-Item -ItemType Directory -Force -Path \$d | Out-Null; [IO.File]::WriteAllText((Join-Path \$d 'hostjob.ps1'), [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\$b)), (New-Object Text.UTF8Encoding(\$true)))"
+  # shellcheck disable=SC2029
+  printf '%s' "$payload" | ssh "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Invoke-Expression ([Console]::In.ReadToEnd())\"" >/dev/null 2>&1
+}
+
+# 构建调用 Windows hostjob.ps1 的短编码命令（约 300 字符，远低于 cmd.exe 8191 长度上限，且不占用标准输入）
+build_win_encoded() {
+  local hdr="\$__a = @(" idx=0 arg
+  for arg in "$@"; do
+    [ $idx -gt 0 ] && hdr="${hdr}, "
+    hdr="${hdr}'${arg//\'/\'\'}'"
+    idx=$((idx + 1))
+  done
+  hdr="${hdr}); \$__h = if (\$env:USERPROFILE) { \$env:USERPROFILE } else { \$HOME }; \$__f = Join-Path \$__h '.config\\claude-vm-hostrun\\hostjob.ps1'; if (-not (Test-Path -LiteralPath \$__f)) { exit 98 }; & \$__f @__a; exit \$LASTEXITCODE"
+  printf '%s' "$hdr" | ps_enc
+}
+
+remote_win() {
+  local nflag="" mode=$1 enc rc; shift
+  [ "$mode" = n ] && nflag="-n"
+  enc=$(build_win_encoded "$@")
+  # shellcheck disable=SC2029,SC2086
+  ssh $nflag "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc"
+  rc=$?
+  if [ $rc -eq 98 ]; then
+    deploy_win_engine || return 98
+    # shellcheck disable=SC2029,SC2086
+    ssh $nflag "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc"
+    rc=$?
+  fi
+  return $rc
+}
+
 # remote <n|i> 动作 参数…   n = 不读本地标准输入；i = 把本地标准输入转给宿主机
 remote() {
+  if [ "$HOST_OS" = "windows" ]; then
+    remote_win "$@" | tr -d '\r'
+    return "${PIPESTATUS[0]}"
+  fi
   local nflag="" mode=$1; shift
   [ "$mode" = n ] && nflag="-n"
   # shellcheck disable=SC2029,SC2086
@@ -263,17 +307,18 @@ remote() {
 
 # 退出码 255 可能是连不上宿主机：确认一下，给出明确的提示
 check_unreachable() {
-  if ! ssh -n -o BatchMode=yes -o ConnectTimeout=4 "$HOST_ALIAS" true >/dev/null 2>&1; then
-    err "连不上宿主机（ssh $HOST_ALIAS 失败）。可能是宿主机睡眠了、关闭了远程登录，或者虚拟机网络变了。"
-    err "不要改在虚拟机里跑重活；网络变了的话重新运行 setup-vm.sh。"
+  if ! ssh -n -o BatchMode=yes -o ConnectTimeout=4 "$HOST_ALIAS" "echo ok" >/dev/null 2>&1; then
+    err "连不上宿主机（ssh ${HOST_ALIAS} 失败）。可能是宿主机睡眠了、关闭了 SSH 服务，或密钥未授权。"
+    err "不要改在容器里跑重活；可在宿主机双击 mac/hostrun.command 或 windows\\hostrun.bat 修复。"
   fi
 }
 
-# ---------- Finder 替身 ----------
+# ---------- Finder 替身（仅容器内有 swift 时启用）----------
 is_alias_file() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ "$(head -c 4 "$1" 2>/dev/null)" = "book" ]
 }
 resolve_alias() {
+  command -v swift >/dev/null 2>&1 || return 1
   HR_ALIAS="$1" swift -e '
 import Foundation
 let u = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HR_ALIAS"]!)
@@ -296,22 +341,43 @@ physical_path() {
   fi
 }
 
+# 统一去掉宿主机路径末尾多余斜杠（保留 / 与 C:/ 盘符根的形式语义）
+clean_host_prefix() {
+  local p="${1//\\//}"
+  case "$p" in
+    /) printf '/' ;;
+    [A-Za-z]:/|[A-Za-z]:) printf '%s' "${p%/}" ;;
+    *) printf '%s' "${p%/}" ;;
+  esac
+}
+
+format_host_root() {
+  case "$1" in
+    [A-Za-z]:) printf '%s/\n' "$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+lc_str() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
 # ---------- 路径在某个共享根目录下：输出对应的宿主机路径 ----------
-# 共享根目录有两类：宿主机主目录（SHARE_ROOT ⇔ HOST_HOME），以及 SHARE_MAPS 里额外的「虚拟机路径=宿主机路径」
+# 共享根目录有两类：宿主机主目录（SHARE_ROOT ⇔ HOST_HOME），以及 SHARE_MAPS 里的「容器路径=宿主机路径」（支持 /Users/... 与 D:/...）
 map_prefix() {
-  local p=$1 i=0 m v h
+  local p=$1 i=0 m v h hh
   if [ -n "$SHARE_ROOT" ]; then
+    hh=$(clean_host_prefix "$HOST_HOME")
     case "$p" in
-      "$SHARE_ROOT") printf '%s\n' "$HOST_HOME"; return 0 ;;
-      "$SHARE_ROOT"/*) printf '%s\n' "$HOST_HOME${p#"$SHARE_ROOT"}"; return 0 ;;
+      "$SHARE_ROOT") format_host_root "$hh"; return 0 ;;
+      "$SHARE_ROOT"/*) printf '%s\n' "${hh}${p#"$SHARE_ROOT"}"; return 0 ;;
     esac
   fi
   while [ $i -lt ${#SHARE_MAPS[@]} ]; do
     m=${SHARE_MAPS[$i]}; i=$((i + 1))
-    v=${m%%=/*}; h=/${m#*=/}
+    v=${m%%=*}; v=${v%/}
+    h=$(clean_host_prefix "${m#*=}")
     case "$p" in
-      "$v") printf '%s\n' "$h"; return 0 ;;
-      "$v"/*) printf '%s\n' "$h${p#"$v"}"; return 0 ;;
+      "$v") format_host_root "$h"; return 0 ;;
+      "$v"/*) printf '%s\n' "${h}${p#"$v"}"; return 0 ;;
     esac
   done
   return 1
@@ -319,29 +385,50 @@ map_prefix() {
 
 # ---------- 路径本身已经是宿主机路径 ----------
 is_host_path() {
-  local p=$1 i=0 m h
-  # 宿主机和虚拟机用户名相同时，主目录下的路径无法区分，不接受
-  if [ "$HOST_HOME" != "$HOME" ]; then
-    case "$p" in "$HOST_HOME"|"$HOST_HOME"/*) return 0 ;; esac
+  local p="${1//\\//}" i=0 m h hh lp lhh lh
+  if [ "$HOST_HOME" != "$HOME" ] && [ -n "$HOST_HOME" ]; then
+    hh=$(clean_host_prefix "$HOST_HOME")
+    case "$hh" in
+      [A-Za-z]:*)
+        lp=$(lc_str "$p"); lhh=$(lc_str "$hh")
+        case "$lp" in "$lhh"|"$lhh"/*) return 0 ;; esac ;;
+      *)
+        case "$p" in "$hh"|"$hh"/*) return 0 ;; esac ;;
+    esac
   fi
   while [ $i -lt ${#SHARE_MAPS[@]} ]; do
-    m=${SHARE_MAPS[$i]}; i=$((i + 1)); h=/${m#*=/}
-    case "$p" in "$h"|"$h"/*) return 0 ;; esac
+    m=${SHARE_MAPS[$i]}; i=$((i + 1))
+    h=$(clean_host_prefix "${m#*=}")
+    case "$h" in
+      [A-Za-z]:*)
+        lp=$(lc_str "$p"); lh=$(lc_str "$h")
+        case "$lp" in "$lh"|"$lh"/*) return 0 ;; esac ;;
+      *)
+        case "$p" in "$h"|"$h"/*) return 0 ;; esac ;;
+    esac
   done
   return 1
 }
 
-# ---------- 虚拟机路径 → 宿主机路径 ----------
+# ---------- 容器路径 → 宿主机路径 ----------
 to_host() {
   local p="$1" cur rest target phys hp
-  case "$p" in /*) ;; *) p="$PWD/$p" ;; esac
+  case "$p" in
+    [A-Za-z]:\\*|[A-Za-z]:/*|[A-Za-z]:)
+      p="${p//\\//}"
+      case "$p" in [A-Za-z]:|[A-Za-z]:/) p="${p%/}/" ;; *) p="${p%/}" ;; esac
+      if is_host_path "$p"; then printf '%s\n' "$p"; return 0; fi
+      return 1 ;;
+    /*) ;;
+    *) p="$PWD/$p" ;;
+  esac
   p="${p%/}"; [ -z "$p" ] && p="/"
   map_prefix "$p" && return 0
   # 路径经过符号链接（比如 ~/code -> 共享目录里的 code）：换成物理路径再试一次
   if [ "${2:-}" != "nophys" ] && phys=$(physical_path "$p") && [ "$phys" != "$p" ]; then
     if hp=$(to_host "$phys" nophys); then printf '%s\n' "$hp"; return 0; fi
   fi
-  # 路径里某一级是 Finder 替身（比如 ~/Desktop/code/项目）
+  # 路径里某一级是 Finder 替身
   cur="$p"; rest=""
   while [ "$cur" != "/" ] && [ -n "$cur" ]; do
     if is_alias_file "$cur"; then
@@ -366,21 +453,38 @@ valid_num() {
 # 用单引号转义参数。不用 printf %q：它不转义 = 开头的词，zsh 会把 == 、=ls 这类参数当成命令路径去展开
 q() { local s=$1 sq="'" rp="'\\''"; printf "'%s'" "${s//$sq/$rp}"; }
 
-# ---------- 宿主机路径 → 虚拟机路径（to_host 的反方向）----------
+# ---------- 宿主机路径 → 容器路径（to_host 的反方向）----------
 to_vm() {
-  local p=$1 i=0 m v h
-  if [ -n "$SHARE_ROOT" ]; then
-    case "$p" in
-      "$HOST_HOME") printf '%s\n' "$SHARE_ROOT"; return 0 ;;
-      "$HOST_HOME"/*) printf '%s\n' "$SHARE_ROOT${p#"$HOST_HOME"}"; return 0 ;;
+  local p="${1//\\//}" i=0 m v h hh lp lhh lh suffix
+  case "$p" in [A-Za-z]:/) p="${p%/}" ;; /) ;; *) p="${p%/}" ;; esac
+  if [ -n "$SHARE_ROOT" ] && [ -n "$HOST_HOME" ]; then
+    hh=$(clean_host_prefix "$HOST_HOME")
+    case "$hh" in
+      [A-Za-z]:*)
+        lp=$(lc_str "$p"); lhh=$(lc_str "$hh")
+        if [ "$lp" = "$lhh" ]; then printf '%s\n' "$SHARE_ROOT"; return 0; fi
+        case "$lp" in "$lhh"/*) suffix="${p:${#hh}}"; printf '%s\n' "${SHARE_ROOT}${suffix}"; return 0 ;; esac ;;
+      *)
+        case "$p" in
+          "$hh") printf '%s\n' "$SHARE_ROOT"; return 0 ;;
+          "$hh"/*) printf '%s\n' "${SHARE_ROOT}${p#"$hh"}"; return 0 ;;
+        esac ;;
     esac
   fi
   while [ $i -lt ${#SHARE_MAPS[@]} ]; do
     m=${SHARE_MAPS[$i]}; i=$((i + 1))
-    v=${m%%=/*}; h=/${m#*=/}
-    case "$p" in
-      "$h") printf '%s\n' "$v"; return 0 ;;
-      "$h"/*) printf '%s\n' "$v${p#"$h"}"; return 0 ;;
+    v=${m%%=*}; v=${v%/}
+    h=$(clean_host_prefix "${m#*=}")
+    case "$h" in
+      [A-Za-z]:*)
+        lp=$(lc_str "$p"); lh=$(lc_str "$h")
+        if [ "$lp" = "$lh" ]; then printf '%s\n' "$v"; return 0; fi
+        case "$lp" in "$lh"/*) suffix="${p:${#h}}"; printf '%s\n' "${v}${suffix}"; return 0 ;; esac ;;
+      *)
+        case "$p" in
+          "$h") printf '%s\n' "$v"; return 0 ;;
+          "$h"/*) printf '%s\n' "${v}${p#"$h"}"; return 0 ;;
+        esac ;;
     esac
   done
   return 1
@@ -396,7 +500,6 @@ valid_tool() {
 }
 
 # 转发命令的参数：指向共享目录的绝对路径换成宿主机路径（包括 --选项=路径 的写法），其余原样。
-# 指向虚拟机本地文件的参数宿主机看不到，给出提醒。
 host_arg() {
   local a=$1 k v hp
   case "$a" in
@@ -412,10 +515,20 @@ host_arg() {
 }
 warn_local() {
   case "$1" in
-    "$HOME"/*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*)
-      [ -e "$1" ] && err "提醒：$1 是虚拟机本地的文件，宿主机看不到。先把它放到共享目录里。" ;;
+    "$HOME"/*|/config/*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*)
+      [ -e "$1" ] && err "提醒：$1 是容器本地的文件，宿主机看不到。先把它放到共享目录（/workspace/*）里。" ;;
   esac
   return 0
+}
+
+host_has_cmd() {
+  local n=$1
+  if [ "$HOST_OS" = "windows" ]; then
+    remote_win n has_cmd - "$(b64 "$n")" >/dev/null 2>&1
+  else
+    # shellcheck disable=SC2029
+    ssh -n "$HOST_ALIAS" "command -v $(q "$n") >/dev/null 2>&1"
+  fi
 }
 
 # 建一个转发命令。返回 0 成功，1 失败
@@ -425,11 +538,10 @@ make_shim() {
   target="$SHIM_DIR/$n"
   mkdir -p "$SHIM_DIR"
   if [ -e "$target" ] && ! is_shim "$target"; then
-    err "$target 已经存在，而且不是转发命令，没有覆盖它"; return 1
+    err "${target} 已经存在，而且不是转发命令，没有覆盖它"; return 1
   fi
-  # shellcheck disable=SC2029
-  if ! ssh -n "$HOST_ALIAS" "command -v $(q "$n") >/dev/null 2>&1"; then
-    err "宿主机上找不到命令 ${n}（先在宿主机上装好；刚装的话重新运行 setup-vm.sh 刷新 PATH）"; return 1
+  if ! host_has_cmd "$n"; then
+    err "宿主机上找不到命令 ${n}（先在宿主机上装好；刚装的话重新运行 box-hostrun-setup 刷新 PATH）"; return 1
   fi
   printf '%s\n' '#!/bin/bash' "$SHIM_MARK" \
     "# $n 装在宿主机上，这里只负责转发。删除：hostrun --unshim $n" \
@@ -437,99 +549,105 @@ make_shim() {
   chmod +x "$target"
   found=$(command -v "$n" 2>/dev/null)
   if [ -n "$found" ] && [ "$found" != "$target" ]; then
-    err "注意：虚拟机里还有另一个 ${n}（${found}）排在前面，转发命令暂时不会生效。卸载虚拟机里的那一份后才会用到宿主机的"
+    err "注意：容器里还有另一个 ${n}（${found}）排在前面，转发命令暂时不会生效。卸载容器里的那一份后才会用到宿主机的"
   fi
   return 0
 }
 
 # ---------- skill 链接 ----------
-# skill 的文件放在宿主机上（默认的库是 ~/.agents/skills，Claude、Codex 等都从那里链接），
-# 虚拟机的 ~/.claude/skills/ 里只放指向它的符号链接。
-# 参数是名字（到宿主机的 skill 库里找）或 skill 目录的路径。
-# 结果放在 LINK_NAME、LINK_HOST；返回 0 新建了链接，3 已经链接过，1 失败
 LINK_NAME=""; LINK_HOST=""
 link_skill() {
-  local arg=$1 base src dest
+  local arg=$1 base src dest hh
   LINK_NAME=""; LINK_HOST=""
+  hh=$(clean_host_prefix "$HOST_HOME")
   case "$arg" in
-    */*)
+    */*|*\\*)
       LINK_HOST=$(to_host "$arg") || { err "宿主机看不到这个路径：$arg"; return 1; }
-      LINK_NAME=$(basename "$LINK_HOST") ;;
+      LINK_NAME=$(basename "${LINK_HOST//\\//}") ;;
     *)
       valid_tool "$arg" || return 1
       LINK_NAME=$arg
-      for base in "$HOST_HOME/.agents/skills" "$HOST_HOME/.claude/skills"; do
+      for base in "$hh/.agents/skills" "$hh/.claude/skills"; do
         if src=$(to_vm "$base/$arg") && [ -f "$src/SKILL.md" ]; then LINK_HOST="$base/$arg"; break; fi
       done
       if [ -z "$LINK_HOST" ]; then
-        err "宿主机的 skill 库里没有 ${arg}（找过 ~/.agents/skills 和 ~/.claude/skills；目录里要有 SKILL.md，并且要共享进虚拟机）"
+        err "宿主机的 skill 库里没有 ${arg}（找过 ~/.agents/skills 和 ~/.claude/skills；目录里要有 SKILL.md，并且要通过 SKILLS_DIR 挂载到 /skills）"
         return 1
       fi ;;
   esac
   valid_tool "$LINK_NAME" || return 1
-  src=$(to_vm "$LINK_HOST") || { err "${LINK_HOST} 没有共享进虚拟机，没法链接"; return 1; }
+  src=$(to_vm "$LINK_HOST") || { err "${LINK_HOST} 没有共享进容器，没法链接"; return 1; }
   [ -f "$src/SKILL.md" ] || { err "这不是一个 skill 目录（没有 SKILL.md）：$src"; return 1; }
   dest="$HOME/.claude/skills/$LINK_NAME"
   if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$src" ]; then return 3; fi
-  if [ -e "$dest" ] || [ -L "$dest" ]; then err "虚拟机里已经有 ${dest}，没有覆盖它"; return 1; fi
+  if [ -e "$dest" ] || [ -L "$dest" ]; then err "容器里已经有 ${dest}，没有覆盖它"; return 1; fi
   mkdir -p "$HOME/.claude/skills" && ln -s "$src" "$dest"
 }
 
 # ---------- 清单（manifest）----------
-# 存在宿主机的 ~/.config/claude-vm-hostrun/manifest，记录「身体」上有哪些 skill 和转发命令。
-# 每台虚拟机用 hostrun --sync 照着它接上。一行一条：「skill 名字 宿主机路径」或「shim 命令名」
 manifest_run() {
   # shellcheck disable=SC2029
   ssh -n "$HOST_ALIAS" "d=\$HOME/.config/claude-vm-hostrun; f=\$d/manifest; mkdir -p \"\$d\" && touch \"\$f\" && $1"
 }
-# manifest_set 类型 名字 [宿主机路径]：去掉同类型同名的旧行，再追加一行
 manifest_set() {
+  if [ "$HOST_OS" = "windows" ]; then
+    remote_win n manifest_set - "$(b64 "$1")" "$(b64 "$2")" "$(b64 "${3:-}")" >/dev/null
+    return $?
+  fi
   local line="$1 $2${3:+ $3}"
   manifest_run "{ awk -v k=$(q "$1") -v n=$(q "$2") '!(\$1==k && \$2==n)' \"\$f\"; printf '%s\\n' $(q "$line"); } > \"\$f.tmp\" && mv \"\$f.tmp\" \"\$f\""
 }
 manifest_del() {
+  if [ "$HOST_OS" = "windows" ]; then
+    remote_win n manifest_del - "$(b64 "$1")" "$(b64 "$2")" >/dev/null
+    return $?
+  fi
   manifest_run "awk -v k=$(q "$1") -v n=$(q "$2") '!(\$1==k && \$2==n)' \"\$f\" > \"\$f.tmp\" && mv \"\$f.tmp\" \"\$f\""
 }
-manifest_cat() { manifest_run "cat \"\$f\""; }
+manifest_cat() {
+  if [ "$HOST_OS" = "windows" ]; then
+    remote_win n manifest_cat | tr -d '\r'
+    return "${PIPESTATUS[0]}"
+  fi
+  manifest_run "cat \"\$f\""
+}
 
 # ---------- 自动修复共享目录 ----------
-# 共享目录的驱动有时会缓存过期的目录列表（实测发生在给运行中的虚拟机拍快照、虚拟机挂起后再恢复之后）：宿主机上有的文件和目录，
-# 虚拟机里看不到，链接进来的 skill 也跟着读不到。heal 向宿主机要几个关键目录的真实列表，逐项核对虚拟机里
-# 是否看得到；有看不到的，就在宿主机上那个目录里新建再删除一个临时目录，让虚拟机的缓存失效。
-# 返回 0 一切正常或已修好；1 修不好；2 连不上宿主机；3 共享目录本身没挂上
 HEAL_STATE="$HOME/.cache/claude-vm-hostrun"
 heal() {
-  local quiet=${1:-0} hostdirs="" rel i m l t hp list line cur vmdir name
+  local quiet=${1:-0} hostdirs="" rel i m l t hp list line cur vmdir name hh
   local missing="" parents="" still tries skip="$HEAL_STATE/heal-skip"
-  # 共享根目录本身看不到：不是缓存问题（没挂载，或这个进程没有访问权限），这里修不了
   if [ -n "$SHARE_ROOT" ] && ! ls "$SHARE_ROOT" >/dev/null 2>&1; then
-    [ "$quiet" = 1 ] || err "共享目录 $SHARE_ROOT 读不到（没挂上？）"
+    [ "$quiet" = 1 ] || err "共享目录 ${SHARE_ROOT} 读不到（没挂上？）"
     return 3
   fi
-  # 要核对的宿主机目录：主目录下几个常用位置、额外的共享根目录、链接进来的 skill 所在的目录
+  hh=$(clean_host_prefix "$HOST_HOME")
   if [ -n "$SHARE_ROOT" ]; then
     for rel in ${HOSTRUN_HEAL_DIRS:-. code Desktop Documents .agents/skills .claude/skills}; do
-      if [ "$rel" = . ]; then hostdirs="$hostdirs$HOST_HOME
-"; else hostdirs="$hostdirs$HOST_HOME/$rel
+      if [ "$rel" = . ]; then hostdirs="${hostdirs}${hh}
+"; else hostdirs="${hostdirs}${hh}/${rel}
 "; fi
     done
   fi
   i=0
   while [ $i -lt ${#SHARE_MAPS[@]} ]; do
-    m=${SHARE_MAPS[$i]}; i=$((i + 1)); hostdirs="$hostdirs/${m#*=/}
+    m=${SHARE_MAPS[$i]}; i=$((i + 1))
+    hostdirs="${hostdirs}$(clean_host_prefix "${m#*=}")
 "
   done
   for l in "$HOME"/.claude/skills/*; do
     [ -L "$l" ] || continue
     t=$(readlink "$l")
-    if hp=$(map_prefix "$(dirname "$t")"); then hostdirs="$hostdirs$hp
+    if hp=$(map_prefix "$(dirname "$t")"); then hostdirs="${hostdirs}${hp}
 "; fi
   done
   hostdirs=$(printf '%s' "$hostdirs" | sort -u)
   [ -n "$hostdirs" ] || return 0
-  # 一次 ssh 取回这些目录在宿主机上的真实内容（每个目录最多 500 项）。
-  # 只看普通文件、目录和符号链接：套接字之类本来就不会出现在共享目录里；废纸篓受系统保护也看不到
-  list=$(printf '%s\n' "$hostdirs" | ssh -o BatchMode=yes "$HOST_ALIAS" 'while IFS= read -r d; do [ -d "$d" ] || continue; echo "D $d"; find "$d" -mindepth 1 -maxdepth 1 \( -type d -o -type f -o -type l \) ! -name .Trash 2>/dev/null | head -n 500 | sed "s|^.*/|N |"; done' 2>/dev/null) || return 2
+  if [ "$HOST_OS" = "windows" ]; then
+    list=$(remote_win n heal_list - "$(b64 "$hostdirs")" 2>/dev/null | tr -d '\r') || return 2
+  else
+    list=$(printf '%s\n' "$hostdirs" | ssh -o BatchMode=yes "$HOST_ALIAS" 'while IFS= read -r d; do [ -d "$d" ] || continue; echo "D $d"; find "$d" -mindepth 1 -maxdepth 1 \( -type d -o -type f -o -type l \) ! -name .Trash 2>/dev/null | head -n 500 | sed "s|^.*/|N |"; done' 2>/dev/null) || return 2
+  fi
   [ -n "$list" ] || return 2
   cur=""; vmdir=""
   while IFS= read -r line; do
@@ -537,18 +655,17 @@ heal() {
       "D "*)
         cur=${line#D }; vmdir=$(to_vm "$cur") || vmdir=""
         if [ -n "$vmdir" ] && [ ! -d "$vmdir" ]; then
-          missing="$missing$vmdir
-"; parents="$parents$(dirname "$cur")
+          missing="${missing}${vmdir}
+"; parents="${parents}$(dirname "$cur")
 "
         fi ;;
       "N "*)
         [ -n "$vmdir" ] || continue
         name=${line#N }
         if [ ! -e "$vmdir/$name" ] && [ ! -L "$vmdir/$name" ]; then
-          # 以前刷新过仍然看不到的（比如文件名编码两边不一致），不再反复处理
           if [ -f "$skip" ] && grep -qxF -- "$vmdir/$name" "$skip"; then continue; fi
-          missing="$missing$vmdir/$name
-"; parents="$parents$cur
+          missing="${missing}${vmdir}/${name}
+"; parents="${parents}${cur}
 "
         fi ;;
     esac
@@ -557,16 +674,18 @@ $list
 EOF
   [ -n "$missing" ] || return 0
   parents=$(printf '%s' "$parents" | sort -u)
-  # 在这些目录里各新建再删除一个临时目录（只建文件不够，实测要目录的增删才会让缓存失效）
-  printf '%s\n' "$parents" | ssh -o BatchMode=yes "$HOST_ALIAS" 'ds=""; while IFS= read -r d; do t="$d/.hostrun-refresh-$$"; mkdir "$t" 2>/dev/null && ds="$ds$t
+  if [ "$HOST_OS" = "windows" ]; then
+    remote_win n heal_touch - "$(b64 "$parents")" >/dev/null 2>&1 || return 2
+  else
+    printf '%s\n' "$parents" | ssh -o BatchMode=yes "$HOST_ALIAS" 'ds=""; while IFS= read -r d; do t="$d/.hostrun-refresh-$$"; mkdir "$t" 2>/dev/null && ds="$ds$t
 "; done; sleep 1; printf "%s" "$ds" | while IFS= read -r t; do rmdir "$t" 2>/dev/null; done' >/dev/null 2>&1 || return 2
-  # 缓存更新有一两秒延迟，最多等 10 秒
+  fi
   tries=0
   while :; do
     still=""
     while IFS= read -r line; do
       [ -n "$line" ] || continue
-      if [ ! -e "$line" ] && [ ! -L "$line" ]; then still="$still$line
+      if [ ! -e "$line" ] && [ ! -L "$line" ]; then still="${still}${line}
 "; fi
     done <<EOF
 $missing
@@ -577,7 +696,7 @@ EOF
   done
   n_missing=$(printf '%s' "$missing" | grep -c .)
   if [ -z "$still" ]; then
-    echo "$(date '+%F %T') 共享目录缓存过期，已自动修复：$n_missing 项恢复可见（例如 $(printf '%s' "$missing" | head -n 1)）"
+    echo "$(date '+%F %T') 共享目录缓存过期，已自动修复：${n_missing} 项恢复可见（例如 $(printf '%s' "$missing" | head -n 1)）"
     return 0
   fi
   mkdir -p "$HEAL_STATE"; printf '%s' "$still" >> "$skip"
@@ -610,7 +729,6 @@ case "${1:-}" in
     exit $rc ;;
 
   --fixperms)
-    # 虚拟机新建的文件在宿主机上归 root 所有；加上组写权限后，宿主机用户（staff 组）就能读写、新建、删除
     shift; [ $# -gt 0 ] || { usage >&2; exit 1; }
     rc=0
     for a in "$@"; do
@@ -657,7 +775,6 @@ case "${1:-}" in
     exit $? ;;
 
   --heal)
-    # 检查共享目录里有没有因为缓存过期而看不到的东西，有就自动刷新。-q：一切正常时不输出（给定时任务用）
     q_flag=0; [ "${2:-}" = "-q" ] && q_flag=1
     heal "$q_flag"; rc=$?
     if [ $q_flag -eq 0 ]; then
@@ -669,23 +786,22 @@ case "${1:-}" in
     exit $rc ;;
 
   --refresh)
-    # 共享目录的驱动有时会缓存过期的目录列表：宿主机上明明有的文件或目录，虚拟机里却看不到。
-    # 在宿主机上对它所在的目录做一次改动（建一个临时文件再删掉），虚拟机的缓存就会刷新
     shift; [ $# -gt 0 ] || { usage >&2; exit 1; }
     rc=0
     for a in "$@"; do
       case "$a" in /*) p="$a" ;; *) p="$PWD/$a" ;; esac
       p=${p%/}
-      # 给的是一个符号链接（比如链接进来的 skill）：刷新它指向的位置
       if [ -L "$p" ]; then case "$(readlink "$p")" in /*) p=$(readlink "$p") ;; esac; fi
       if ! hp=$(map_prefix "$p") && ! hp=$(to_host "$p"); then err "这个路径不在共享目录里：$a"; rc=1; continue; fi
-      # 在它所在的目录（以及上一级）里新建再删除一个临时目录。只建临时文件不够：实测要目录的增删才会让缓存失效
-      # shellcheck disable=SC2029
-      st=$(ssh -n "$HOST_ALIAS" "p=$(q "$hp"); [ -e \"\$p\" ] && echo exists || echo missing; while [ ! -d \"\$p\" ] && [ \"\$p\" != / ]; do p=\$(dirname \"\$p\"); done; for d in \"\$p\" \"\$(dirname \"\$p\")\"; do t=\"\$d/.hostrun-refresh-\$\$\"; mkdir \"\$t\" 2>/dev/null && sleep 1 && rmdir \"\$t\"; done")
+      if [ "$HOST_OS" = "windows" ]; then
+        st=$(remote_win n refresh_one - "$(b64 "$hp")" 2>/dev/null | tr -d '\r' | head -n 1)
+      else
+        # shellcheck disable=SC2029
+        st=$(ssh -n "$HOST_ALIAS" "p=$(q "$hp"); [ -e \"\$p\" ] && echo exists || echo missing; while [ ! -d \"\$p\" ] && [ \"\$p\" != / ]; do p=\$(dirname \"\$p\"); done; for d in \"\$p\" \"\$(dirname \"\$p\")\"; do t=\"\$d/.hostrun-refresh-\$\$\"; mkdir \"\$t\" 2>/dev/null && sleep 1 && rmdir \"\$t\"; done")
+      fi
       if [ "$st" = missing ]; then
         err "宿主机上也没有这个路径：$hp"; rc=1; continue
       fi
-      # 缓存更新有一两秒的延迟，等一会儿再看
       seen=0; i=0
       while [ $i -lt 8 ]; do
         if [ -e "$p" ]; then seen=1; break; fi
@@ -694,13 +810,12 @@ case "${1:-}" in
       if [ $seen -eq 1 ]; then
         echo "已刷新，现在看得到：$p"
       else
-        err "已刷新，但虚拟机里还是看不到：${p}（运行 hostrun --heal；还不行就重启虚拟机）"; rc=1
+        err "已刷新，但容器里还是看不到：${p}（运行 hostrun --heal；还不行就重启容器）"; rc=1
       fi
     done
     exit $rc ;;
 
   --shim)
-    # 给装在宿主机上的命令建一个转发命令：虚拟机里像本地命令一样调用，实际在宿主机上执行
     shift; [ $# -gt 0 ] || { usage >&2; exit 1; }
     rc=0
     for n in "$@"; do
@@ -720,10 +835,10 @@ case "${1:-}" in
       valid_tool "$n" || { rc=1; continue; }
       target="$SHIM_DIR/$n"
       if [ -f "$target" ] && is_shim "$target"; then
-        rm -f -- "$target" && echo "已删除转发命令：${n}（也从清单里去掉了，其他虚拟机上已经建好的不受影响）"
+        rm -f -- "$target" && echo "已删除转发命令：${n}（也从清单里去掉了，其他实例上已经建好的不受影响）"
         manifest_del shim "$n"
       elif manifest_cat 2>/dev/null | grep -qx "shim $n"; then
-        manifest_del shim "$n" && echo "已从清单里去掉：${n}（这台虚拟机上本来就没有这个转发命令）"
+        manifest_del shim "$n" && echo "已从清单里去掉：${n}（当前容器里本来就没有这个转发命令）"
       else
         err "没有名为 $n 的转发命令"; rc=1
       fi
@@ -740,7 +855,6 @@ case "${1:-}" in
     exit 0 ;;
 
   --link-skill)
-    # skill 的文件放在宿主机的 skill 库（~/.agents/skills）里；这里建一个符号链接，让虚拟机里的 Claude 能加载它
     shift; [ $# -gt 0 ] || { usage >&2; exit 1; }
     rc=0
     for a in "$@"; do
@@ -764,7 +878,7 @@ case "${1:-}" in
         rm -f -- "$dest" && echo "已取消链接：${n}（宿主机上的文件还在；也从清单里去掉了）"
         manifest_del skill "$n"
       elif manifest_cat 2>/dev/null | grep -q "^skill $n\( \|\$\)"; then
-        manifest_del skill "$n" && echo "已从清单里去掉：${n}（这台虚拟机上本来就没有它的链接）"
+        manifest_del skill "$n" && echo "已从清单里去掉：${n}（当前容器里本来就没有它的链接）"
       else
         err "$n 不是链接进来的 skill"; rc=1
       fi
@@ -776,10 +890,10 @@ case "${1:-}" in
     exit $? ;;
 
   --sync)
-    # 照宿主机上的清单，把这台虚拟机接上：链接 skill、建转发命令。可以重复运行
     M=$(manifest_cat) || { err "读不到宿主机上的清单"; check_unreachable; exit 1; }
     s_new=0; s_old=0; s_bad=0; h_new=0; h_old=0; h_bad=0
     while IFS= read -r line; do
+      [ -n "$line" ] || continue
       kind=${line%% *}; rest=${line#* }
       case "$kind" in
         skill)
@@ -809,15 +923,28 @@ EOF
   --*) err "未知选项：$1（用 hostrun --help 查看用法）"; exit 1 ;;
 esac
 
+# 将多个参数打包成 Windows hostjob.ps1 的无损 __ARGV__ 格式
+pack_win_argv() {
+  printf '__ARGV__\n'
+  local item
+  for item in "$@"; do
+    printf '%s\n' "$(printf '%s' "$item" | base64 | tr -d '\n')"
+  done
+}
+
 # ---------- 执行命令 ----------
 workdir="$PWD"; detach=""; tty=0; stdin_mode=i
 if [ $exec_mode -eq 1 ]; then
-  # 转发命令走这里：所有参数都属于被转发的命令，不解析 -C、-d 这些选项。
-  # 当前目录不在共享目录里时退回到宿主机的主目录（命令行工具大多和目录无关）。
   [ $# -gt 0 ] || { usage >&2; exit 1; }
   hdir=$(to_host "$PWD") || hdir=$HOST_HOME
-  cmd=""
-  for a in "$@"; do cmd="$cmd$(q "$(host_arg "$a")") "; done
+  if [ "$HOST_OS" = "windows" ]; then
+    win_args=()
+    for a in "$@"; do win_args[${#win_args[@]}]="$(host_arg "$a")"; done
+    cmd=$(pack_win_argv ${win_args[@]+"${win_args[@]}"})
+  else
+    cmd=""
+    for a in "$@"; do cmd="$cmd$(q "$(host_arg "$a")") "; done
+  fi
 else
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -835,20 +962,34 @@ else
   if ! hdir=$(to_host "$workdir"); then
     err "工作目录不在共享目录里，宿主机看不到：$workdir"
     err "和目录无关的命令（装工具、查登录状态等）加 -H，在宿主机的主目录里执行：hostrun -H 命令…"
-    err "要在某个项目里执行：先 cd 到共享目录里的项目，或用 -C 指定一个共享路径 / 宿主机路径"
+    err "要在某个项目里执行：先 cd 到共享目录（/workspace/*）里的项目，或用 -C 指定一个共享路径 / 宿主机路径"
     exit 1
   fi
 
   if [ $# -eq 1 ]; then
     cmd="$1"
+  elif [ "$HOST_OS" = "windows" ]; then
+    cmd=$(pack_win_argv "$@")
   else
     cmd=""
     for a in "$@"; do cmd="$cmd$(q "$a") "; done
   fi
 fi
 
-# -t：交互式命令，分配终端直接执行，不经过 tmux
+# -t：交互式命令，分配终端直接执行
 if [ $tty -eq 1 ]; then
+  if [ "$HOST_OS" = "windows" ]; then
+    hdir_win="${hdir//\//\\}"
+    if printf '%s' "$cmd" | head -n 1 | grep -qx '__ARGV__'; then
+      err "-t 交互模式在 Windows 宿主机下请传单条命令字符串，例如：hostrun -t 'python'"
+      exit 1
+    fi
+    ps_tty="Set-Location -LiteralPath '${hdir_win//\'/\'\'}' -ErrorAction Stop; ${cmd}"
+    enc_tty=$(printf '%s' "$ps_tty" | ps_enc)
+    # shellcheck disable=SC2029
+    ssh -t "$HOST_ALIAS" "powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc_tty"
+    exit $?
+  fi
   job_b64=$(printf '%s' "cd -- $(q "$hdir") || exit 97
 $cmd" | base64 | tr -d '\n')
   # shellcheck disable=SC2029
@@ -863,8 +1004,7 @@ if [ -n "$detach" ]; then
   exit $rc
 fi
 
-# 前台：任务在宿主机的 tmux 里跑，这里只是跟着输出
-# 名字里带上这台虚拟机的标记：多台虚拟机共用一台宿主机时不会重名，--ls 里也一眼能看出是谁的
+# 前台：任务在宿主机守护进程里跑，这里只是跟着输出
 VM_TAG=$(printf '%s' "$VM_NAME" | tr -cd 'A-Za-z0-9' | cut -c1-10)
 name="${HOSTRUN_FG_NAME:-fg-${VM_TAG:-vm}-$(date +%H%M%S)-$$}"
 valid_name "$name" || exit 1
@@ -884,12 +1024,29 @@ on_term() {
 }
 trap on_int INT
 trap on_term TERM HUP
-# ssh 放到后台再 wait：这样收到信号时 trap 能立刻执行，不用等 ssh 结束。<&0 让后台的 ssh 仍然读得到标准输入
-nflag=""; [ "$stdin_mode" = n ] && nflag="-n"
-# shellcheck disable=SC2029,SC2086
-ssh $nflag "$HOST_ALIAS" "exec zsh -c \"\$(printf %s $REMOTE_B64 | base64 --decode)\" hostjob run $name fg $(b64 "$hdir") $(b64 "$cmd") $(b64 "$VM_NAME")" <&0 &
-SSH_PID=$!
-wait "$SSH_PID"; rc=$?
+nflag=""; stdin_flag="1"
+if [ "$stdin_mode" = n ]; then nflag="-n"; stdin_flag="0"; fi
+
+if [ "$HOST_OS" = "windows" ]; then
+  enc_fg=$(build_win_encoded run "$name" fg "$(b64 "$hdir")" "$(b64 "$cmd")" "$(b64 "$VM_NAME")" "$stdin_flag")
+  # shellcheck disable=SC2029,SC2086
+  ssh $nflag "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc_fg" <&0 &
+  SSH_PID=$!
+  wait "$SSH_PID"; rc=$?
+  if [ $rc -eq 98 ]; then
+    deploy_win_engine && {
+      # shellcheck disable=SC2029,SC2086
+      ssh $nflag "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc_fg" <&0 &
+      SSH_PID=$!
+      wait "$SSH_PID"; rc=$?
+    }
+  fi
+else
+  # shellcheck disable=SC2029,SC2086
+  ssh $nflag "$HOST_ALIAS" "exec zsh -c \"\$(printf %s $REMOTE_B64 | base64 --decode)\" hostjob run $name fg $(b64 "$hdir") $(b64 "$cmd") $(b64 "$VM_NAME")" <&0 &
+  SSH_PID=$!
+  wait "$SSH_PID"; rc=$?
+fi
 trap - INT TERM HUP
 [ $rc -eq 255 ] && check_unreachable
 exit $rc
