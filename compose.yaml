@@ -61,18 +61,26 @@ services:
       SELKIES_SCALING_DPI: "96"
       GDK_SCALE: ${BOX_SCALE:-2}
       QT_SCALE_FACTOR: ${BOX_SCALE:-2}
-      # 本机回环低延迟 + 2x Retina 流畅滚动优化：
-      # 原生浏览器光标（0ms跟手）+ 多线程 x264（支持垂直滚动帧间运动补偿，大幅降低 3K 屏滚动卡顿）+ 4:4:4 锐利文字 + 60fps
+      # 本机回环低延迟 + 流畅滚动与锐利文字兼顾：
+      # - 原生浏览器光标（0ms 跟手）+ 多线程 x264 60fps
+      # - 默认 BOX_FULLCOLOR=false（H.264 4:2:0）：让宿主机 Chrome / Edge 直接走 GPU 硬件解码，避免无 4:4:4 硬解的电脑退回纯 CPU 软解或 MJPEG 导致卡顿；
+      # - 开启 PAINTOVER（CRF 12）：滚动/输入停下的瞬间自动补发极清静止帧，兼顾动态丝滑与静态文字锐利（高配机可在侧边栏或 .env 设 BOX_FULLCOLOR=true）
+      # - 无缝双向剪贴板（含文字与截图图片）+ Mac Control+左键映射为右键
       SELKIES_USE_BROWSER_CURSORS: "true"
       SELKIES_ENCODER: "h264enc,jpeg"
-      SELKIES_VIDEO_CRF: "20,5-50"
+      SELKIES_VIDEO_CRF: "${BOX_VIDEO_CRF:-22},5-50"
       SELKIES_VIDEO_PAINTOVER_CRF: "12,5-50"
-      SELKIES_VIDEO_FULLCOLOR: "true"
-      SELKIES_JPEG_QUALITY: "92,1-100"
+      SELKIES_USE_PAINT_OVER_QUALITY: "true"
+      SELKIES_VIDEO_FULLCOLOR: "${BOX_FULLCOLOR:-false}"
+      SELKIES_JPEG_QUALITY: "90,1-100"
       SELKIES_PAINT_OVER_JPEG_QUALITY: "100,1-100"
       SELKIES_CPU_ENCODE_THREADING: "true"
-      SELKIES_FRAMERATE: "60,8-120"
+      SELKIES_FRAMERATE: "${BOX_FPS:-60},8-120"
+      SELKIES_ENABLE_CLIPBOARD: "true"
+      SELKIES_CLIPBOARD_SEAMLESS: "true"
+      SELKIES_ENABLE_BINARY_CLIPBOARD: "true"
       SELKIES_MAC_CMD_AS_CTRL: "true"
+      SELKIES_MAC_CTRL_CLICK_AS_RIGHT_CLICK: "true"
       # 浏览器标签页标题和"安装为 App"时的名字。容器里的进程也能读到它，所以默认用通用名字
       TITLE: ${UI_TITLE:-Desktop}
       # 作者自用开关（见 desktop/root/usr/local/lib/notice.sh）；其他人留空即可，署名声明会正常显示

@@ -474,18 +474,59 @@ function Update-DesktopShortcut([string]$url) {
     } catch { }
 }
 
+function Check-DockerResources {
+    try {
+        $raw = (& docker info --format '{{.NCPU}}|{{.MemTotal}}' 2>$null)
+        if ($raw -match '^([0-9]+)\|([0-9]+)$') {
+            $ncpu = [int]$Matches[1]
+            $memB = [int64]$Matches[2]
+            $memGb = [math]::Round($memB / 1GB, 1)
+            if ($ncpu -lt 4 -or $memB -lt 5800000000L) {
+                Write-Host "  ⚠ 检测到 Docker (WSL 2) 当前仅可用 $ncpu 核 CPU / $memGb GB 内存，桌面画面与浏览器容易卡顿；" -ForegroundColor Yellow
+                Write-Host "    建议参考 windows\wslconfig-example.txt 为 WSL 2 分配 6 核以上 CPU、8 GB 以上内存。" -ForegroundColor Yellow
+            }
+        }
+    } catch { }
+}
+
 function Ensure-Docker {
     docker info *> $null
-    if ($LASTEXITCODE -eq 0) { return }
+    if ($LASTEXITCODE -eq 0) { Check-DockerResources; return }
     Write-Host "正在启动 Docker Desktop..."
     $exe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
     if (Test-Path $exe) { Start-Process $exe }
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 2
         docker info *> $null
-        if ($LASTEXITCODE -eq 0) { return }
+        if ($LASTEXITCODE -eq 0) { Check-DockerResources; return }
     }
     Fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试"
+}
+
+# 读取 Windows 真实屏幕物理分辨率与系统 DPI（规避新版 Win10/11 单屏缩放不更新注册表 AppliedDPI 导致误判为 1x 发糊的问题）：
+# 150% 及以上缩放（DPI >= 144），或 2K/4K 高分屏（物理宽度 >= 2560）配 125%+ 缩放（DPI >= 120）均默认用 2x HiDPI 锐利渲染
+function Get-RecommendedBoxScale {
+    try {
+        if (-not ('GcDpi' -as [type])) {
+            Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class GcDpi {
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+}
+"@
+        }
+        [void][GcDpi]::SetProcessDPIAware()
+        $dpi = [int][GcDpi]::GetDpiForSystem()
+        $w   = [GcDpi]::GetSystemMetrics(0)
+        if ($dpi -ge 144 -or ($w -ge 2560 -and $dpi -ge 120)) { return '2' }
+        return '1'
+    } catch {
+        $regDpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
+        if ($regDpi -and $regDpi -ge 144) { return '2' }
+        return '1'
+    }
 }
 
 # 每台安装独立的主机名和数据卷名：缺失或还是旧版本固定默认值时生成，之后保持不变
@@ -581,10 +622,7 @@ function Test-Proxy([string]$ProxyHost, [int]$Port) {
 $Example = Join-Path $Root '.env.example'
 if (-not (Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath $Example)) {
     Copy-Item -LiteralPath $Example -Destination $EnvFile
-    # 模板按 Mac Retina 屏默认 2 倍缩放；Windows 按系统显示缩放选：200% 及以上用 2，其余用 1
-    $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
-    if (-not $dpi) { $dpi = 96 }
-    if ($dpi -ge 192) { Set-EnvValue 'BOX_SCALE' '2' } else { Set-EnvValue 'BOX_SCALE' '1' }
+    Set-EnvValue 'BOX_SCALE' (Get-RecommendedBoxScale)
 }
 $SingBox = Join-Path $Root 'proxy/sing-box.json'
 $SingBoxExample = Join-Path $Root 'proxy/sing-box.json.example'

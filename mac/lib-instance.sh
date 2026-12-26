@@ -168,6 +168,16 @@ ensure_docker() {
     for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done
   fi
   docker info >/dev/null 2>&1 || fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试"
+  local ncpu mem_bytes mem_gb
+  ncpu="$(docker info --format '{{.NCPU}}' 2>/dev/null || echo 0)"
+  mem_bytes="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
+  if [[ "$ncpu" =~ ^[0-9]+$ ]] && [[ "$mem_bytes" =~ ^[0-9]+$ ]] && [ "$mem_bytes" -gt 0 ]; then
+    mem_gb=$(( (mem_bytes + 536870912) / 1073741824 ))
+    if [ "$ncpu" -lt 4 ] || [ "$mem_bytes" -lt 5800000000 ]; then
+      echo "  ⚠ 检测到 Docker Desktop 当前仅分配 ${ncpu} 核 CPU / 约 ${mem_gb} GB 内存，桌面画面和浏览器容易卡顿；"
+      echo "    建议在 Docker Desktop → Settings → Resources 中调至 6 核以上 CPU、8 GB 以上内存。"
+    fi
+  fi
 }
 
 # 询问上游代理，写进 <sing-box.json> 的出站和当前 $ENV_FILE 的 PROXY_URL（构建镜像时用）。
@@ -245,11 +255,19 @@ legacy_down() {
   fi
 }
 
-# 用独立窗口打开桌面（NO_BROWSER=1 时不打开）
+# 用独立窗口打开桌面（NO_BROWSER=1 时不打开）：优先 Chrome / Edge / Chromium，以支持无缝双向剪贴板
 open_desktop() {
   [ "${NO_BROWSER:-0}" = 1 ] && return 0
-  if [ -d "/Applications/Google Chrome.app" ]; then open -na "Google Chrome" --args "--app=http://127.0.0.1:$1"
-  else open "http://127.0.0.1:$1"; fi
+  if [ -d "/Applications/Google Chrome.app" ]; then
+    open -na "Google Chrome" --args "--app=http://127.0.0.1:$1"
+  elif [ -d "/Applications/Microsoft Edge.app" ]; then
+    open -na "Microsoft Edge" --args "--app=http://127.0.0.1:$1"
+  elif [ -d "/Applications/Chromium.app" ]; then
+    open -na "Chromium" --args "--app=http://127.0.0.1:$1"
+  else
+    echo "  ⚠ 未检测到 Chrome 或 Edge，已退回默认浏览器打开（Safari 会拦截自动读取剪贴板，建议安装 Chrome 或 Edge）。"
+    open "http://127.0.0.1:$1"
+  fi
 }
 
 # 自动完成容器到这台 Mac 的免密 SSH 公钥授权与 hostrun 配置（默认开启，已打通时快速跳过）
@@ -394,6 +412,8 @@ desktop_app_script() {
     '# GoldCage 桌面图标（由 mac/start.command 生成）：直接用独立窗口打开 GoldCage 桌面' \
     "URL='$1'" \
     'if [ -d "/Applications/Google Chrome.app" ]; then open -na "Google Chrome" --args "--app=$URL"' \
+    'elif [ -d "/Applications/Microsoft Edge.app" ]; then open -na "Microsoft Edge" --args "--app=$URL"' \
+    'elif [ -d "/Applications/Chromium.app" ]; then open -na "Chromium" --args "--app=$URL"' \
     'else open "$URL"; fi'
 }
 

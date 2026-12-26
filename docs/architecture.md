@@ -109,8 +109,8 @@
 
 ## 6. 桌面与串流层（Selkies）
 
-- 底座镜像用 [Selkies](https://github.com/selkies-project) 把桌面串流到浏览器：`Xvfb :1` 上运行 XFCE，Selkies 抓取画面，用 x264 编码（4:4:4、60 帧、多线程），通过 WebSocket 推给浏览器；键盘鼠标事件反方向送回，用 XTEST 注入 X。
-- 画面参数都在 `compose.yaml` 里，以 `SELKIES_*` 开头。`BOX_SCALE=2` 时，桌面按 2 倍 HiDPI 渲染，适合 Retina 屏。
+- 底座镜像用 [Selkies](https://github.com/selkies-project) 把桌面串流到浏览器：`Xvfb :1` 上运行 XFCE，Selkies 抓取画面，用 x264 多线程 60 帧编码并通过 WebSocket 推给浏览器（默认动态画面走 4:2:0 以启用宿主机浏览器 WebCodecs GPU 硬件解码，画面静止瞬间通过 `PAINTOVER` `CRF 12` 自动补发极清文字帧；高配机器可通过 `BOX_FULLCOLOR=true` 开启全程 4:4:4）；键盘鼠标事件反方向送回，用 XTEST 注入 X；剪贴板开启双向无缝同步与二进制图片传输（`SELKIES_ENABLE_BINARY_CLIPBOARD=true`）。
+- 画面参数都在 `compose.yaml` 里，以 `SELKIES_*` 开头。`BOX_SCALE=2` 时，桌面按 2 倍 HiDPI 渲染，适合 Mac Retina 屏与 Windows 2K/4K（125%–200%+ 缩放）高分屏。
 - **固定像素密度**：Selkies 的网页客户端默认用"浏览器窗口尺寸 × 显示器像素密度"作为远程分辨率。浏览器在 Retina 屏（密度 2）和普通屏（密度 1）之间拖动时，分辨率会在 3024×1820 和 1512×910 之间来回跳；桌面程序的缩放倍率是固定的，所以界面会忽大忽小，分辨率变大后旧窗口也不会跟着变，多出来的区域是黑的。现在的做法是：
   - 镜像里准备两份网页客户端：`web-fixed` 在页面最前面把 `devicePixelRatio` 固定为桌面缩放倍率（`GDK_SCALE`，来自 `BOX_SCALE`）；`web-notice` 在它基础上再加署名条。
   - `40-notice` 启动时选用其中一份，写进 `SELKIES_WEB_ROOT`。
