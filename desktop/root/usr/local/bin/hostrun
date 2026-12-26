@@ -12,6 +12,7 @@ SHARE_MAPS=()
 [ -f "$CONF" ] && . "$CONF"
 HOST_ALIAS=${HOST_ALIAS:-host}
 HOST_OS=${HOST_OS:-darwin}
+HOST_LOGIN_SHELL=${HOST_LOGIN_SHELL:-cmd}
 SHARE_ROOT=${SHARE_ROOT-/Volumes/My Shared Files/Home}
 HOST_HOME=${HOST_HOME:-}
 VM_NAME=${VM_NAME:-$(hostname -s 2>/dev/null || echo vm)}
@@ -257,17 +258,33 @@ ps_enc() {
 
 # 若 Windows 宿主机上的 ~/.config/claude-vm-hostrun/hostjob.ps1 被误删，自动重新部署一份
 deploy_win_engine() {
-  local hj_src="$REPO/scripts/hostjob.ps1" hj_b64 payload
+  local hj_src="$REPO/scripts/hostjob.ps1" hj_b64 payload_b64 boot_enc
   [ -f "$hj_src" ] || { err "容器内找不到 ${hj_src}，请重新运行 box-hostrun-setup"; return 1; }
   hj_b64=$(base64 < "$hj_src" | tr -d '\n')
-  payload="\$b = '${hj_b64}'; \$h = if (\$env:USERPROFILE) { \$env:USERPROFILE } else { \$HOME }; \$d = Join-Path \$h '.config\\claude-vm-hostrun'; New-Item -ItemType Directory -Force -Path \$d | Out-Null; [IO.File]::WriteAllText((Join-Path \$d 'hostjob.ps1'), [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\$b)), (New-Object Text.UTF8Encoding(\$true)))"
+  payload_b64=$(printf '%s' "\$b = '${hj_b64}'; \$h = if (\$env:USERPROFILE) { \$env:USERPROFILE } else { \$HOME }; \$d = Join-Path \$h '.config\\claude-vm-hostrun'; New-Item -ItemType Directory -Force -Path \$d | Out-Null; [IO.File]::WriteAllText((Join-Path \$d 'hostjob.ps1'), [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\$b)).TrimStart([char]0xFEFF), (New-Object Text.UTF8Encoding(\$true)))" | base64 | tr -d '\n')
+  boot_enc=$(printf '%s' "\$ProgressPreference='SilentlyContinue'; [Console]::InputEncoding=[Console]::OutputEncoding=New-Object Text.UTF8Encoding(\$false); \$l=[Console]::In.ReadLine(); if(\$l){Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\$l)).TrimStart([char]0xFEFF))}" | ps_enc)
   # shellcheck disable=SC2029
-  printf '%s' "$payload" | ssh "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Invoke-Expression ([Console]::In.ReadToEnd())\"" >/dev/null 2>&1
+  printf '%s\n' "$payload_b64" | ssh "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $boot_enc" >/dev/null 2>&1
+}
+
+# 将本地标准输入按行编码为 Base64 + __EOF__ 帧发送给 Windows hostjob.ps1（规避 Win32-OpenSSH 不传递 stdin EOF 的缺陷）
+feed_win_stdin() {
+  if [ -t 0 ]; then
+    printf '__EOF__\n'
+  else
+    perl -MMIME::Base64 -e '
+      my $buf;
+      while (read(STDIN, $buf, 16384)) {
+        print encode_base64($buf, ""), "\n";
+      }
+      print "__EOF__\n";
+    '
+  fi
 }
 
 # 构建调用 Windows hostjob.ps1 的短编码命令（约 300 字符，远低于 cmd.exe 8191 长度上限，且不占用标准输入）
 build_win_encoded() {
-  local hdr="\$__a = @(" idx=0 arg
+  local hdr="\$ProgressPreference = 'SilentlyContinue'; \$__a = @(" idx=0 arg
   for arg in "$@"; do
     [ $idx -gt 0 ] && hdr="${hdr}, "
     hdr="${hdr}'${arg//\'/\'\'}'"
@@ -277,17 +294,28 @@ build_win_encoded() {
   printf '%s' "$hdr" | ps_enc
 }
 
+# 生成在 Windows OpenSSH 下保留精确退出码的命令行（DefaultShell=powershell.exe 时必须加 ; exit $LASTEXITCODE，否则非零退出码全被压成 1）
+win_ps_cmd() {
+  local enc=$1
+  if [ "$HOST_LOGIN_SHELL" = "powershell" ]; then
+    printf 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand %s; exit $LASTEXITCODE' "$enc"
+  else
+    printf 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand %s' "$enc"
+  fi
+}
+
 remote_win() {
-  local nflag="" mode=$1 enc rc; shift
+  local nflag="" mode=$1 enc cmd_str rc; shift
   [ "$mode" = n ] && nflag="-n"
   enc=$(build_win_encoded "$@")
+  cmd_str=$(win_ps_cmd "$enc")
   # shellcheck disable=SC2029,SC2086
-  ssh $nflag "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc"
+  ssh $nflag "$HOST_ALIAS" "$cmd_str"
   rc=$?
   if [ $rc -eq 98 ]; then
     deploy_win_engine || return 98
     # shellcheck disable=SC2029,SC2086
-    ssh $nflag "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc"
+    ssh $nflag "$HOST_ALIAS" "$cmd_str"
     rc=$?
   fi
   return $rc
@@ -296,7 +324,7 @@ remote_win() {
 # remote <n|i> 动作 参数…   n = 不读本地标准输入；i = 把本地标准输入转给宿主机
 remote() {
   if [ "$HOST_OS" = "windows" ]; then
-    remote_win "$@" | tr -d '\r'
+    remote_win "$@" | LC_ALL=C tr -d '\r'
     return "${PIPESTATUS[0]}"
   fi
   local nflag="" mode=$1; shift
@@ -606,7 +634,7 @@ manifest_del() {
 }
 manifest_cat() {
   if [ "$HOST_OS" = "windows" ]; then
-    remote_win n manifest_cat | tr -d '\r'
+    remote_win n manifest_cat | LC_ALL=C tr -d '\r'
     return "${PIPESTATUS[0]}"
   fi
   manifest_run "cat \"\$f\""
@@ -644,7 +672,7 @@ heal() {
   hostdirs=$(printf '%s' "$hostdirs" | sort -u)
   [ -n "$hostdirs" ] || return 0
   if [ "$HOST_OS" = "windows" ]; then
-    list=$(remote_win n heal_list - "$(b64 "$hostdirs")" 2>/dev/null | tr -d '\r') || return 2
+    list=$(remote_win n heal_list - "$(b64 "$hostdirs")" 2>/dev/null | LC_ALL=C tr -d '\r') || return 2
   else
     list=$(printf '%s\n' "$hostdirs" | ssh -o BatchMode=yes "$HOST_ALIAS" 'while IFS= read -r d; do [ -d "$d" ] || continue; echo "D $d"; find "$d" -mindepth 1 -maxdepth 1 \( -type d -o -type f -o -type l \) ! -name .Trash 2>/dev/null | head -n 500 | sed "s|^.*/|N |"; done' 2>/dev/null) || return 2
   fi
@@ -794,7 +822,7 @@ case "${1:-}" in
       if [ -L "$p" ]; then case "$(readlink "$p")" in /*) p=$(readlink "$p") ;; esac; fi
       if ! hp=$(map_prefix "$p") && ! hp=$(to_host "$p"); then err "这个路径不在共享目录里：$a"; rc=1; continue; fi
       if [ "$HOST_OS" = "windows" ]; then
-        st=$(remote_win n refresh_one - "$(b64 "$hp")" 2>/dev/null | tr -d '\r' | head -n 1)
+        st=$(remote_win n refresh_one - "$(b64 "$hp")" 2>/dev/null | LC_ALL=C tr -d '\r' | head -n 1)
       else
         # shellcheck disable=SC2029
         st=$(ssh -n "$HOST_ALIAS" "p=$(q "$hp"); [ -e \"\$p\" ] && echo exists || echo missing; while [ ! -d \"\$p\" ] && [ \"\$p\" != / ]; do p=\$(dirname \"\$p\"); done; for d in \"\$p\" \"\$(dirname \"\$p\")\"; do t=\"\$d/.hostrun-refresh-\$\$\"; mkdir \"\$t\" 2>/dev/null && sleep 1 && rmdir \"\$t\"; done")
@@ -837,7 +865,7 @@ case "${1:-}" in
       if [ -f "$target" ] && is_shim "$target"; then
         rm -f -- "$target" && echo "已删除转发命令：${n}（也从清单里去掉了，其他实例上已经建好的不受影响）"
         manifest_del shim "$n"
-      elif manifest_cat 2>/dev/null | grep -qx "shim $n"; then
+      elif grep -qx "shim $n" <<<"$(manifest_cat 2>/dev/null)"; then
         manifest_del shim "$n" && echo "已从清单里去掉：${n}（当前容器里本来就没有这个转发命令）"
       else
         err "没有名为 $n 的转发命令"; rc=1
@@ -877,7 +905,7 @@ case "${1:-}" in
       if [ -L "$dest" ]; then
         rm -f -- "$dest" && echo "已取消链接：${n}（宿主机上的文件还在；也从清单里去掉了）"
         manifest_del skill "$n"
-      elif manifest_cat 2>/dev/null | grep -q "^skill $n\( \|\$\)"; then
+      elif grep -q "^skill $n\( \|\$\)" <<<"$(manifest_cat 2>/dev/null)"; then
         manifest_del skill "$n" && echo "已从清单里去掉：${n}（当前容器里本来就没有它的链接）"
       else
         err "$n 不是链接进来的 skill"; rc=1
@@ -980,10 +1008,11 @@ fi
 if [ $tty -eq 1 ]; then
   if [ "$HOST_OS" = "windows" ]; then
     hdir_win="${hdir//\//\\}"
-    if printf '%s' "$cmd" | head -n 1 | grep -qx '__ARGV__'; then
-      err "-t 交互模式在 Windows 宿主机下请传单条命令字符串，例如：hostrun -t 'python'"
-      exit 1
-    fi
+    case "$cmd" in
+      __ARGV__*)
+        err "-t 交互模式在 Windows 宿主机下请传单条命令字符串，例如：hostrun -t 'python'"
+        exit 1 ;;
+    esac
     ps_tty="Set-Location -LiteralPath '${hdir_win//\'/\'\'}' -ErrorAction Stop; ${cmd}"
     enc_tty=$(printf '%s' "$ps_tty" | ps_enc)
     # shellcheck disable=SC2029
@@ -1029,17 +1058,32 @@ if [ "$stdin_mode" = n ]; then nflag="-n"; stdin_flag="0"; fi
 
 if [ "$HOST_OS" = "windows" ]; then
   enc_fg=$(build_win_encoded run "$name" fg "$(b64 "$hdir")" "$(b64 "$cmd")" "$(b64 "$VM_NAME")" "$stdin_flag")
-  # shellcheck disable=SC2029,SC2086
-  ssh $nflag "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc_fg" <&0 &
-  SSH_PID=$!
-  wait "$SSH_PID"; rc=$?
-  if [ $rc -eq 98 ]; then
-    deploy_win_engine && {
+  fg_cmd_str=$(win_ps_cmd "$enc_fg")
+  if [ "$stdin_flag" = "1" ]; then
+    stdin_tmp=$(mktemp)
+    feed_win_stdin > "$stdin_tmp"
+    # shellcheck disable=SC2029,SC2086
+    ( set -o pipefail; ssh "$HOST_ALIAS" "$fg_cmd_str" < "$stdin_tmp" | LC_ALL=C tr -d '\r' ) &
+    SSH_PID=$!
+    wait "$SSH_PID"; rc=$?
+    if [ $rc -eq 98 ] && deploy_win_engine; then
       # shellcheck disable=SC2029,SC2086
-      ssh $nflag "$HOST_ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc_fg" <&0 &
+      ( set -o pipefail; ssh "$HOST_ALIAS" "$fg_cmd_str" < "$stdin_tmp" | LC_ALL=C tr -d '\r' ) &
       SSH_PID=$!
       wait "$SSH_PID"; rc=$?
-    }
+    fi
+    rm -f "$stdin_tmp"
+  else
+    # shellcheck disable=SC2029,SC2086
+    ( set -o pipefail; ssh -n "$HOST_ALIAS" "$fg_cmd_str" | LC_ALL=C tr -d '\r' ) &
+    SSH_PID=$!
+    wait "$SSH_PID"; rc=$?
+    if [ $rc -eq 98 ] && deploy_win_engine; then
+      # shellcheck disable=SC2029,SC2086
+      ( set -o pipefail; ssh -n "$HOST_ALIAS" "$fg_cmd_str" | LC_ALL=C tr -d '\r' ) &
+      SSH_PID=$!
+      wait "$SSH_PID"; rc=$?
+    fi
   fi
 else
   # shellcheck disable=SC2029,SC2086
