@@ -1,3 +1,4 @@
 # The name server file is bind-mounted directly into Linux containers.
 proxy/resolv.conf text eol=lf
 proxy/sing-box.json.example text eol=lf
+.goldcage-source export-subst

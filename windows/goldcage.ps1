@@ -1,5 +1,5 @@
 ﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat / rebuild.bat / hostrun.bat 调用）
-#   -Action start  ：已在运行就直接检查宿主机互通并打开窗口；否则启动（首次自动配置共享目录并打通宿主机 SSH / hostrun）
+#   -Action start  ：启动或恢复原桌面，检查 fork 更新，经确认才调用升级器，然后打开窗口
 #   -Action config ：重新设置数据目录与宿主机共享目录 / hostrun 开关，然后重启
 #   -Action rebuild：拉取最新的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
 #   -Action hostrun：一键开启/修复 Windows OpenSSH Server、授权容器公钥并刷新 hostrun（由 hostrun.bat 调用）
@@ -118,6 +118,7 @@ function Setup-HostrunDirs([bool]$Force) {
 
     Write-Host ""
     Write-Host "【宿主机算力与目录互通（hostrun，Windows 测试版，默认开启）】" -ForegroundColor Cyan
+    Write-Host '  请将项目放在共享目录之外（如 D:\docker\goldcage），否则自动升级会因目录重叠而停止。'
     Write-Host '  开启后将共享桌面、下载、代码和技能目录，可能请求管理员权限来设置 OpenSSH 和防火墙。'
     Write-Host '  容器可以通过免密 SSH 用你的账户在 Windows 上执行命令。' -ForegroundColor Yellow
     do {
@@ -723,7 +724,34 @@ function Initialize-GcConfig {
     }
 }
 
-function Wait-GcDesktop([int]$Port,[bool]$OpenBrowser) {
+function Invoke-GcConfirmedUpgrade($Offer) {
+    $updater = Join-Path $PSScriptRoot 'Upgrade-GoldCage.ps1'
+    if (-not (Test-Path -LiteralPath $updater -PathType Leaf)) { Write-Warning '升级组件缺失，继续使用当前桌面。'; return }
+    # The child takes the same mutex, then rechecks directory, revision and image.
+    $script:lock.ReleaseMutex()
+    $script:locked = $false
+    $result = 1
+    try {
+        & $Offer.Program -NoLogo -NoProfile -ExecutionPolicy Bypass -File $updater -ProjectDir $Root -ExpectedRevision $Offer.Revision -ExpectedImage $Offer.Image
+        $result = $LASTEXITCODE
+    } catch { Write-Warning '无法启动升级程序。' }
+    finally {
+        try { $script:locked = $script:lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $script:locked = $true }
+        if (-not $script:locked) { Fail '其他操作正在运行，稍后再启动。' }
+    }
+    if ($result -ne 0) {
+        $now = Get-GcProject
+        if (-not $now.desktop -or -not $now.net) { Fail '未找到原桌面或网关，请查看上方备份和恢复提示。' }
+        $current = & docker inspect -f '{{.Image}}' $now.desktop 2>$null
+        if ($current -cne $Offer.Image -or -not (Test-GcRunning $now.desktop) -or -not (Test-GcRunning $now.net)) {
+            Fail '无法确认原桌面已恢复，请按上方提示核对本地备份。'
+        }
+        Write-Warning '升级未完成，保留原版本。'
+        Read-Host '按回车打开原桌面' | Out-Null
+    }
+}
+
+function Wait-GcDesktop([int]$Port,[bool]$OpenBrowser,[bool]$AfterUpdate = $false) {
     $url = "http://127.0.0.1:$Port/"
     Write-Host "[5/5] 等待桌面就绪  $url" -ForegroundColor Cyan
     $live = Get-GcProject
@@ -749,6 +777,21 @@ function Wait-GcDesktop([int]$Port,[bool]$OpenBrowser) {
         Start-Sleep -Seconds 2
     }
     if (-not $ready) { Fail '桌面在 5 分钟内没有响应。请检查 Docker 和网关日志，稍后可再次双击启动。' }
+    if (-not $AfterUpdate -and ($Action -eq 'start' -or $script:BuiltFrom)) {
+        $offer = $null
+        try {
+            $currentImage = & docker inspect -f '{{.Image}}' $live.desktop 2>$null
+            if ($LASTEXITCODE -ne 0 -or $currentImage -cnotmatch '^sha256:[a-f0-9]{64}$') { throw '无法读取桌面镜像。' }
+            if ($Action -eq 'start') { $offer = Get-GcUpgradeOffer $currentImage $script:BuiltFrom $script:BuiltNow }
+            elseif ($script:BuiltFrom) { Save-GcVersion $Root $currentImage $script:BuiltFrom }
+        } catch { Write-Warning '本次未能核实仓库版本，继续启动原桌面。下次启动会重试。' }
+        if ($offer) {
+            Invoke-GcConfirmedUpgrade $offer
+            # A cutover replaces the desktop ID. Revalidate it before opening a window.
+            Wait-GcDesktop $Port $OpenBrowser $true
+            return
+        }
+    }
     if ($OpenBrowser) {
         Write-Host "桌面已就绪  $url" -ForegroundColor Green
         Update-DesktopShortcut $url
@@ -796,6 +839,20 @@ function Start-Box([bool]$OpenBrowser = $true) {
     $missing = $LASTEXITCODE -ne 0
     if ($missing -or $Action -eq 'rebuild' -or (-not $existing.desktop -and -not (Get-EnvValue 'DESKTOP_IMAGE'))) {
         Write-Host '[3/5] 构建桌面，自动安装 Claude、Chrome 和 T3 Code 稳定版。首次会下载数 GB，请勿关闭窗口。' -ForegroundColor Cyan
+        try {
+            if ($Action -eq 'rebuild') {
+                # Files may have been edited or replaced since the previous build.
+                $latestSource = Get-GcMainRevision
+                if (Test-GcCurrentFiles $Root $latestSource) { $script:BuiltFrom = $latestSource }
+                elseif ($existing.desktop) {
+                    $priorImage = & docker inspect -f '{{.Image}}' $existing.desktop 2>$null
+                    $prior = Get-GcImageRevision $priorImage
+                    if ($prior -and (Test-GcCurrentFiles $Root $prior)) { $script:BuiltFrom = $prior }
+                }
+            } elseif (-not $existing.desktop -and -not (Test-Path -LiteralPath (Join-Path $Root '.goldcage-version.json'))) {
+                $script:BuiltFrom = Get-GcSourceRevision $Root
+            }
+        } catch { Write-Warning '无法确认本地源码版本，构建后将按文件核对。' }
         $buildArgs = @('compose','--progress','plain','build','--build-arg',"T3_CODE_REFRESH=$([guid]::NewGuid().ToString())")
         if ($Action -eq 'rebuild') {
             & docker compose pull --ignore-buildable
@@ -804,6 +861,7 @@ function Start-Box([bool]$OpenBrowser = $true) {
         }
         & docker @buildArgs desktop
         if ($LASTEXITCODE -ne 0) { Fail '镜像构建失败。请检查上方报错和代理，修复后再次双击，Docker 可复用已完成的构建层。' }
+        $script:BuiltNow = $true
     } else { Write-Host '[3/5] 已有本地桌面镜像，跳过构建。' }
     Write-Host '[4/5] 启动网关和桌面…' -ForegroundColor Cyan
     $override = Join-Path $Root 'compose.override.yaml'
@@ -831,6 +889,10 @@ try {
         Fail '检测到外部 Compose 项目或配置文件设置。请清除当前窗口的 COMPOSE_* 覆盖项后重试。'
     }
     $script:NetworkWarning = $false
+    $script:BuiltFrom = ''
+    $script:BuiltNow = $false
+    $versionLib = Join-Path $PSScriptRoot 'GoldCage.Version.ps1'
+    if (Test-Path -LiteralPath $versionLib -PathType Leaf) { . $versionLib }
     $existing = Get-GcProject
     Initialize-GcConfig
     if ($Action -eq 'config') {

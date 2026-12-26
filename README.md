@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="#快速部署">快速开始</a> ·
+  <a href="#windows-启动时检查更新">Windows 一键升级</a> ·
   <a href="#宿主机互通大脑在笼子身体在真机hostrun">宿主机互通（Mac / Win 测试版）</a> ·
   <a href="docs/architecture.md">技术架构</a> ·
   <a href="#一机多开多个账号">一机多开</a> ·
@@ -79,6 +80,8 @@
 
 ```text
 goldcage/
+├─ Start-GoldCage.cmd          Windows 启动桌面并检查本仓库更新
+├─ Upgrade-Existing.cmd        旧版 Windows 启动器的一次性升级入口
 ├─ compose.yaml                 容器编排（net 透明代理网关 + desktop 桌面）
 ├─ compose.dmi.yaml             DMI 硬件信息伪造覆盖层（按需自动启用）
 ├─ LICENSE                      许可证：PolyForm Noncommercial 1.0.0（禁止商用）
@@ -105,7 +108,7 @@ goldcage/
 
 ### Windows 新设备双击启动
 
-1. [下载本仓库 ZIP](https://github.com/ByteStripes/goldcage/archive/refs/heads/main.zip)，**完整解压**到准备长期使用的本地目录，例如 `D:\docker\goldcage`。无需 Git、PowerShell 7 或旧电脑上的配置。
+1. [下载本仓库 ZIP](https://github.com/ByteStripes/goldcage/archive/refs/heads/main.zip)，**完整解压**到准备长期使用的本地目录，例如 `D:\docker\goldcage`。首次启动和检查更新可使用系统自带的 Windows PowerShell 5.1，无需 Git。请将项目放在容器共享的桌面、下载和代码目录之外。
 2. 确认 Docker Desktop 使用 WSL 2 和 Linux 容器。首次使用请完成 Docker Desktop 的设置。若尚未安装，在提供 `winget` 的电脑上，启动器可在你确认后调用它安装 Docker Desktop。
 3. 启动新电脑上的 Clash Verge 等代理客户端，确认混合端口可用。双击项目根目录的 **`Start-GoldCage.cmd`**。首次会用 HTTP 和 SOCKS5 测试本机 `7890`，若测试失败可以输入其他混合端口。无需填写订阅或密码。
 4. **确认宿主机互通权限**。回车默认开启 hostrun，会共享工作目录，并可能请求管理员授权来启用 Windows OpenSSH 和防火墙规则。容器可用你的 Windows 账户执行命令。输入 `n` 可关闭此次安装的互通和目录共享。
@@ -114,6 +117,30 @@ goldcage/
 **日常使用**  双击 Windows 桌面的 GoldCage 图标或原目录的 `Start-GoldCage.cmd`。已停止的网关和桌面会按顺序启动，正在运行的桌面会直接打开。首次默认使用 [本机 3000 端口](http://127.0.0.1:3000/)，若被占用则在 3001 至 3010 中选择空闲端口，实际地址以窗口为准。
 
 **遇到错误**  保留整个目录，按提示修复后再双击。构建可以复用已完成的镜像层。已有安装请从原目录启动，避免多份目录指向同一个 Docker 项目。若需要更改数据目录或互通设置，请运行 `windows\config.bat`。更改目录前先备份数据，脚本不会迁移旧文件。
+
+### Windows 启动时检查更新
+
+每次通过 **`Start-GoldCage.cmd`**、`windows\start.bat` 或新版桌面快捷方式启动，脚本会先启动或复用本机桌面，在打开窗口前检查 [ByteStripes/goldcage 的 main 分支](https://github.com/ByteStripes/goldcage/commits/main/)。直接访问浏览器地址或使用 Docker Desktop 启动容器会跳过这一步。
+
+- **发现新版本**时会显示当前提交、目标提交和 GitHub 链接。请保存工作，输入 **Y** 并回车即可升级。直接回车或输入 **N** 会打开原桌面，下次启动再提示。
+- **已经是最新版本**时直接打开桌面。检查失败、断网或 GitHub 限流时也可继续打开已部署的本地桌面。首次构建镜像仍需要联网。
+- **执行升级**需要 PowerShell **7.4 或更高版本**，用于可靠地保存二进制备份。缺少时可运行 `winget install --id Microsoft.PowerShell --exact`，安装后重新启动。启动器不会静默安装 PowerShell 或静默应用仓库更新。
+
+#### 旧版用户首次接入
+
+1. 保持旧项目原位，用原启动器启动默认的 GoldCage 桌面。保存工作，让桌面和网关容器继续运行。
+2. 把[新版本 ZIP](https://github.com/ByteStripes/goldcage/archive/refs/heads/main.zip) **解压到另一个目录**。双击新包的 **`Upgrade-Existing.cmd`**，核对显示的原项目路径和目标提交，输入 **Y** 并回车。不要把 ZIP 直接解压覆盖旧项目。
+3. 成功后从**原项目目录**双击 `Start-GoldCage.cmd`。以后只用原目录的启动器即可。没有可靠版本标记的旧镜像首次迁移可能需要重建一次。
+
+#### 升级范围与备份
+
+- 只跟踪这个 fork 的 `main`。确认后锁定提交、核对下载文件和镜像，不自动合并上游，也不执行 `git pull`。启动器用项目根目录的 `.goldcage-version.json` 记录已应用的提交和本机镜像 ID。
+- 如果只有启动器或说明变化，更新标准 Windows 入口和 README，桌面继续运行。本地修改过的 README 会保留。检测到无法识别的自定义启动脚本、异常挂载或版本分叉时停止升级。
+- 桌面组件变化时，先单独构建、显示实时进度并离线检查候选镜像。通过后才短暂停止桌面，备份并校验 `/config`，再使用原来的数据卷或外部目录重建桌面。原网关继续运行，保留 `.env`、代理、DNS 和原共享目录，不修改 Clash。新版编排或网络模板有变化时保留原部署，按提示另行核对。
+- 本地备份位于 `%LOCALAPPDATA%\GoldCageUpgrade\goldcage-时间戳\`。重建时包含 `config.tar.gz` 和 `build.log`。共享目录里的文件保留在原位置，需另行备份。备份可能含登录资料和代理凭据，请勿上传。第三方服务仍可能要求重新登录。
+- 构建失败时原桌面继续运行。切换失败时会尝试恢复旧镜像、源码和启动文件，保留原数据挂载，不自动用压缩包覆盖新写入的数据。若恢复未完成，请保留上方备份和旧镜像，避免删除容器数据卷。
+
+如果只想更新容器里的应用，可使用 `windows\update.bat`。若想用当前本地源码重建镜像，可使用 `windows\rebuild.bat`。这两个操作都不会拉取 fork 的新提交。
 
 ### 1. 环境要求
 
@@ -202,10 +229,11 @@ http://127.0.0.1:3000
 | 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
 | **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
 | **打通 / 刷新宿主机 SSH 互通（`hostrun`）** | 终端运行 `box-hostrun-setup` | 双击 `mac/hostrun.command` | 双击 `windows\hostrun.bat` | `docker compose exec -u abc desktop box-hostrun-setup` |
+| **升级本仓库的 Windows 桌面和启动器** | — | — | 双击 `Start-GoldCage.cmd`，有更新时输入 `Y` | 在项目根目录执行 `.\Start-GoldCage.cmd` |
 | **更新 T3 Code、Claude 和 Chrome** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
 | 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
 | 修改数据目录 / 共享目录 / 互通开关 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
-| 更新镜像：更新了项目代码、改了 `desktop/` 后，或者想换上最新的底座（平时启动不会自动更新） | — | 双击 `mac/rebuild.command`（先自动备份数据卷到 `~/goldcage-backups/`，失败自动回滚；加 `--check` 只检查） | 双击 `windows\rebuild.bat` | `docker compose build --pull` 后 `docker compose up -d` |
+| 用本地源码重建镜像并刷新基础镜像 | — | 双击 `mac/rebuild.command`（先自动备份数据卷到 `~/goldcage-backups/`，失败自动回滚；加 `--check` 只检查） | 双击 `windows\rebuild.bat` | `docker compose build --pull` 后 `docker compose up -d` |
 
 Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command work`、`mac/rebuild.command --check work`。命令行方式操作某一套时，加上项目名和它的 env 文件：`docker compose -p goldcage-work --env-file instances/work/.env <命令>`。
 
