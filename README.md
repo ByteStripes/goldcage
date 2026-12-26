@@ -391,7 +391,9 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
 
 ## T3 Code 原生桌面版
 
-桌面镜像内置 T3 Code 0.1.17。构建时会从官方版本下载对应架构的 Debian 包，并核对 SHA-256。重建镜像后，打开 GoldCage 桌面，双击原有的 **T3 Code (GoldCage)** 快捷方式，或使用新部署时生成的 **T3 Code (Beta)** 图标。Windows 可以在现有部署目录执行 `cmd /c windows\rebuild.bat` 应用新镜像。保留原有 `/config` 挂载即可继续使用存放在其中的设置与项目。
+桌面镜像内置 [T3 Code 0.1.18](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18)。构建时会从官方版本下载对应架构的 Debian 包，并核对 SHA-256。重建镜像后，打开 GoldCage 桌面，双击原有的 **T3 Code (GoldCage)** 快捷方式，或使用新部署时生成的 **T3 Code (Beta)** 图标。Windows 可以在现有部署目录执行 `cmd /c windows\rebuild.bat` 应用新镜像。保留原有 `/config` 挂载即可继续使用存放在其中的设置与项目。
+
+如果 T3 Code 在容器内自行更新，重建后可能会回到镜像内置版本，而原有数据库仍保留较新的迁移记录。0.1.18 支持迁移 `185_FewerEventIndexWrites`。遇到 `IncompatibleDatabaseError` 时，请先退出 T3 Code 并备份 `/config/.t3`，使用上次写入该数据库的版本或兼容的更新版本。请勿删除数据库或修改迁移记录。
 
 GoldCage 的默认容器权限无法启动 T3 Code 的 Chromium 沙箱，所以桌面入口为 T3 Code 单独传入 `--no-sandbox`。这会降低渲染进程隔离性。请在可信项目中使用。
 
