@@ -1,5 +1,5 @@
 #!/bin/bash
-# 一键升级 Claude 全家桶：Claude Desktop、Claude Code CLI、Chrome 及 Claude 浏览器插件策略、Claude Duet
+# 一键检查 T3 Code、Claude Desktop、Claude Code CLI 与 Chrome 更新，刷新插件策略和启动器
 # 只在用户主动触发时运行：桌面上的 "Update Claude" 图标、宿主机的 update 脚本，或在终端运行 box-update（--quiet 不输出过程）。
 set -uo pipefail
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
@@ -9,6 +9,29 @@ if [ "$(id -u)" != 0 ]; then exec sudo -E "$0" "$@"; fi
 
 EXT_ID="fcoeoabgfenejglbffodgkkbkcdhcgfn"
 EXT_POLICY='{"ApplicationLocaleValue":"en-US","ForcedLanguages":["en-US","en"],"SpellcheckLanguage":["en-US"],"SyncTypesListDisabled":["preferences"],"ExtensionInstallForcelist":["fcoeoabgfenejglbffodgkkbkcdhcgfn;https://clients2.google.com/service/update2/crx"]}'
+
+# The desktop update and host update shortcuts share this explicit action.
+# Never run the installer from desktop initialization or kill an active session.
+update_t3() {
+  if [ "$QUIET" = 1 ]; then
+    /usr/local/bin/box-install-t3-code >/dev/null 2>&1
+  else
+    /usr/local/bin/box-install-t3-code
+  fi
+}
+t3_status=0
+if pgrep -ix -r R,S,D,T,t,I 't3code|T3 Code( \(Beta\))?' >/dev/null; then
+  log "T3 Code 正在运行，已跳过。保存工作并完全退出 T3 Code 后，再运行 Update Claude。"
+else
+  log "正在检查 T3 Code 官方稳定版，请等更新结束再打开 T3 Code。"
+  if ! update_t3; then
+    t3_status=1
+    log "T3 Code 更新失败，继续检查其他应用。"
+  elif ! s6-setuidgid abc env HOME=/config /usr/local/bin/box-desktop-setup --t3-only; then
+    t3_status=1
+    log "T3 Code 快捷方式刷新失败，请检查桌面目录的写入权限。"
+  fi
+fi
 
 # 1) 升级 Claude Desktop、Chrome（以及未来若官方 apt 源新增的 claude-duet 包）
 before_desktop="$(dpkg-query -W -f='${Version}' claude-desktop 2>/dev/null || echo '未安装')"
@@ -82,3 +105,4 @@ else
   log "Claude Chrome 插件（$EXT_ID）：已通过托管策略预装，打开 Chrome 后将自动拉取最新版"
 fi
 log "Claude Duet：已提供桌面 Web App 入口（https://claude.ai/duet，云端自动保持最新）"
+exit "$t3_status"

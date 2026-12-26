@@ -78,30 +78,14 @@ RUN set -eux; \
     \
     apt-get clean; rm -rf /var/lib/apt/lists/*
 
-# Pin the official T3 Code Debian package by version and architecture.
-ARG T3_CODE_VERSION=0.1.18
-ARG T3_CODE_SHA256_AMD64=177b6ca73a4383200121d9f120a6d1120274c203c673d6f61b0d7e38d6a2c0c5
-ARG T3_CODE_SHA256_ARM64=7aae330df9c76f5cd32a2cbc1acc56a996d16cf713ca82d5419f085116fc2b1a
-RUN set -eux; \
-    arch="$(dpkg --print-architecture)"; \
-    case "$arch" in \
-        amd64) digest="$T3_CODE_SHA256_AMD64" ;; \
-        arm64) digest="$T3_CODE_SHA256_ARM64" ;; \
-        *) echo "Unsupported T3 Code architecture: $arch" >&2; exit 1 ;; \
-    esac; \
-    pkg="/tmp/t3code.deb"; \
-    curl --retry 5 --retry-all-errors --connect-timeout 15 --proto '=https' -fsSL \
-        "https://github.com/pingdotgg/t3code/releases/download/v${T3_CODE_VERSION}/T3-Code-${T3_CODE_VERSION}-${arch}.deb" -o "$pkg"; \
-    printf '%s  %s\n' "$digest" "$pkg" | sha256sum -c -; \
-    test "$(dpkg-deb -f "$pkg" Package)" = t3code; \
-    test "$(dpkg-deb -f "$pkg" Architecture)" = "$arch"; \
-    test "$(dpkg-deb -f "$pkg" Version)" = "$T3_CODE_VERSION"; \
-    apt-get update; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$pkg"; \
-    rm -f "$pkg"; \
-    apt-get clean; rm -rf /var/lib/apt/lists/*; \
-    test -x /usr/bin/t3code; \
-    sed -i 's|^Exec=.*|Exec=/usr/bin/t3code --no-sandbox %U|' /usr/share/applications/t3code.desktop
+# Keep dependency layers cached. The launchers refresh only this step and those below it.
+COPY --chmod=0755 root/usr/local/bin/box-install-t3-code /usr/local/bin/box-install-t3-code
+ARG T3_CODE_REFRESH=initial
+RUN --mount=type=cache,id=goldcage-t3-deb,target=/var/cache/gc-t3,sharing=locked \
+    set -eu; test -n "$T3_CODE_REFRESH"; \
+    sed -i 's/\r$//' /usr/local/bin/box-install-t3-code; \
+    /usr/local/bin/box-install-t3-code --build; \
+    apt-get clean; rm -rf /var/lib/apt/lists/*
 
 # keysync 输入法模块：装进 GTK 3 模块目录并登记；ENV GTK_IM_MODULE=keysync 让所有 GTK 程序
 # （Chrome、Claude 桌面版、终端）使用它。它不是中文输入法，也不起任何进程。

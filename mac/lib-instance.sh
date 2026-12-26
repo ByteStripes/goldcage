@@ -353,7 +353,7 @@ start_instance() {
   img="$(get_env DESKTOP_IMAGE)"; img="${img:-goldcage-desktop:latest}"
   if ! docker image inspect "$img" >/dev/null 2>&1; then
     echo "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。"
-    dc build || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+    dc build --build-arg "T3_CODE_REFRESH=$(date +%s)-$$" || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
   fi
   apply_dmi_override
   docker volume create "$(get_env DATA_VOLUME)" >/dev/null 2>&1 || true

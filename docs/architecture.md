@@ -131,12 +131,13 @@
 
 | 应用 | 安装方式 | 说明 |
 |---|---|---|
+| T3 Code | 构建时从 GitHub Releases 获取官方最新稳定版 .deb，验证 SHA-256、版本、架构和包名 | 重建脚本刷新版本检查，安装包可复用 BuildKit 缓存。应用运行时会跳过手动更新 |
 | Claude 桌面版 | 官方 apt 源，构建时校验签名指纹 | 启动参数 `--password-store=gnome-libsecret`，登录令牌存在空密码的 GNOME 钥匙环里（自启动时解锁） |
 | Claude Code | 首次启动时，用官方脚本以普通用户身份装进 `/config/.local` | 装在数据卷里，可以自己更新；桌面图标"Claude Code (Chrome)"会带 `--chrome` 启动 |
 | Google Chrome | 官方 apt 源（arm64 没有官方包时退回 Chromium） | 托管策略强制安装 Claude in Chrome 插件；启动参数 `--password-store=basic` |
 | Claude Duet | Chrome `--app` 方式打开 `https://claude.ai/duet` | 只是一个启动器 |
 
-所有启动器由 `box-launchers` 生成，写在 `/config/.local/share/applications` 和桌面上，系统包升级不会覆盖。Chrome、Chromium 和 Claude Duet 使用浏览器沙箱。Claude 桌面版和 T3 Code 保留原有的 Electron 兼容参数。见第 10 节。
+T3 Code 由 `box-desktop-setup` 在桌面上创建或复用图标。其余主要入口由 `box-launchers` 写入 `/config/.local/share/applications` 和桌面。Chrome、Chromium 和 Claude Duet 使用浏览器沙箱。Claude 桌面版和 T3 Code 保留原有的 Electron 兼容参数。见第 10 节。
 
 ## 9. 宿主机通道（hostrun，默认开启，支持 macOS 与 Windows 测试版）
 
@@ -165,7 +166,7 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 4. **中文输入丢字只在测试台里验证过。** keysync 在测试台（Google Chrome）里已经做到 0 丢字，Claude 桌面版（Electron）上的效果要靠日常使用确认，见第 7 节。
 5. **宿主机切换网络时，容器会断网一两分钟。** 插拔网线、换 Wi‑Fi 时，一些代理软件（例如 Karing）会重启自己的代理核心；重启期间，它给容器用的 SOCKS 端口不可用。容器只能走代理（断流保护），所以这段时间完全断网，正在进行的 Claude 请求会失败，需要重发。DNS 乐观缓存能缩短恢复时间，但无法消除这段断网。如果代理软件有"网络变化时重启核心"之类的选项，关掉它最有效。
 6. **底座镜像没有固定版本**（`debian-xfce` 标签会变）。每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。
-7. **不会自动更新。** 启动时不检查镜像，容器里也不自动升级 Claude 桌面版和 Chrome，只有你在桌面点「Update Claude」或运行 `update` 脚本时才升级。这样的升级装在容器层里，重建容器（例如运行 `rebuild`）后会回到镜像里的版本，要再点一次。
+7. **启动时不自动重建镜像。** 双击桌面上的「Update Claude」或运行 `update` 脚本可更新当前容器里的 T3 Code、Claude 和浏览器。重建容器后应用版本由镜像决定。使用 `rebuild` 脚本构建新镜像时会重新检查 T3 Code 最新稳定版。
 8. **Windows 版目前为测试版（Beta），且图形脚本只管理默认实例**，多开请用命令行。macOS（Apple 芯片）是主力开发与测试平台；Windows 基础脚本在 Windows 11 上验证过，Windows 原生 OpenSSH / PowerShell `hostrun` 互通处于测试阶段。
 9. **有些特征去不掉。** 容器毕竟是 Docker 里的远程桌面：Docker Desktop 的 `linuxkit` 内核、linuxserver 底座的用户名 `abc` 和 `HOME=/config`、Xvfb 和 Selkies 进程、软件渲染的 WebGL、装着中文字体，这些都看得出来。它们说明的是"这是 Docker 里的远程桌面"，而不能单独指向 GoldCage。另外，项目开源后，镜像里的脚本名（`box-*`、`hostrun`）谁都知道，主动翻文件系统的程序总能认出来。去特征化的目标是：遥测常收集的标识（主机名、machine-id、硬件身份、环境变量、卷名）每台随机、不带项目名，而不是让容器和真机无法区分。
 10. **旧安装的数据卷名还是 `claudebox-home`**，会出现在挂载信息里。想改名需要迁移数据：停止这套 → 新建一个通用名字的卷并把数据复制过去 → 在 env 文件里设置 `DATA_VOLUME` → 启动。`box-check` 会对此报警。

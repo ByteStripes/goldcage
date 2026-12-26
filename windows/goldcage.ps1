@@ -520,7 +520,7 @@ function Start-Box([bool]$OpenBrowser = $true) {
     docker image inspect $img *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
-        docker compose build
+        docker compose build --build-arg "T3_CODE_REFRESH=$([guid]::NewGuid().ToString())"
         if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     }
 
@@ -654,7 +654,7 @@ if ($Action -eq 'rebuild') {
     Ensure-Identity
     Write-Host "正在更新镜像：下载最新的基础镜像并重新构建，通常需要几分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
     docker compose pull --ignore-buildable
-    docker compose build --pull
+    docker compose build --pull --build-arg "T3_CODE_REFRESH=$([guid]::NewGuid().ToString())"
     if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，原来的容器没有动。请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     Write-Host "镜像已更新，正在用新镜像重启（登录状态在数据卷里，不会丢）..." -ForegroundColor Green
 }

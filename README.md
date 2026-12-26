@@ -51,7 +51,7 @@
 | **算力与硬件性能** | 受限于虚拟化层，编译、渲染、本地工具严重缩水 | 通过内置 `hostrun` + 目录映射（`/workspace/*`、`/skills`），重活直接交给物理机 100% 满血跑 |
 | **网络与 DNS 防泄漏** | 依赖手工设代理，易遗漏裸 TCP/UDP/DNS 或分流直连 | 独立 `sing-box` TUN 透明网关接管全流量与远端 DoH，无明文代理变量，**宿主机断代理自动硬断流（Kill-Switch）** |
 | **环境纯净度** | 容易残留中文输入法、浏览器同步中文、错误时区 | 锁死 `America/Los_Angeles` / `en_US.UTF-8`、无输入法进程、Chrome 策略锁纯英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
-| **开箱即用与维护** | 手工装桌面版、CLI、插件，升级繁琐 | 预装 Claude Desktop + Claude Code + Claude Duet + Chrome 官方插件，一键 `Update Claude` 全家桶同步升级 |
+| **开箱即用与维护** | 手工装桌面版、CLI、插件，升级繁琐 | 预装 T3 Code、Claude Desktop、Claude Code、Claude Duet 和 Chrome 官方插件，可用 `Update Claude` 更新应用 |
 
 ## 特性一览
 
@@ -60,7 +60,7 @@
   - **Claude Code CLI**：原生命令行版，预置 `Claude Code (Chrome)` 桌面快捷方式
   - **Claude Duet**：桌面独立 Web App 入口（`https://claude.ai/duet`）
   - **Google Chrome + 官方 Claude 插件**：通过 Chrome 托管策略（`ExtensionInstallForcelist`）自动预装官方 **Claude in Chrome** 插件（`fcoeoabgfenejglbffodgkkbkcdhcgfn`）并随 Chrome 自动保持最新
-  - **一键升级（`Update Claude`）**：桌面图标 / 应用菜单 / 终端 `box-update` 同步检查升级 Claude Desktop、Claude Code CLI、Chrome 及插件托管策略
+  - **一键升级（`Update Claude`）**：桌面图标 / 应用菜单 / 终端 `box-update` 检查 T3 Code、Claude Desktop、Claude Code CLI 和 Chrome，刷新插件托管策略
 - **零泄漏透明全局代理 + 断流保护（Kill-Switch）**
   - 独立 `net` sidecar（`sing-box` TUN）接管全部出站流量与 DoH DNS，容器内无需暴露明文 `HTTP_PROXY` 环境变量
   - 强制锁死 `/etc/resolv.conf` 走 `tun0` 远端 DoH，防止裸 DNS 泄漏
@@ -192,7 +192,7 @@ http://127.0.0.1:3000
 | 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
 | **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
 | **打通 / 刷新宿主机 SSH 互通（`hostrun`）** | 终端运行 `box-hostrun-setup` | 双击 `mac/hostrun.command` | 双击 `windows\hostrun.bat` | `docker compose exec -u abc desktop box-hostrun-setup` |
-| **一键升级 Claude 全家桶** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
+| **更新 T3 Code、Claude 和 Chrome** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
 | 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
 | 修改数据目录 / 共享目录 / 互通开关 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
 | 更新镜像：更新了项目代码、改了 `desktop/` 后，或者想换上最新的底座（平时启动不会自动更新） | — | 双击 `mac/rebuild.command`（先自动备份数据卷到 `~/goldcage-backups/`，失败自动回滚；加 `--check` 只检查） | 双击 `windows\rebuild.bat` | `docker compose build --pull` 后 `docker compose up -d` |
@@ -226,7 +226,7 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 
 ## 首次使用
 
-1. 打开 `http://127.0.0.1:3000`，桌面已内置图标：**`Claude`**、**`Claude Code (Chrome)`**、**`Claude Duet`**、**`Google Chrome`**、**`Update Claude`**。
+1. 打开 `http://127.0.0.1:3000`，桌面已内置 **`T3 Code (Beta)`**、**`Claude`**、**`Claude Code (Chrome)`**、**`Claude Duet`**、**`Google Chrome`**、**`Update Claude`**。
 2. 打开 **Google Chrome**，托管策略会自动拉取安装官方 **Claude in Chrome** 插件，登录后即可使用。
 3. 分别登录你的 **Claude Desktop**、**Claude Code** 和 **Claude Duet** 账号。
 4. 运行一次自检（`box-check`），确认国内外出口 IP、DNS、时区与语言均符合预期。
@@ -391,9 +391,20 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
 
 ## T3 Code 原生桌面版
 
-桌面镜像内置 [T3 Code 0.1.18](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18)。构建时会从官方版本下载对应架构的 Debian 包，并核对 SHA-256。重建镜像后，打开 GoldCage 桌面，双击原有的 **T3 Code (GoldCage)** 快捷方式，或使用新部署时生成的 **T3 Code (Beta)** 图标。Windows 可以在现有部署目录执行 `cmd /c windows\rebuild.bat` 应用新镜像。保留原有 `/config` 挂载即可继续使用存放在其中的设置与项目。
+首次构建和使用 Windows 或 macOS 的重建脚本时，安装器从 [T3 Code 官方发布页](https://github.com/pingdotgg/t3code/releases/latest) 获取最新稳定版，跳过 nightly 和预发布版。它按镜像架构选择 amd64 或 arm64 的 Debian 包，核对官方 SHA-256、包名、架构和版本。查不到完整发布信息或校验失败时，构建停止，保留现有桌面。
 
-如果 T3 Code 在容器内自行更新，重建后可能会回到镜像内置版本，而原有数据库仍保留较新的迁移记录。0.1.18 支持迁移 `185_FewerEventIndexWrites`。遇到 `IncompatibleDatabaseError` 时，请先退出 T3 Code 并备份 `/config/.t3`，使用上次写入该数据库的版本或兼容的更新版本。请勿删除数据库或修改迁移记录。
+打开 GoldCage 后双击 **T3 Code (Beta)**。已有 **T3 Code (GoldCage)** 图标也可继续使用。普通重启沿用现有镜像，不重复下载。
+
+- **只更新当前容器的应用**。先退出 T3 Code，再双击桌面上的 **Update Claude**。此操作也会更新 Claude 和 Chrome。若只想更新 T3 Code，在容器终端运行 `sudo box-install-t3-code`。
+- **把最新稳定版写入镜像**。先保存工作，在 Windows 运行 `windows\rebuild.bat` 或在 macOS 运行 `mac/rebuild.command`。这两个入口会刷新 T3 Code 的构建缓存，未变的其他依赖可继续使用缓存。
+- **手工使用 Compose**。不带参数的重复构建可能复用旧层。在项目目录用 PowerShell 执行下面两行即可要求重新检查 T3 Code，构建成功后只重建桌面。需保持原有网关运行。
+
+```powershell
+docker compose build --build-arg "T3_CODE_REFRESH=$([guid]::NewGuid())" desktop
+if ($LASTEXITCODE -eq 0) { docker compose up -d --no-deps --no-build --force-recreate desktop }
+```
+
+保留原有 `/config` 挂载。若遇到 `IncompatibleDatabaseError`，先退出应用并备份 `/config/.t3`，再安装与数据库迁移历史兼容的版本。不要删除数据库或修改迁移记录。
 
 GoldCage 的默认容器权限无法启动 T3 Code 的 Chromium 沙箱，所以桌面入口为 T3 Code 单独传入 `--no-sandbox`。这会降低渲染进程隔离性。请在可信项目中使用。
 

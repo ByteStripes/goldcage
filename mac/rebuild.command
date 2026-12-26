@@ -52,7 +52,7 @@ elif [ -n "${OLD_ID}" ]; then
 fi
 
 log "1/6 构建镜像（只用缓存里的层时几秒钟就好）"
-dc build -q desktop || fail "镜像构建失败，容器没有动"
+dc build --build-arg "T3_CODE_REFRESH=$(date +%s)-$$" desktop || fail "镜像构建失败，容器没有动"
 
 NEW_ID="$(docker image inspect -f '{{.Id}}' "${IMG}")"
 log "当前容器镜像：${OLD_ID:-（没有运行中的桌面容器）}"

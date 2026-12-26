@@ -6,7 +6,39 @@ desktop="$config/Desktop"
 apps="$config/.local/share/applications"
 autostart="$config/.config/autostart"
 wallpaper=/usr/share/backgrounds/desktop/wallpaper.png
-mkdir -p "$desktop" "$apps" "$autostart"
+mkdir -p "$desktop" "$apps"
+
+# Refresh native T3 launchers as abc, both at startup and after a manual update.
+# Keep the user's filenames, arguments and icon positions. Do not rewrite a
+# working launcher, since that can discard its XFCE trust metadata.
+found_desktop_icon=0
+stock_exec=$'^Exec=("/opt/T3 Code \(Beta\)/t3code"|/usr/bin/t3code|t3code)([[:blank:]]+%[uU])?\r?$'
+for file in "$desktop"/*.desktop "$apps"/*.desktop; do
+  [ -f "$file" ] || continue
+  if [ -L "$file" ]; then
+    if [ "${file%/*}" = "$desktop" ] && [ "$file" -ef /usr/share/applications/t3code.desktop ]; then
+      found_desktop_icon=1
+    fi
+    continue
+  fi
+  grep -Eq '^Icon=t3code[[:space:]]*$' "$file" || continue
+  if grep -Eq "$stock_exec" "$file"; then
+    sed -i -E "s#${stock_exec}#Exec=/usr/bin/t3code --no-sandbox\2#" "$file"
+  fi
+  if [ "${file%/*}" = "$desktop" ] && grep -Eq '^Exec=(/usr/bin/)?t3code([[:space:]]|$)' "$file"; then
+    if [ ! -x "$file" ] && grep -Eq '^Exec=/usr/bin/t3code --no-sandbox([[:space:]]|$)' "$file"; then
+      chmod u+x "$file"
+    fi
+    found_desktop_icon=1
+  fi
+done
+if [ "$found_desktop_icon" = 0 ] && [ -f /usr/share/applications/t3code.desktop ] &&
+   [ ! -e "$desktop/t3code.desktop" ] && [ ! -L "$desktop/t3code.desktop" ]; then
+  install -m 0755 /usr/share/applications/t3code.desktop "$desktop/t3code.desktop"
+fi
+[ "${1:-}" = --t3-only ] && exit 0
+
+mkdir -p "$autostart"
 
 # Remove the previous release's generated notices, leaving unrelated files alone.
 for file in "$apps/about-this-desktop.desktop" "$desktop/about-this-desktop.desktop"; do
@@ -37,20 +69,4 @@ X-GNOME-Autostart-enabled=true
 DESKTOP
 elif [ -f "$wallpaper_entry" ] && [ ! -L "$wallpaper_entry" ]; then
   sed -i -E "s#^Exec=/usr/local/bin/box-wallpaper( --force)? /usr/(local/share/notice|share/backgrounds/desktop)/wallpaper\.jpg\r?\$#Exec=/usr/local/bin/box-wallpaper $wallpaper#" "$wallpaper_entry"
-fi
-
-# Reuse existing standard or compatibility icons. Migrate only recognized T3
-# launchers that still use the stock command. Keep the previously created icon.
-found_desktop_icon=0
-for file in "$desktop"/*.desktop "$apps"/*.desktop; do
-  [ -f "$file" ] && [ ! -L "$file" ] || continue
-  grep -Eq '^Icon=t3code[[:space:]]*$' "$file" || continue
-  sed -i -E 's#^Exec=("/opt/T3 Code \(Beta\)/t3code"|/usr/bin/t3code)([[:blank:]]+%[uU])?\r?$#Exec=/usr/bin/t3code --no-sandbox\2#' "$file"
-  if [ "${file%/*}" = "$desktop" ] && grep -Eq '^Exec=/usr/bin/t3code --no-sandbox([[:space:]]|$)' "$file"; then
-    chmod u+x "$file"
-    found_desktop_icon=1
-  fi
-done
-if [ "$found_desktop_icon" = 0 ] && [ ! -e "$desktop/t3code.desktop" ] && [ ! -L "$desktop/t3code.desktop" ]; then
-  install -m 0755 /usr/share/applications/t3code.desktop "$desktop/t3code.desktop"
 fi

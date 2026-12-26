@@ -67,7 +67,8 @@ cat > "$APPS/claude-update.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Update Claude
-Comment=Upgrade Claude Desktop, Claude Code CLI, Chrome, and Claude Extension
+Comment=Upgrade T3 Code, Claude Desktop, Claude Code CLI and Chrome. Quit T3 Code first.
+Comment[zh_CN]=更新 T3 Code、Claude 桌面版、Claude Code CLI 和 Chrome。请先退出 T3 Code。
 Exec=xfce4-terminal --title="Update Claude" -e "bash -lc '/usr/local/bin/box-update; echo; read -rp \"Press Enter to close...\" _'"
 Icon=system-software-update
 Terminal=false

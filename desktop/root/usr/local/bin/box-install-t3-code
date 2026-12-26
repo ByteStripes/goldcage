@@ -1,0 +1,97 @@
+#!/bin/bash
+# Shared by the image build and the opt-in desktop updater. Never open the user database.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+die() { echo "[T3 Code] $*" >&2; exit 1; }
+log() { echo "[T3 Code] $*"; }
+
+installed_version() {
+  local status
+  status=$(dpkg-query -W -f='${db:Status-Status}' t3code 2>/dev/null || true)
+  if [[ "$status" == installed ]]; then dpkg-query -W -f='${Version}' t3code; fi
+}
+
+check_idle() {
+  if ps -eo state=,comm= | awk '$1 != "Z" && ($2=="t3code" || $2=="t3" || $2=="t3-resource-mon") {found=1} END {exit !found}'; then
+    die "请先保存工作并完全退出 T3 Code 和 t3 服务。"
+  fi
+}
+
+# GitHub latest excludes drafts and prereleases. Also require a stable semantic
+# version, the exact official asset URL and an independent release API digest.
+release_info() {
+  jq -er --arg arch "$1" '
+    select(.draft == false and .prerelease == false)
+    | .tag_name as $tag
+    | select($tag | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+    | ($tag | ltrimstr("v")) as $ver
+    | ("T3-Code-" + $ver + "-" + $arch + ".deb") as $name
+    | [.assets[] | select(.name == $name and .state == "uploaded")]
+    | select(length == 1) | .[0]
+    | select(.browser_download_url == ("https://github.com/pingdotgg/t3code/releases/download/" + $tag + "/" + $name))
+    | select(.digest | test("^sha256:[0-9a-f]{64}$"))
+    | [$ver, (.digest | ltrimstr("sha256:")), .browser_download_url] | @tsv
+  ' "$2"
+}
+
+valid_hash() {
+  [[ -f "$pkg" && ! -L "$pkg" ]] && printf '%s  %s\n' "$digest" "$pkg" | sha256sum --check --status
+}
+
+[[ $EUID -eq 0 ]] || die "请通过 Update Claude 或 sudo box-install-t3-code 执行。"
+mode=${1:-update}
+[[ "$mode" == update || "$mode" == --build ]] || die "不支持的安装模式。"
+arch=$(dpkg --print-architecture)
+case "$arch" in amd64|arm64) ;; *) die "不支持的架构 $arch" ;; esac
+work=$(mktemp -d /tmp/goldcage-t3.XXXXXXXX)
+trap 'rm -f -- "$work/release.json" "$work/package.deb" "$work/package.deb.part"; rmdir -- "$work"' EXIT
+pkg="$work/package.deb"
+if [[ "$mode" == --build ]]; then
+  # A BuildKit cache mount, never committed to an image layer.
+  pkg="/var/cache/gc-t3/t3code-$arch.deb"
+fi
+curl_opts=(-q -4 --fail --location --proto '=https' --proto-redir '=https' --retry 4
+           --retry-all-errors --connect-timeout 15 --speed-limit 128 --speed-time 90)
+log "查询官方最新稳定版（$arch）…"
+curl "${curl_opts[@]}" -sS --max-time 45 -H 'Cache-Control: no-cache' \
+  https://api.github.com/repos/pingdotgg/t3code/releases/latest -o "$work/release.json" ||
+  die "GitHub 发布信息请求失败，请检查网络或 API 限流。"
+info=$(release_info "$arch" "$work/release.json") || die "未找到唯一、带 SHA-256 的官方稳定版 $arch 安装包。"
+IFS=$'\t' read -r version digest url <<<"$info"
+dpkg --compare-versions "$version" ge 0.1.18 || die "版本低于可读取迁移 185 的最低版本，已停止。"
+current=$(installed_version)
+log "官方版本 $version，当前版本 ${current:-未安装}。"
+if [[ -n "$current" ]] && dpkg --compare-versions "$current" gt "$version"; then
+  log "已安装版本更新，保留当前版本。"
+  exit 0
+fi
+entry=/usr/share/applications/t3code.desktop
+if [[ "$current" != "$version" || ! -x /usr/bin/t3code || ! -f "$entry" ]]; then
+  check_idle
+  if valid_hash; then
+    log "复用已校验的安装包。"
+  else
+    log "下载 T3 Code $version …"
+    curl "${curl_opts[@]}" --max-time 3600 --progress-bar "$url" -o "$pkg.part"
+    printf '%s  %s\n' "$digest" "$pkg.part" | sha256sum --check --status || die "安装包 SHA-256 不符。"
+    mv -- "$pkg.part" "$pkg"
+  fi
+  [[ $(dpkg-deb -f "$pkg" Package) == t3code &&
+     $(dpkg-deb -f "$pkg" Version) == "$version" &&
+     $(dpkg-deb -f "$pkg" Architecture) == "$arch" ]] || die "安装包名称、版本或架构不符。"
+  export DEBIAN_FRONTEND=noninteractive
+  # Most desktop images have all dependencies already. Avoid another full apt index download.
+  if ! apt-get -s --no-remove --no-install-recommends install "$pkg" >/dev/null 2>&1; then
+    apt-get -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false -o Acquire::Retries=4 update
+  fi
+  check_idle
+  [[ $(installed_version) == "$current" ]] || die "检测到并行更新，请重新检查版本。"
+  apt-get install -y --no-remove --no-install-recommends --reinstall "$pkg"
+fi
+[[ -x /usr/bin/t3code && $(installed_version) == "$version" && -f "$entry" ]] || die "安装状态或桌面入口异常。"
+# Keep the existing container-specific Electron compatibility flag on T3 only.
+if ! grep -Fxq 'Exec=/usr/bin/t3code --no-sandbox %U' "$entry"; then
+  sed -i '0,/^Exec=/{s|^Exec=.*|Exec=/usr/bin/t3code --no-sandbox %U|;}' "$entry"
+fi
+grep -Fxq 'Exec=/usr/bin/t3code --no-sandbox %U' "$entry" || die "无法配置桌面启动入口。"
+log "$version 已就绪。"
