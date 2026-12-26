@@ -7,15 +7,15 @@
 param([ValidateSet('start', 'config', 'rebuild', 'hostrun')][string]$Action = 'start')
 
 $ErrorActionPreference = 'Continue'
+$PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $Root = Split-Path -Parent $PSScriptRoot
-Set-Location $Root
+Set-Location -LiteralPath $Root -ErrorAction Stop
 $EnvFile = Join-Path $Root '.env'
 
 function Fail($msg) {
     Write-Host ""
     Write-Host "✗ $msg" -ForegroundColor Red
-    Read-Host "按回车关闭" | Out-Null
     exit 1
 }
 
@@ -118,11 +118,13 @@ function Setup-HostrunDirs([bool]$Force) {
 
     Write-Host ""
     Write-Host "【宿主机算力与目录互通（hostrun，Windows 测试版，默认开启）】" -ForegroundColor Cyan
-    Write-Host "  开启后自动启用 Windows 自带 OpenSSH 并打通容器到真机的免密 SSH："
-    Write-Host "  · 编译、独显转码（ffmpeg）、全局工具和 Skill 都交回真机满血运行（大脑在笼子，身体在真机）"
-    Write-Host "  · 自动映射真机的 ~/.agents/skills、桌面、下载和代码目录到容器 /skills 与 /workspace/*"
-    Write-Host "  （注：开启后容器对真机有完整命令权限；若需要完全不碰真机的纯隔离模式，请输入 n）" -ForegroundColor DarkGray
-    $ans = Read-Host "  是否开启宿主机互通？(Y/n，直接回车默认开启)"
+    Write-Host '  开启后将共享桌面、下载、代码和技能目录，可能请求管理员权限来设置 OpenSSH 和防火墙。'
+    Write-Host '  容器可以通过免密 SSH 用你的账户在 Windows 上执行命令。' -ForegroundColor Yellow
+    do {
+        $ans = Read-Host '  开启宿主机互通？[Y/n] 回车按原默认开启，输入 n 仅使用容器'
+        if ($null -eq $ans) { Fail '首次使用需要确认宿主机互通设置。' }
+        $ans = $ans.Trim()
+    } until ($ans -match '^(y|yes|n|no)?$')
     if ($ans -match '^[nN]') {
         Set-EnvValue 'HOSTRUN_ENABLED' '0'
         Set-EnvValue 'SKILLS_DIR' ''
@@ -156,6 +158,12 @@ function Setup-HostrunDirs([bool]$Force) {
 
     $defCode = if ($curCode) { $curCode } elseif (Test-Path -LiteralPath 'D:\') { 'D:/code' } else { "$profileNorm/code" }
     $codeNote = @('提示：如果电脑有 D 盘等非系统盘，把代码目录放在独立盘上更整洁（如 D:/code）。')
+    if (-not $Force -and -not $curCode -and $Action -eq 'start') {
+        try {
+            [void][IO.Directory]::CreateDirectory($defCode)
+            Set-EnvValue 'CODE_DIR' $defCode
+        } catch { Write-Host '无法创建默认工作目录，请选择可写目录。' }
+    }
     Ask-Dir 'CODE_DIR' '宿主机代码工作目录（容器内挂载为 /workspace/code，供 Claude 与 hostrun 直接读写编译）' $defCode $true $Force $codeNote $false
 
     Write-Host "  ✓ 共享目录映射已就绪：" -ForegroundColor Green
@@ -439,52 +447,125 @@ function Open-Desktop([string]$url) {
     } else { Start-Process $url }
 }
 
-# 桌面图标「GoldCage 金丝笼」：第一次启动成功后放一个，双击直接用浏览器的独立窗口打开桌面网页
-# （Docker Desktop 开机自启、容器常驻后台，所以不经过脚本）。项目搬家、端口或浏览器变了会自动更新；
-# 用户自己删掉后不再放回（.env 里记 DESKTOP_SHORTCUT=1）；作者自用时不放
+# Shortcut invokes the launcher so a stopped Docker Desktop can recover too.
 function Update-DesktopShortcut([string]$url) {
     try {
         if (Test-AuthorMode) { return }
-        $browser = Get-Browser
-        if (-not $browser) { return }
         $desk = [Environment]::GetFolderPath('Desktop')
         if (-not $desk) { return }
         $lnk = Join-Path $desk 'GoldCage 金丝笼.lnk'
-        $arguments = "--app=$url --start-maximized"
-        $icon = Join-Path $Root 'docs\assets\favicon.ico'
-        if (Test-Path -LiteralPath $icon) { $iconLoc = "$icon,0" } else { $iconLoc = "$browser,0" }
+        $entry = Join-Path $PSScriptRoot 'start.bat'
         $ws = New-Object -ComObject WScript.Shell
         $isNew = -not (Test-Path -LiteralPath $lnk)
-        if (-not $isNew) {
-            $cur = $ws.CreateShortcut($lnk)
-            if ($cur.TargetPath -eq $browser -and $cur.Arguments -eq $arguments -and $cur.IconLocation -eq $iconLoc) { return }
-        } elseif (Get-EnvValue 'DESKTOP_SHORTCUT') {
-            return
-        }
+        if ($isNew -and (Get-EnvValue 'DESKTOP_SHORTCUT')) { return }
         $s = $ws.CreateShortcut($lnk)
-        $s.TargetPath = $browser
-        $s.Arguments = $arguments
-        $s.WorkingDirectory = Split-Path -Parent $browser
-        $s.IconLocation = $iconLoc
+        if (-not $isNew) {
+            if ($s.TargetPath -eq $entry -and -not $s.Arguments) { return }
+            if ($s.Description -ne '打开 GoldCage 隔离桌面') { return }
+        }
+        $s.TargetPath = $entry
+        $s.Arguments = ''
+        $s.WorkingDirectory = $Root
+        $icon = Join-Path $Root 'docs\assets\favicon.ico'
+        if (Test-Path -LiteralPath $icon) { $s.IconLocation = "$icon,0" }
         $s.Description = '打开 GoldCage 隔离桌面'
         $s.Save()
-        Set-EnvValue 'DESKTOP_SHORTCUT' '1'
-        if ($isNew) { Write-Host "已在桌面放了「GoldCage 金丝笼」图标，以后双击它就能直接打开。" -ForegroundColor Green }
-    } catch { }
+        if (-not (Get-EnvValue 'DESKTOP_SHORTCUT')) { Set-EnvValue 'DESKTOP_SHORTCUT' '1' }
+        if ($isNew) { Write-Host '以后可从 Windows 桌面的 GoldCage 图标启动。' }
+    } catch { Write-Warning '未能创建快捷方式。仍可双击项目中的启动文件。' }
+}
+
+function Get-GcEngine {
+    $kind = & docker info --format '{{.OSType}}' 2>$null
+    if ($LASTEXITCODE -eq 0) { return [string]$kind }
+    return ''
 }
 
 function Ensure-Docker {
-    docker info *> $null
-    if ($LASTEXITCODE -eq 0) { return }
-    Write-Host "正在启动 Docker Desktop..."
-    $exe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-    if (Test-Path $exe) { Start-Process $exe }
-    for ($i = 0; $i -lt 60; $i++) {
-        Start-Sleep -Seconds 2
-        docker info *> $null
-        if ($LASTEXITCODE -eq 0) { return }
+    Write-Host '[1/5] 检查 Docker Desktop 和 Compose…' -ForegroundColor Cyan
+    $base = Join-Path $env:ProgramFiles 'Docker\Docker'
+    if (-not (Test-Path -LiteralPath (Join-Path $base 'Docker Desktop.exe')) -and $env:LOCALAPPDATA) {
+        $perUser = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop'
+        if (Test-Path -LiteralPath (Join-Path $perUser 'Docker Desktop.exe')) { $base = $perUser }
     }
-    Fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试"
+    $bin = Join-Path $base 'resources\bin'
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath "$bin\docker.exe")) {
+        $env:Path = "$bin;$env:Path"
+    }
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+        Write-Host '需要 Docker Desktop 和 WSL 2。安装完成后请启动 Docker Desktop，完成首次设置，再双击启动。'
+        if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
+            $install = Read-Host '使用 Windows 包管理器安装 Docker Desktop？可能需要管理员权限和重启 [y/N]'
+            if ($install -match '^(y|yes)$') {
+                & winget.exe install --exact --id Docker.DockerDesktop --source winget
+                if ($LASTEXITCODE -eq 0) {
+                    Read-Host '请完成 Docker Desktop 首次设置，再次双击启动。按回车关闭' | Out-Null
+                    exit 0
+                }
+            }
+        }
+        Fail '未检测到 Docker。请安装 https://docs.docker.com/desktop/setup/install/windows-install/'
+    }
+    if ($env:DOCKER_HOST -and -not $env:DOCKER_CONTEXT) { $endpoint = $env:DOCKER_HOST }
+    else { $endpoint = & docker context inspect --format '{{.Endpoints.docker.Host}}' 2>$null }
+    if (-not $endpoint -or $endpoint -notmatch '^(npipe|unix)://') { Fail '请先切换至本机 Docker Desktop 的 Linux 容器环境。' }
+    $engine = Get-GcEngine
+    if (-not $engine) {
+        Write-Host '正在启动 Docker Desktop，首次运行请在 Docker 窗口完成设置…'
+        $exe = Join-Path $base 'Docker Desktop.exe'
+        if (Test-Path -LiteralPath $exe -PathType Leaf) { Start-Process -FilePath $exe -ErrorAction Stop }
+        for ($i=1; $i -le 60; $i++) {
+            Start-Sleep -Seconds 3
+            $engine = Get-GcEngine
+            if ($engine) { break }
+            if ($i % 5 -eq 0) { Write-Host "等待 Docker 引擎就绪，已检查 $i 次。" }
+        }
+        if (-not $engine) { Fail 'Docker Desktop 未就绪。请确认 WSL 2、硬件虚拟化和 Docker 引擎状态，修复后双击重试。' }
+    }
+    if ($engine -ne 'linux') { Fail '请在 Docker Desktop 菜单中切换到 Linux containers 后再启动。' }
+    $version = & docker compose version --short 2>$null
+    if ($LASTEXITCODE -ne 0 -or $version -notmatch '^v?([0-9]+)\.' -or [int]$Matches[1] -lt 2) {
+        Fail '需要 Docker Compose v2 或更高版本，请更新 Docker Desktop。'
+    }
+}
+
+function Get-GcProject {
+    # Never adopt an unrelated Compose deployment, even if it answers on port 3000.
+    $found = @{}
+    $ids = @(& docker ps -aq --no-trunc --filter 'label=com.docker.compose.project=goldcage' 2>$null)
+    if ($LASTEXITCODE -ne 0) { Fail '无法列出本机容器。' }
+    foreach ($id in $ids) {
+        $service = & docker inspect -f '{{index .Config.Labels `com.docker.compose.service`}}' $id 2>$null
+        if ($service -notin 'desktop','net') { continue }
+        $oneoff = & docker inspect -f '{{index .Config.Labels `com.docker.compose.oneoff`}}' $id 2>$null
+        if ($oneoff -eq 'True') { continue }
+        $path = & docker inspect -f '{{index .Config.Labels `com.docker.compose.project.working_dir`}}' $id 2>$null
+        if (-not $path -or $path.Replace('\','/').TrimEnd('/') -ne $Root.Replace('\','/').TrimEnd('/')) {
+            Fail "检测到其他目录的 GoldCage。请从原目录启动，避免替换原桌面。原目录为 $path"
+        }
+        if ($found.ContainsKey($service)) { Fail "检测到多个 $service 容器，请检查现有实例。" }
+        $found[$service] = $id
+    }
+    return $found
+}
+
+function Test-GcRunning([string]$Id) {
+    if (-not $Id) { return $false }
+    $state = & docker inspect -f '{{.State.Status}}' $Id 2>$null
+    return ($LASTEXITCODE -eq 0 -and $state -eq 'running')
+}
+
+function Get-GcPublishedPort([string]$Id) {
+    $bound = & docker port $Id '3000/tcp' 2>$null
+    if ($LASTEXITCODE -ne 0 -or @($bound).Count -ne 1 -or $bound -notmatch '^127\.0\.0\.1:(\d{1,5})$') { return 0 }
+    return [int]$Matches[1]
+}
+
+function Get-GcDesktopPort {
+    $value = Get-EnvValue 'DESKTOP_PORT'
+    if (-not $value) { $value = '3000' }
+    if ($value -notmatch '^[0-9]{1,5}$' -or [int]$value -lt 1 -or [int]$value -gt 65535) { Fail '.env 中 DESKTOP_PORT 必须是有效端口号。' }
+    return [int]$value
 }
 
 # 每台安装独立的主机名和数据卷名：缺失或还是旧版本固定默认值时生成，之后保持不变
@@ -503,167 +584,277 @@ function Ensure-Identity {
         if ($LASTEXITCODE -eq 0) { $vol = 'claudebox-home' } else { $vol = 'desktop_config' }
         Set-EnvValue 'DATA_VOLUME' $vol
     }
-    docker volume create $vol *> $null
+    if ($vol -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { Fail 'DATA_VOLUME 名称不合法。' }
+    & docker volume inspect $vol *> $null
+    if ($LASTEXITCODE -ne 0) {
+        if ($existing.desktop -and -not (Get-EnvValue 'DATA_DIR')) { Fail '原有用户数据卷不可用，为避免创建空桌面已停止。' }
+        & docker volume create $vol *> $null
+        if ($LASTEXITCODE -ne 0) { Fail '无法创建 Docker 数据卷。' }
+    }
 }
 
-# ---------- 启动 ----------
-function Start-Box([bool]$OpenBrowser = $true) {
-    Setup-Dirs $false
-    $d = Get-EnvValue 'DATA_DIR'
-    Write-Host ""
-    if ($d) { Write-Host "数据目录：$d" } else { Write-Host "数据目录：（Docker 内部存储）" }
+function Normalize-GcDns([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "缺少 proxy/resolv.conf，请完整解压项目。" }
+    $stock = "nameserver 1.1.1.1`nnameserver 8.8.8.8`n"
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    if ($text.Equals($stock)) { return }
+    $normalized = $text.TrimStart([char]0xfeff).Replace("`r`n","`n").TrimEnd([char]10)
+    if (-not $normalized.Equals($stock.TrimEnd([char]10))) { return }
+    if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "DNS 文件是链接，请先确认其目标。" }
+    [IO.File]::WriteAllText($Path,$stock,[Text.UTF8Encoding]::new($false))
+    Write-Host '已将模板 DNS 文件恢复为 Linux 换行。'
+}
 
-    Ensure-Docker
-    Ensure-Identity
-    # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 windows\rebuild.bat）；只有第一次没有镜像时才构建
-    $img = Get-EnvValue 'DESKTOP_IMAGE'; if (-not $img) { $img = 'goldcage-desktop:latest' }
-    docker image inspect $img *> $null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
-        docker compose build --build-arg "T3_CODE_REFRESH=$([guid]::NewGuid().ToString())"
-        if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
+function New-GcProxyConfig([string]$Path, [string]$Server, [int]$Port) {
+    if ($Port -lt 1 -or $Port -gt 65535 -or $Server -notmatch '^[A-Za-z0-9.-]+$') { throw '代理地址或端口格式无效。' }
+    if (Test-Path -LiteralPath $Path) { throw '已有代理文件，未覆盖。' }
+    $config = [IO.File]::ReadAllText($SingBoxExample) | ConvertFrom-Json -ErrorAction Stop
+    $upstream = @($config.outbounds | Where-Object { $_.tag -eq 'upstream-proxy' })
+    if ($upstream.Count -ne 1 -or $upstream[0].type -ne 'socks') { throw '代理模板缺少唯一的 SOCKS 上游。' }
+    $upstream[0].server = $Server
+    $upstream[0].server_port = $Port
+    $json = ($config | ConvertTo-Json -Depth 32).Replace("`r`n","`n")
+    $tmp = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp, ($json + "`n"), [Text.UTF8Encoding]::new($false))
+        [IO.File]::Move($tmp,$Path)
+    } finally {
+        if (Test-Path -LiteralPath $tmp -PathType Leaf) { [IO.File]::Delete($tmp) }
     }
+}
 
-    # Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层
-    Remove-Item -LiteralPath (Join-Path $Root 'compose.override.yaml') -ErrorAction SilentlyContinue
-    docker compose run --rm --no-deps -T --entrypoint test desktop -d /sys/devices/virtual/dmi/id *> $null
-    if ($LASTEXITCODE -eq 0) { Copy-Item (Join-Path $Root 'compose.dmi.yaml') (Join-Path $Root 'compose.override.yaml') -Force }
+function Test-GcHttp([string]$Url) {
+    $response = $null
+    try {
+        $request = [Net.HttpWebRequest]::Create($Url)
+        $request.Proxy = $null
+        $request.AllowAutoRedirect = $false
+        $request.KeepAlive = $false
+        $request.Timeout = 2200
+        $response = $request.GetResponse()
+        return ([int]$response.StatusCode -eq 200)
+    } catch { return $false }
+    finally { if ($response) { $response.Close() } }
+}
 
-    # 项目改名前（ClaudeBox）的旧容器属于 compose 项目 claudebox：先移除，否则会抢同一个端口（数据卷保留）
-    $legacy = docker ps -aq --filter label=com.docker.compose.project=claudebox
-    if ($legacy) { docker compose -p claudebox down *> $null }
-
-    docker compose up -d
-    if ($LASTEXITCODE -ne 0) { Fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
-
-    $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
-    $url = "http://127.0.0.1:$port"
-    Write-Host "等待桌面就绪..."
-    $t0 = Get-Date; $told = $false
-    while (((Get-Date) - $t0).TotalMinutes -lt 5) {
-        try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; break } catch { Start-Sleep -Seconds 2 }
-        if (-not $told -and ((Get-Date) - $t0).TotalSeconds -gt 30) {
-            Write-Host "（新数据卷第一次启动时，要在桌面里装好 Claude Code，网络慢时需要几分钟）" -ForegroundColor DarkGray
-            $told = $true
+# The default proxy is only chosen for a new deployment. Existing proxy files
+# and build arguments may deliberately use different routes.
+function Test-GcProxy([string]$Server,[int]$Port) {
+    $address = $Server
+    if ($address -eq 'host.docker.internal') { $address = '127.0.0.1' }
+    if ($address -eq '127.0.0.1' -and -not (Test-PortLocal $Port)) { return $false }
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if (-not (Test-Path -LiteralPath $curl -PathType Leaf)) { Fail '找不到系统 curl.exe，请在 Windows 中安装或恢复 curl 后重试。' }
+    foreach ($scheme in 'socks5h','http') {
+        $code = & $curl -q -4 -s -o NUL --noproxy localhost --connect-timeout 5 -m 12 -w '%{http_code}' --proxy "${scheme}://${address}:$Port" 'https://github.com/' 2>$null
+        if ($LASTEXITCODE -ne 0 -or $code -notmatch '^[23][0-9][0-9]$') {
+            Write-Host "端口 $Port 的 $scheme 测试未通过，请检查混合端口及 GitHub 连接。" -ForegroundColor Yellow
+            return $false
         }
     }
-    Ensure-Hostrun $false
+    return $true
+}
+
+function Select-GcProxy {
+    $raw = '7890'
+    while ($true) {
+        $answer = $raw.Trim() -replace '^(http|socks5h?)://','' -replace '/+$',''
+        if (-not $answer) { $answer = '7890' }
+        if ($answer -match '^(?:([A-Za-z0-9.-]+):)?([0-9]{1,5})$') {
+            $server = $Matches[1]
+            $port = [int]$Matches[2]
+            if (-not $server -or $server -in 'localhost','127.0.0.1') { $server = 'host.docker.internal' }
+            if ($port -ge 1 -and $port -le 65535) {
+                Write-Host "检测混合代理端口 $port 的 HTTP 和 SOCKS5 连接…"
+                if (Test-GcProxy $server $port) { return @{ Server=$server; Port=$port } }
+            }
+        }
+        Write-Host '请启动本机 Clash Verge，确认 HTTP 和 SOCKS5 共用一个端口。无需粘贴订阅或密码。'
+        $raw = Read-Host '回车重试 7890，或输入其他混合端口、局域网 IP:端口，Q 退出'
+        if ($null -eq $raw -or $raw.Trim() -eq 'q') { Fail '未选择可用代理，未启动新容器。' }
+    }
+}
+
+function Initialize-GcConfig {
+    Write-Host '[2/5] 检查项目、数据目录和网络配置…' -ForegroundColor Cyan
+    foreach ($required in 'compose.yaml','desktop/Dockerfile','desktop/root/usr/local/bin/box-install-t3-code','proxy/resolv.conf') {
+        if (-not (Test-Path -LiteralPath (Join-Path $Root $required) -PathType Leaf)) { Fail "缺少 $required。请将压缩包完整解压后启动。" }
+    }
+    $fresh = -not (Test-Path -LiteralPath $EnvFile -PathType Leaf)
+    if ($fresh -and $existing.Count) { Fail '检测到原有容器但 .env 缺失。请先恢复原配置，未创建新项目。' }
+    if ($fresh -and -not (Test-Path -LiteralPath $Example -PathType Leaf)) { Fail '缺少 .env.example，请完整解压项目。' }
+    $selected = $null
+    $custom = $null
+    if (-not $fresh) { $custom = Get-EnvValue 'SINGBOX_CONFIG' }
+    if ($custom) {
+        if (-not (Test-Path -LiteralPath $custom -PathType Leaf)) { Fail 'SINGBOX_CONFIG 指定的网关文件找不到，已保留原设置。' }
+    } elseif (-not (Test-Path -LiteralPath $SingBox -PathType Leaf)) {
+        if ($existing.Count) { Fail '原有代理文件缺失，请恢复该文件后重试。不会重置代理。' }
+        if (-not (Test-Path -LiteralPath $SingBoxExample -PathType Leaf)) { Fail '代理模板不完整。' }
+        $selected = Select-GcProxy
+    }
+    if ($fresh) {
+        & docker volume inspect desktop_config *> $null
+        if ($LASTEXITCODE -eq 0) {
+            $reuse = Read-Host '检测到已有 desktop_config 数据卷，可能包含登录信息。确认是你要沿用的数据卷？[y/N]'
+            if ($reuse -notmatch '^(y|yes)$') { Fail '未使用现有卷。请确认原项目位置和数据卷名称。' }
+        }
+        $port = 3000
+        while ((Test-PortLocal $port) -and $port -lt 3010) { $port++ }
+        if (Test-PortLocal $port) { Fail '3000 至 3010 端口均已占用，请先释放一个端口。' }
+        if ($port -ne 3000) { Write-Host "3000 已占用，本机新桌面将使用 $port。" }
+        $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
+        $scale = if ($dpi -ge 192) { '2' } else { '1' }
+        $text = [IO.File]::ReadAllText($Example).Replace("`r`n","`n")
+        $text = $text.Replace('BOX_SCALE=2',"BOX_SCALE=$scale").Replace('DESKTOP_PORT=3000',"DESKTOP_PORT=$port")
+        $text = $text.Replace('#DATA_DIR=', 'DATA_DIR=')
+        if ($selected) { $text = $text.Replace('PROXY_URL=http://host.docker.internal:7890',"PROXY_URL=http://$($selected.Server):$($selected.Port)") }
+        [IO.File]::WriteAllText($EnvFile,$text,[Text.UTF8Encoding]::new($false))
+    }
+    if ($selected) {
+        New-GcProxyConfig $SingBox $selected.Server $selected.Port
+        Write-Host "已配置新项目代理端口 $($selected.Port)。"
+    }
+    Normalize-GcDns (Join-Path $Root 'proxy/resolv.conf')
+    $data = Get-EnvValue 'DATA_DIR'
+    if ($data -and $Action -ne 'config' -and -not (Test-Path -LiteralPath $data -PathType Container)) {
+        Fail '原有 DATA_DIR 目录不可用。请先连接原磁盘，避免切换到空白桌面。'
+    }
+}
+
+function Wait-GcDesktop([int]$Port,[bool]$OpenBrowser) {
+    $url = "http://127.0.0.1:$Port/"
+    Write-Host "[5/5] 等待桌面就绪  $url" -ForegroundColor Cyan
+    $live = Get-GcProject
+    if (-not $live.net -or -not $live.desktop) { Fail '未找到当前项目的桌面和网关。请检查 Docker Desktop。' }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $next = 15
+    $ready = $false
+    while ($clock.Elapsed.TotalSeconds -lt 300) {
+        $actual = Get-GcPublishedPort $live.net
+        if ($actual -and $actual -ne $Port) { Fail "运行中网关的端口与 .env 不符。请先核对 DESKTOP_PORT，当前端口为 $actual。" }
+        if ($actual -eq $Port -and (Test-GcRunning $live.net) -and (Test-GcRunning $live.desktop) -and (Test-GcHttp $url)) {
+            $ready = $true
+            break
+        }
+        if ($clock.Elapsed.TotalSeconds -ge $next) {
+            Write-Host "已等待 $next 秒，首次启动会初始化桌面，请保持窗口打开。"
+            $next += 15
+            foreach ($svc in 'net','desktop') {
+                $status = & docker inspect -f '{{.State.Status}}' $live[$svc] 2>$null
+                if ($status -in 'exited','dead','restarting') { Fail "$svc 容器状态异常（$status），请检查 Docker Desktop 的容器状态。" }
+            }
+        }
+        Start-Sleep -Seconds 2
+    }
+    if (-not $ready) { Fail '桌面在 5 分钟内没有响应。请检查 Docker 和网关日志，稍后可再次双击启动。' }
     if ($OpenBrowser) {
-        Open-Desktop $url
-        Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
+        Write-Host "桌面已就绪  $url" -ForegroundColor Green
         Update-DesktopShortcut $url
-        Start-Sleep -Seconds 5
+        try { Open-Desktop $url } catch { Write-Warning "自动打开失败，请在浏览器访问 $url" }
+    }
+    if (-not $script:WasRunning) {
+        & docker exec $live.desktop curl -q -4 -sS --noproxy '*' --max-time 10 -o /dev/null https://github.com/ *> $null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning '本地桌面已就绪，但容器访问 GitHub 未通过。请检查本机代理端口和容器 DNS。'
+            $script:NetworkWarning = $true
+        }
+    }
+    if ($Action -ne 'hostrun' -and (Get-EnvValue 'HOSTRUN_ENABLED') -eq '1' -and
+        ((Get-EnvValue 'SKILLS_DIR') -or (Get-EnvValue 'CODE_DIR'))) {
+        Ensure-Hostrun $false
     }
 }
 
-# 从 Windows 这一侧试一次代理：本机代理用 127.0.0.1，局域网代理用填写的地址
-function Test-Proxy([string]$ProxyHost, [int]$Port) {
-    $h = $ProxyHost
-    if ($h -eq 'host.docker.internal') { $h = '127.0.0.1' }
-    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-    if (Test-Path -LiteralPath $curl) {
-        $code = & $curl -s -o NUL -m 8 -w '%{http_code}' --socks5-hostname "${h}:$Port" 'https://www.gstatic.com/generate_204' 2>$null
-        return ($code -eq '204')
+function Start-Box([bool]$OpenBrowser = $true) {
+    $port = Get-GcDesktopPort
+    $script:WasRunning = (Test-GcRunning $existing.net) -and (Test-GcRunning $existing.desktop)
+    if ($Action -eq 'start' -and $existing.net -and $existing.desktop) {
+        Write-Host '[3/5] 复用原有桌面和配置，跳过构建。'
+        Write-Host '[4/5] 检查原有容器…'
+        foreach ($svc in 'net','desktop') {
+            if (-not (Test-GcRunning $existing[$svc])) {
+                & docker start $existing[$svc] *> $null
+                if ($LASTEXITCODE -ne 0) { Fail "无法启动 $svc 容器，请检查端口占用和 Docker Desktop。未重建容器。" }
+            }
+        }
+        Wait-GcDesktop $port $OpenBrowser
+        return
     }
-    $c = New-Object Net.Sockets.TcpClient
-    try { return ($c.ConnectAsync($h, $Port).Wait(3000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
+
+    if (-not (Test-GcRunning $existing.net) -and (Test-PortLocal $port)) {
+        Fail "本机端口 $port 已被占用，未改动现有端口设置。请先释放该端口。"
+    }
+    if ($Action -notin 'config','hostrun') { Setup-Dirs $false }
+    Ensure-Identity
+    & docker compose config --quiet
+    if ($LASTEXITCODE -ne 0) { Fail 'Compose 配置校验失败，请核对 .env、数据目录和自定义配置。' }
+    $img = Get-EnvValue 'DESKTOP_IMAGE'
+    if (-not $img) { $img = 'goldcage-desktop:latest' }
+    & docker image inspect $img *> $null
+    $missing = $LASTEXITCODE -ne 0
+    if ($missing -or $Action -eq 'rebuild' -or (-not $existing.desktop -and -not (Get-EnvValue 'DESKTOP_IMAGE'))) {
+        Write-Host '[3/5] 构建桌面，自动安装 Claude、Chrome 和 T3 Code 稳定版。首次会下载数 GB，请勿关闭窗口。' -ForegroundColor Cyan
+        $buildArgs = @('compose','--progress','plain','build','--build-arg',"T3_CODE_REFRESH=$([guid]::NewGuid().ToString())")
+        if ($Action -eq 'rebuild') {
+            & docker compose pull --ignore-buildable
+            if ($LASTEXITCODE -ne 0) { Fail '拉取网关镜像失败，原容器未切换。' }
+            $buildArgs += '--pull'
+        }
+        & docker @buildArgs desktop
+        if ($LASTEXITCODE -ne 0) { Fail '镜像构建失败。请检查上方报错和代理，修复后再次双击，Docker 可复用已完成的构建层。' }
+    } else { Write-Host '[3/5] 已有本地桌面镜像，跳过构建。' }
+    Write-Host '[4/5] 启动网关和桌面…' -ForegroundColor Cyan
+    $override = Join-Path $Root 'compose.override.yaml'
+    if (-not (Test-Path -LiteralPath $override) -and -not (Test-Path -LiteralPath (Join-Path $Root 'compose.override.yml'))) {
+        & docker run --rm --pull never --network none --read-only --cap-drop=ALL --entrypoint /usr/bin/test $img -d /sys/devices/virtual/dmi/id *> $null
+        if ($LASTEXITCODE -eq 0) { [IO.File]::Copy((Join-Path $Root 'compose.dmi.yaml'),$override,$false) }
+    }
+    & docker compose up -d --no-build
+    if ($LASTEXITCODE -ne 0) { Fail '启动失败。请检查 Docker 输出，保留当前目录和数据卷后重试。' }
+    Wait-GcDesktop $port $OpenBrowser
 }
 
-# 首次使用（例如刚克隆开源仓库）：从 .example 模板生成本机配置，并询问上游代理
 $Example = Join-Path $Root '.env.example'
-if (-not (Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath $Example)) {
-    Copy-Item -LiteralPath $Example -Destination $EnvFile
-    # 模板按 Mac Retina 屏默认 2 倍缩放；Windows 按系统显示缩放选：200% 及以上用 2，其余用 1
-    $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
-    if (-not $dpi) { $dpi = 96 }
-    if ($dpi -ge 192) { Set-EnvValue 'BOX_SCALE' '2' } else { Set-EnvValue 'BOX_SCALE' '1' }
-}
 $SingBox = Join-Path $Root 'proxy/sing-box.json'
 $SingBoxExample = Join-Path $Root 'proxy/sing-box.json.example'
-if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBoxExample)) {
-    Write-Host ""
-    Write-Host "【首次配置：上游代理】" -ForegroundColor Cyan
-    Write-Host "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
-    Write-Host "  代理软件装在这台电脑上：只填端口，例如 7890"
-    Write-Host "  代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（那台电脑的代理要开启「允许局域网连接」）"
-    while ($true) {
-        $raw = Read-Host "  请输入代理（直接回车默认 7890）"
-        if ($null -eq $raw) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
-        $ans = $raw.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
-        if ($ans -eq '') { $ans = '7890' }
-        if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
-        elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
-        else { Write-Host "  ✗ 格式不对：只填端口（7890），或者填 IP:端口（192.168.1.10:7890）" -ForegroundColor Yellow; continue }
-        if ($port -lt 1 -or $port -gt 65535) { Write-Host "  ✗ 端口要在 1 到 65535 之间" -ForegroundColor Yellow; continue }
-        # 容器里的 127.0.0.1 是容器自己，本机代理要经 host.docker.internal 访问
-        if ($proxyHost -in 'localhost', '127.0.0.1') { $proxyHost = 'host.docker.internal' }
-        Write-Host "  正在测试代理..." -NoNewline
-        if (Test-Proxy $proxyHost $port) { Write-Host " 可以连通" -ForegroundColor Green; break }
-        Write-Host " 连不通" -ForegroundColor Yellow
-        $yn = Read-Host "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址"
-        if ($null -eq $yn) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
-        if ($yn -match '^[yY]') { break }
-    }
-    $json = [IO.File]::ReadAllText($SingBoxExample)
-    $json = $json -replace '"server": "host\.docker\.internal"', ('"server": "' + $proxyHost + '"')
-    $json = $json -replace '"server_port": [0-9]+', ('"server_port": ' + $port)
-    [IO.File]::WriteAllText($SingBox, $json, (New-Object Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $EnvFile) { Set-EnvValue 'PROXY_URL' "http://${proxyHost}:$port" }
-    if ($proxyHost -eq 'host.docker.internal') { $shown = "本机端口 $port" } else { $shown = "${proxyHost}:$port" }
-    Write-Host "  已写入上游代理：$shown" -ForegroundColor Green
-}
-if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
-
-if ($Action -eq 'hostrun') {
+$lock = [Threading.Mutex]::new($false,'GoldCageUpgrade-default-local')
+$locked = $false
+try {
+    try { $locked = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (-not $locked) { Fail '已有启动或升级任务运行，请先等它完成。' }
+    Write-Host 'GoldCage  |  Windows' -ForegroundColor Cyan
     Ensure-Docker
-    if ((Get-EnvValue 'HOSTRUN_ENABLED') -eq '0' -or -not ((Get-EnvValue 'SKILLS_DIR') -or (Get-EnvValue 'CODE_DIR'))) {
-        Setup-HostrunDirs $true
-        if ((Get-EnvValue 'HOSTRUN_ENABLED') -eq '0') {
-            Write-Host "当前为纯隔离模式，未开启宿主机互通。" -ForegroundColor Yellow
-            Read-Host "按回车关闭" | Out-Null
-            exit 0
+    if (($env:COMPOSE_PROJECT_NAME -and $env:COMPOSE_PROJECT_NAME -ne 'goldcage') -or
+        $env:COMPOSE_FILE -or $env:COMPOSE_ENV_FILES -or $env:COMPOSE_DISABLE_ENV_FILE -in '1','true') {
+        Fail '检测到外部 Compose 项目或配置文件设置。请清除当前窗口的 COMPOSE_* 覆盖项后重试。'
+    }
+    $script:NetworkWarning = $false
+    $existing = Get-GcProject
+    Initialize-GcConfig
+    if ($Action -eq 'config') {
+        Setup-Dirs $true
+        Write-Host '更换用户数据目录不会搬迁旧数据，应用设置可能重建桌面。请先保存工作。'
+        if ((Read-Host '应用设置并重启桌面？[Y/n]') -match '^[nN]') { exit 0 }
+    }
+    if ($Action -eq 'hostrun') {
+        if ((Get-EnvValue 'HOSTRUN_ENABLED') -eq '0' -or -not ((Get-EnvValue 'SKILLS_DIR') -or (Get-EnvValue 'CODE_DIR'))) {
+            Setup-HostrunDirs $true
         }
-        Write-Host "正在重新挂载共享目录并启动容器..."
-        Ensure-Identity
-        docker compose up -d
-        if ($LASTEXITCODE -ne 0) { Fail "容器启动失败" }
-    } elseif (-not (docker compose ps -q desktop 2>$null)) {
+        if ((Get-EnvValue 'HOSTRUN_ENABLED') -eq '0') { Write-Host '未启用宿主机互通。'; exit 0 }
         Start-Box $false
+        Ensure-Hostrun $true
+        Read-Host '按回车关闭' | Out-Null
+    } else {
+        Start-Box $true
+        if ($script:NetworkWarning) { Read-Host '请确认网络提示，按回车关闭此窗口' | Out-Null }
     }
-    Ensure-Hostrun $true
-    Read-Host "按回车关闭" | Out-Null
-    exit 0
+} catch {
+    Write-Host "启动未完成。$($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+} finally {
+    if ($locked) { $lock.ReleaseMutex() }
+    $lock.Dispose()
 }
-
-# 容器常驻后台：已经在运行就直接检查一次 hostrun 并打开窗口，没运行才走完整的启动
-if ($Action -eq 'start') {
-    $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
-    $url = "http://127.0.0.1:$port"
-    $up = $false
-    try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; $up = $true } catch { }
-    if ($up) {
-        Write-Host "GoldCage 已在运行，正在打开桌面..."
-        Ensure-Hostrun $false
-        Open-Desktop $url
-        Update-DesktopShortcut $url
-        exit 0
-    }
-}
-if ($Action -eq 'rebuild') {
-    Ensure-Docker
-    Ensure-Identity
-    Write-Host "正在更新镜像：下载最新的基础镜像并重新构建，通常需要几分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
-    docker compose pull --ignore-buildable
-    docker compose build --pull --build-arg "T3_CODE_REFRESH=$([guid]::NewGuid().ToString())"
-    if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，原来的容器没有动。请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
-    Write-Host "镜像已更新，正在用新镜像重启（登录状态在数据卷里，不会丢）..." -ForegroundColor Green
-}
-if ($Action -eq 'config') {
-    Setup-Dirs $true
-    Write-Host ""
-    Write-Host "提示：如果改动了「用户数据目录（DATA_DIR）」，之前的登录状态不会自动搬过去；仅修改共享目录不影响登录状态。"
-    $yn = Read-Host "现在重启 GoldCage 让新配置生效？(Y/n)"
-    if ($yn -match '^[nN]') { exit 0 }
-    docker compose down *> $null
-}
-Start-Box $true
+exit 0

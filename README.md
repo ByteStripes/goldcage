@@ -5,7 +5,7 @@
 <h1 align="center">GoldCage · 金丝笼</h1>
 
 <p align="center">
-  <b>给 Claude 一只金丝笼。</b>在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome。<br>
+  <b>给 Claude 一只金丝笼。</b>在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code、T3 Code 和 Chrome。<br>
   全部流量经宿主机代理，代理一断就断网；每台安装身份随机；一台电脑可以多开。
 </p>
 
@@ -27,7 +27,7 @@
 
 <table>
 <tr>
-<td width="33%" valign="top"><b>开箱即用</b><br>Claude 桌面版、Claude Code、Chrome 和 Claude in Chrome 插件全部预装，桌面上一键升级。</td>
+<td width="33%" valign="top"><b>开箱即用</b><br>Claude 桌面版、Claude Code、T3 Code、Chrome 和 Claude in Chrome 插件全部预装，桌面上一键升级。</td>
 <td width="33%" valign="top"><b>只走代理</b><br>sing-box TUN 接管全部流量和 DNS，没有直连出口；代理断开就断网，不会退回直连暴露真实 IP。</td>
 <td width="33%" valign="top"><b>环境统一</b><br>洛杉矶时区、美区英文环境，Chrome 锁定英文；容器里看不到真机的 Wi‑Fi、蓝牙和硬件信息。</td>
 </tr>
@@ -103,6 +103,18 @@ goldcage/
 
 ## 快速部署
 
+### Windows 新设备双击启动
+
+1. [下载本仓库 ZIP](https://github.com/ByteStripes/goldcage/archive/refs/heads/main.zip)，**完整解压**到准备长期使用的本地目录，例如 `D:\docker\goldcage`。无需 Git、PowerShell 7 或旧电脑上的配置。
+2. 确认 Docker Desktop 使用 WSL 2 和 Linux 容器。首次使用请完成 Docker Desktop 的设置。若尚未安装，在提供 `winget` 的电脑上，启动器可在你确认后调用它安装 Docker Desktop。
+3. 启动新电脑上的 Clash Verge 等代理客户端，确认混合端口可用。双击项目根目录的 **`Start-GoldCage.cmd`**。首次会用 HTTP 和 SOCKS5 测试本机 `7890`，若测试失败可以输入其他混合端口。无需填写订阅或密码。
+4. **确认宿主机互通权限**。回车默认开启 hostrun，会共享工作目录，并可能请求管理员授权来启用 Windows OpenSSH 和防火墙规则。容器可用你的 Windows 账户执行命令。输入 `n` 可关闭此次安装的互通和目录共享。
+5. 首次构建会下载数 GB 并显示进度，自动安装 Claude、浏览器和 T3 Code 最新稳定版。看到桌面窗口即完成，可跳过下方手动部署步骤。新设备默认使用本机 Docker 数据卷 `desktop_config`，需要重新登录，不会从旧电脑同步文件或账号。
+
+**日常使用**  双击 Windows 桌面的 GoldCage 图标或原目录的 `Start-GoldCage.cmd`。已停止的网关和桌面会按顺序启动，正在运行的桌面会直接打开。首次默认使用 [本机 3000 端口](http://127.0.0.1:3000/)，若被占用则在 3001 至 3010 中选择空闲端口，实际地址以窗口为准。
+
+**遇到错误**  保留整个目录，按提示修复后再双击。构建可以复用已完成的镜像层。已有安装请从原目录启动，避免多份目录指向同一个 Docker 项目。若需要更改数据目录或互通设置，请运行 `windows\config.bat`。更改目录前先备份数据，脚本不会迁移旧文件。
+
 ### 1. 环境要求
 
 - **macOS**（Apple Silicon / Intel）或 **Windows 10/11 64 位（WSL 2，测试版）**。主要在 macOS（Apple 芯片）上开发与长期测试；**Windows 支持（含 Windows `hostrun` 宿主机互通）目前为测试版（Beta）**，基础桌面脚本在 Windows 11 + Docker Desktop 4.55（WSL 2）上验证过，遇到兼容性问题欢迎提 Issue 反馈。
@@ -112,7 +124,7 @@ goldcage/
 
 > **拉取镜像提示**：如果宿主机网络无法直连 `lscr.io` / `ghcr.io`，请在 **Docker Desktop → Settings → Resources → Proxies** 中填写本机代理地址后重启 Docker Desktop。
 
-### 2. 配置代理（必做）
+### 2. 手动部署时配置代理
 
 复制模板文件并填入你宿主机代理的端口。这个端口需要**同时支持 SOCKS5 和 HTTP**（即"混合端口"，Clash / Mihomo、Karing、v2rayN 等软件的默认端口就是）：运行时容器的全部流量经 SOCKS5 走代理，构建镜像时的下载经 HTTP 走代理。建议在代理软件中使用全局模式，避免国内域名被分流直连。如果你的软件把两种协议分在两个端口，下面第 1 步填 SOCKS5 端口，第 2 步填 HTTP 端口。原因和其他代理情况见 [docs/architecture.md](docs/architecture.md) 的"代理协议"一节。
 
@@ -154,11 +166,9 @@ cp proxy/sing-box.json.example proxy/sing-box.json
 > **macOS 快捷方式（推荐）**：首次直接双击 `mac/start.command` 时，脚本会自动生成 `.env` 和 `proxy/sing-box.json`、询问并实测代理端口、默认开启宿主机共享目录（`~/.agents/skills`、桌面、下载、`~/code`），并**自动将容器 SSH 公钥写入本机 `~/.ssh/authorized_keys`、一键打通 `hostrun`**（若系统尚未开启「远程登录」，会自动弹出系统设置共享面板并在你打开开关后 1 秒内自动接通）。
 > 若 macOS 15+ 提示无法打开下载的脚本，可在项目目录执行一次：`xattr -dr com.apple.quarantine .`
 >
-> **Windows 快捷方式（测试版）**：首次双击 `windows\start.bat` 时，脚本同样自动生成配置、实测代理、按系统缩放设置 `BOX_SCALE`、默认配置宿主机共享目录（优先 `D:/code` 等非系统盘），并通过一次管理员授权**自动安装启动 Windows 自带 OpenSSH Server、放行本机 22 端口防火墙、自动配置 `administrators_authorized_keys` 严格 ACL 权限、一键打通 `hostrun`**。启动完成后自动用 Chrome（没有时用 Edge）的独立应用窗口打开桌面并最大化。代理软件请用全局模式：规则模式下国内网站会直连，暴露真实 IP，双击 `windows\check.bat` 可以看到两个出口是否一致。
->
-> **桌面图标**：第一次启动成功后，脚本会在桌面放一个「GoldCage 金丝笼」图标（Mac 上是一个小程序，Windows 上是浏览器快捷方式）。双击它直接用 Chrome（Windows 上没有 Chrome 时用 Edge）的独立窗口打开 `http://127.0.0.1:3000`，不经过脚本。容器常驻后台，所以请把 Docker Desktop 设成开机自启（Settings → General → Start Docker Desktop when you sign in）。端口或项目位置变了，下次启动会自动更新图标；把图标删掉后，脚本不会再放回来；作者自用时不放图标。
+> **Windows** 可直接用根目录的 `Start-GoldCage.cmd` 或 `windows\start.bat`。两者都使用上面的双击启动流程。Windows 桌面快捷方式会调用启动器，macOS 桌面图标直接打开浏览器窗口。手动删除图标后，启动器会保留这一选择。
 
-### 3. 构建并启动
+### 3. 手动构建并启动
 
 手动部署时，先在 `.env` 里给 `BOX_HOSTNAME` 填一个像真实电脑的名字（例如 `maya-desktop`，不要用别人也会用的固定值）。双击 `mac/start.command` 会自动生成。
 
@@ -188,7 +198,7 @@ http://127.0.0.1:3000
 
 | 操作 | 桌面内操作 | Mac 脚本 | Windows 脚本（测试版） | 命令行 |
 |---|---|---|---|---|
-| 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `windows\start.bat`，之后也可以双击桌面图标 | `docker compose up -d` |
+| 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `Start-GoldCage.cmd`，之后也可以双击桌面图标 | `docker compose up -d` |
 | 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
 | **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
 | **打通 / 刷新宿主机 SSH 互通（`hostrun`）** | 终端运行 `box-hostrun-setup` | 双击 `mac/hostrun.command` | 双击 `windows\hostrun.bat` | `docker compose exec -u abc desktop box-hostrun-setup` |
@@ -250,7 +260,7 @@ GoldCage 内置并深度集成了 `claude-vm-hostrun`（跨机 SSH 算力、工�
 
 ### 2. 开箱自动打通机制（macOS 与 Windows 方案对比）
 
-首次双击 `mac/start.command` 或 `windows\start.bat` 时，宿主机脚本会自动生成容器专用 Ed25519 密钥、写入宿主机授权并运行 `box-hostrun-setup` 完成端到端自检，**全程无需手动复制粘贴 SSH 公钥**。
+首次通过启动器启用互通后，宿主机脚本会自动生成容器专用 Ed25519 密钥、写入宿主机授权并运行 `box-hostrun-setup` 完成端到端自检，**全程无需手动复制粘贴 SSH 公钥**。
 
 | 环节 | macOS 宿主机方案 | Windows 10/11 宿主机方案（测试版） |
 |---|---|---|
