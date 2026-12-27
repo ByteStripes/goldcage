@@ -109,6 +109,48 @@ goldcage/
 
 ## 快速部署
 
+### 0. 让你的本地 AI 一键全自动部署（推荐，免手动配置）
+
+如果你本机已经装有支持执行终端命令的 AI 编程助手（如 **Claude Code、Codex、Cursor、Windsurf、Antigravity、OpenClaw** 等），**无需自己手动改配置或敲命令**，直接把下面这句话复制发给你的 AI 即可全自动完成部署与验收：
+
+```text
+请阅读 https://github.com/jidouqie/goldcage 的 README（重点阅读「给 AI Agent 的全自动部署指令」一节），在我的电脑上全自动完成 GoldCage 克隆、本机代理端口探测、配置生成、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。
+```
+
+<details>
+<summary><b>🤖 给 AI Agent 的全自动部署指令（Agent Automated Deployment SOP — AI 阅读后请直接按此执行，减少打扰用户）</b></summary>
+
+当你（AI Agent）收到用户部署 GoldCage 的请求时，请**不要**直接交互式调用会等待键盘输入的 `start.command` / `start.bat`，而是按以下非交互确定性步骤直接替用户完成全套部署：
+
+1. **前置检查（Docker 与克隆仓库）**：
+   - 检查 `docker info`（若未启动，macOS 执行 `open -a Docker`，Windows 启动 `Docker Desktop.exe`，轮询等待就绪）。
+   - 若当前不在 `goldcage` 仓库目录内，将其克隆到用户常用代码目录（如 `~/code/goldcage` 或 `D:/code/goldcage`）：
+     `git clone https://github.com/jidouqie/goldcage.git && cd goldcage`
+2. **自动探测宿主机混合代理端口与出口地区**：
+   - 依次探测本机常见代理软件端口（如 `7890`、`7897`、`10808`、`10809`、`7891`、`20170`、`3066` 等，或检查宿主机系统代理设置 `scutil --proxy` / Windows 注册表 `Internet Settings\ProxyServer`），用 `curl -fsSL -m 6 --socks5-hostname 127.0.0.1:<PORT> https://ipinfo.io/json` 验证连通性并读取返回的 `ip`、`country`、`timezone`。
+   - **合规校验**：若 `country` 属于 Claude 官方不支持地区（`CN`、`HK`、`MO`、`RU`、`BY`、`IR`、`KP`、`CU`、`SY`、`VE`、`MM`、`AF` 等），**暂停部署并提醒用户**先在代理软件中切换到美国、新加坡、英国、日本、欧盟等受支持节点并开启全局模式；只有在找不到任何可用代理端口时才向用户询问代理端口。
+3. **非交互生成 `proxy/sing-box.json` 与 `.env`**：
+   - 由 `proxy/sing-box.json.example` 生成 `proxy/sing-box.json`，将 `outbounds[0].server_port` 替换为探测通过的 `<PORT>`。
+   - 由 `.env.example` 生成 `.env`（`chmod 600 .env`），填入：
+     - `PROXY_URL=http://host.docker.internal:<PORT>`
+     - `BOX_HOSTNAME=<随机真实电脑名，如 maya-desktop / ethan-workstation，勿用固定默认值>`
+     - `DATA_VOLUME=desktop_config`（并执行 `docker volume create desktop_config`）
+     - `BOX_COUNTRY=<探测到的2字母国家代码>`、`BOX_TZ=<探测到的IANA时区>`、`BOX_LANG=<对应纯英文UTF-8 locale：US/CA/PH 用 en_US.UTF-8 或 en_CA.UTF-8；SG 用 en_SG.UTF-8；GB/AT/欧洲等用 en_GB.UTF-8；AU 用 en_AU.UTF-8>`、`BOX_LOCKED_IP=<探测到的出口IP>`
+     - `BOX_SCALE=2`（Mac Retina 或 Windows 开启 125%+ 缩放 / 2K·4K 屏均设为 `2`；仅原生 100% 缩放的 1080p 屏设为 `1`）
+     - 默认开启宿主机互通 `HOSTRUN_ENABLED=1`，并按宿主机真实路径填入 `SKILLS_DIR`（`~/.agents/skills`，先创建该目录）、`DESKTOP_DIR`、`DOWNLOADS_DIR`、`CODE_DIR`（Windows 路径统一用正斜杠如 `D:/code`）。
+4. **构建并启动双容器**：
+   - 检测 DMI：若 `docker run --rm --entrypoint test debian:trixie-slim -d /sys/devices/virtual/dmi/id`（或构建完用桌面镜像检测）为真，复制 `cp compose.dmi.yaml compose.override.yaml`。
+   - 执行 `docker compose build`（约需数分钟）并执行 `docker compose up -d`，轮询 `http://127.0.0.1:3000` 直至返回 HTTP 200。
+5. **自动打通宿主机免密 SSH（`hostrun`）**：
+   - 执行 `docker compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --print-pubkey` 获取容器公钥：
+     - **macOS**：检查本机 `127.0.0.1:22`（未开时提示用户打开「系统设置 → 通用 → 共享 → 远程登录」），将公钥幂等追加到 `~/.ssh/authorized_keys`（`chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys`），然后执行 `docker compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --host-user "$(id -un)" --vm-name default --keychain on --map "/skills=$SKILLS_DIR" --map "/workspace/code=$CODE_DIR" ...`。
+     - **Windows**：若 22 端口未通或管理员公钥未授权，提示或协助运行一次 `windows\hostrun.bat` 完成 UAC 提权开启 `OpenSSH.Server` 与 `C:\ProgramData\ssh\administrators_authorized_keys` 严格 ACL 授权。
+6. **自检与交付**：
+   - 执行 `docker compose exec -T -u root desktop /usr/local/bin/box-check` 核验出口 IP、时区一致性、身份随机化与权限隔离；
+   - 告诉用户：图形桌面可通过 Chrome / Edge 打开 `http://127.0.0.1:3000`，纯终端 CLI 也可直接运行 `mac/claude.command`（或 `windows\claude.bat`）。
+
+</details>
+
 ### 1. 环境要求
 
 - **macOS**（Apple Silicon / Intel）或 **Windows 10/11 64 位（WSL 2，测试版）**。主要在 macOS（Apple 芯片）上开发与长期测试；**Windows 支持（含 Windows `hostrun` 宿主机互通）目前为测试版（Beta）**，基础桌面脚本在 Windows 11 + Docker Desktop 4.55（WSL 2）上验证过，遇到兼容性问题欢迎提 Issue 反馈。
@@ -389,9 +431,9 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
   - Docker Desktop 与容器 `MEM_LIMIT` 均为**按需动态分配**（启动时仅占几十 MB～1-2 GB，不会直接吃满）。建议 Docker Desktop 虚拟机内存设 **8 GB**、`.env` 里 `MEM_LIMIT=6g`（留 2 GB 余量防虚拟机 OOM）；彻底退出 Docker Desktop 后内存会 100% 归还宿主机。
 - **macOS `Cmd+W` 快捷键说明**：
   - macOS 原生菜单栏会优先拦截普通浏览器的 `Cmd+W`。建议把 `http://127.0.0.1:3000` 装成独立 App：Chrome 菜单 →「投射、保存和分享」→「将页面作为应用安装…」，在弹出的对话框里可以把名字改成 **`GoldCage`**。应用默认名字取自 `.env` 的 `UI_TITLE`（默认 `Desktop`：这个值在容器里也读得到，所以默认不用项目名；不在乎的话可以直接设成 `UI_TITLE=GoldCage`）。然后在 **系统设置 → 键盘 → 键盘快捷键 → App 快捷键** 中，单独给这个 App 把 `关闭窗口`（英文 `Close Window`）改绑为其他组合键（如 `⌃⌥⌘W`）；或在窗口模式下直接使用 **`Ctrl+W`**。
-- **画面清晰度与流畅度调节**：
-  - 若在 2K / 4K 高分屏上觉得字体不够锐利（如早期旧版 `.env` 被设成了 `BOX_SCALE=1`），将 `.env` 中 `BOX_SCALE=2` 后重启容器即可启用 2x HiDPI 渲染；反之老旧低配电脑在 4K 屏上若觉得吃力，可改为 `BOX_SCALE=1`，并确保 Docker Desktop 分配了 **6 核+ CPU / 8 GB+ 内存**。
-  - 默认 `BOX_FULLCOLOR=false` 让动态画面走宿主机浏览器 GPU 硬解（静止后自动补发 `CRF 12` 高清帧）；M 系列高配 Mac 若偏好滚动过程全程 4:4:4 色度，可在 `.env` 设 `BOX_FULLCOLOR=true` 或在左侧边栏视频设置中实时开启。
+- **画面清晰度与流畅度调节（含 Windows 10/11 分数缩放发糊排查）**：
+  - Windows 10（如 22H2）/ 11 笔记本与显示器常开启 **125% / 150% / 175%** 分数缩放。新版脚本已通过 `gdi32` 真实物理像素检测为所有 125%+ 缩放及 2K/4K 屏幕默认启用 `BOX_SCALE=2`（2x HiDPI 渲染 + 浏览器平滑超采样，彻底规避旧版误判为 `1x` 后放大拉伸发糊，以及最近邻采样导致的笔画锯齿）；若你使用的是早期生成的 `.env` 且里面仍是 `BOX_SCALE=1`，改成 `BOX_SCALE=2` 后重启容器（`docker compose up -d`）并强刷浏览器（`Ctrl+F5`）即可立刻变清晰。反之老旧低配电脑在 4K 屏上若觉得吃力，可改为 `BOX_SCALE=1`，并确保 Docker Desktop 分配了 **6 核+ CPU / 8 GB+ 内存**。
+  - 默认 `BOX_FULLCOLOR=false` + `CRF 18` 让动态画面走宿主机浏览器 GPU 硬解（静止瞬间自动补发 `CRF 10` 极清静止帧）；高配机器若偏好滚动过程全程 4:4:4 色度，可在 `.env` 设 `BOX_FULLCOLOR=true` 或在左侧边栏视频设置中实时开启。若曾手动改过网页侧边栏分辨率导致异常，可在侧边栏「屏幕设置」点击「重置为窗口大小」。
 - **多块显示器**：浏览器窗口在 Retina 屏和普通屏之间拖动时，桌面的分辨率和界面大小保持不变。网页客户端把像素密度固定为 `BOX_SCALE`，普通屏上的画面是按 2 倍分辨率渲染后缩小显示，更清晰。
 - **时区、地区永久锁定与出口 IP 变动拦截**：
   - 首次构建/启动（或 `mac/new-instance.command` 新建多开实例）时，自动经代理探测出口 IP 的实际位置并同步全套时区与地区（如美国 → `America/Los_Angeles` + `en_US.UTF-8`；新加坡 → `Asia/Singapore` + `en_SG.UTF-8`；英国 → `Europe/London` + `en_GB.UTF-8`；奥地利等欧洲国家 → `Europe/Vienna` + `en_GB.UTF-8`），**界面与 Chrome 策略始终保持纯英文**。

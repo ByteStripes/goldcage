@@ -76,8 +76,8 @@ services:
       # - 无缝双向剪贴板（含文字与截图图片）+ Mac Control+左键映射为右键
       SELKIES_USE_BROWSER_CURSORS: "true"
       SELKIES_ENCODER: "h264enc,jpeg"
-      SELKIES_VIDEO_CRF: "${BOX_VIDEO_CRF:-22},5-50"
-      SELKIES_VIDEO_PAINTOVER_CRF: "12,5-50"
+      SELKIES_VIDEO_CRF: "${BOX_VIDEO_CRF:-18},5-50"
+      SELKIES_VIDEO_PAINTOVER_CRF: "10,5-50"
       SELKIES_USE_PAINT_OVER_QUALITY: "true"
       SELKIES_VIDEO_FULLCOLOR: "${BOX_FULLCOLOR:-false}"
       SELKIES_JPEG_QUALITY: "90,1-100"

@@ -694,28 +694,45 @@ function Ensure-Docker {
     Fail "Docker 没有启动成功，请手动打开 Docker Desktop 后重试"
 }
 
-# 读取 Windows 真实屏幕物理分辨率与系统 DPI（规避新版 Win10/11 单屏缩放不更新注册表 AppliedDPI 导致误判为 1x 发糊的问题）：
-# 150% 及以上缩放（DPI >= 144），或 2K/4K 高分屏（物理宽度 >= 2560）配 125%+ 缩放（DPI >= 120）均默认用 2x HiDPI 锐利渲染
+# 读取 Windows 真实屏幕物理分辨率与缩放比（通过 gdi32 GetDeviceCaps DESKTOPHORZRES / HORZRES 读取，
+# 彻底规避 Win10 22H2 / Win11 下 PowerShell 控制台进程已被系统初始化为 DPI-Unaware 导致 SetProcessDPIAware / GetDpiForSystem 仍返回 96、
+# 以及单屏缩放不写注册表 AppliedDPI 导致误判为 BOX_SCALE=1 发糊的问题）：
+# 只要开启了 125% 及以上缩放（scale >= 1.15），或物理宽度 >= 2560（2K/4K 屏），一律默认使用 2x HiDPI 锐利渲染（配合浏览器平滑超采样）；
+# 仅原生 100% 缩放的 1080p 及以下屏幕使用 1x（1:1 物理像素对齐）。
 function Get-RecommendedBoxScale {
     try {
         if (-not ('GcDpi' -as [type])) {
             Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
 public static class GcDpi {
+    [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")]  public static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
-    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
 }
 "@
         }
+        $hdc = [GcDpi]::GetDC([IntPtr]::Zero)
+        if ($hdc -ne [IntPtr]::Zero) {
+            try {
+                $logW  = [GcDpi]::GetDeviceCaps($hdc, 8)    # HORZRES（逻辑宽度，如 1080p@125% 为 1536）
+                $physW = [GcDpi]::GetDeviceCaps($hdc, 118)  # DESKTOPHORZRES（真实物理像素宽度，不受进程 DPI 虚拟化影响）
+                $logDpi = [GcDpi]::GetDeviceCaps($hdc, 88)  # LOGPIXELSX
+                if ($physW -ge 2560) { return '2' }
+                if ($logW -gt 0 -and $physW -gt 0 -and (($physW / [double]$logW) -ge 1.15)) { return '2' }
+                if ($logDpi -ge 115) { return '2' }
+            } finally {
+                [void][GcDpi]::ReleaseDC([IntPtr]::Zero, $hdc)
+            }
+        }
         [void][GcDpi]::SetProcessDPIAware()
         $dpi = [int][GcDpi]::GetDpiForSystem()
-        $w   = [GcDpi]::GetSystemMetrics(0)
-        if ($dpi -ge 144 -or ($w -ge 2560 -and $dpi -ge 120)) { return '2' }
+        if ($dpi -ge 115) { return '2' }
         return '1'
     } catch {
         $regDpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
-        if ($regDpi -and $regDpi -ge 144) { return '2' }
+        if ($regDpi -and $regDpi -ge 115) { return '2' }
         return '1'
     }
 }
@@ -748,6 +765,9 @@ function Start-Box([bool]$OpenBrowser = $true) {
 
     Ensure-Docker
     Ensure-Identity
+    if ((Get-EnvValue 'BOX_SCALE') -eq '1' -and (Get-RecommendedBoxScale) -eq '2') {
+        Write-Host "  💡 检测到当前 Windows 屏幕开启了高分屏/分数缩放（125%+），若觉得桌面字体发糊，可将 .env 中 BOX_SCALE=1 改为 BOX_SCALE=2 后重启容器。" -ForegroundColor Cyan
+    }
     Test-AndLockRegionIp
     # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 windows\rebuild.bat）；只有第一次没有镜像时才构建
     $img = Get-EnvValue 'DESKTOP_IMAGE'; if (-not $img) { $img = 'goldcage-desktop:latest' }
@@ -989,6 +1009,9 @@ if ($Action -eq 'start') {
 if ($Action -eq 'rebuild') {
     Ensure-Docker
     Ensure-Identity
+    if ((Get-EnvValue 'BOX_SCALE') -eq '1' -and (Get-RecommendedBoxScale) -eq '2') {
+        Write-Host "  💡 检测到当前 Windows 屏幕开启了高分屏/分数缩放（125%+），若觉得桌面字体发糊，可将 .env 中 BOX_SCALE=1 改为 BOX_SCALE=2 后重启容器。" -ForegroundColor Cyan
+    }
     Test-AndLockRegionIp
     Write-Host "正在更新镜像：下载最新的基础镜像并重新构建，通常需要几分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
     Invoke-Compose pull --ignore-buildable

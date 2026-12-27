@@ -231,6 +231,7 @@ footer h3{font-size:16px;margin-bottom:6px}
  <div class="wrap">
   <h2>快速开始</h2>
   <p class="lead">需要 Docker Desktop（建议给它 8 GB 内存）、一个提供 SOCKS5 端口的本机代理软件，以及 Chrome 或 Edge 浏览器。</p>
+  <div class="code" style="margin:0 0 24px"><pre><code>请阅读 https://github.com/jidouqie/goldcage 的 README（重点阅读「给 AI Agent 的全自动部署指令」一节），在我的电脑上全自动完成 GoldCage 克隆、本机代理端口探测、配置生成、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。</code></pre><button type="button">复制给 AI 自动部署</button></div>
   <ol class="steps" id="steps"></ol>
   <p class="mac"><b>双击脚本更省事（Mac &amp; Windows 测试版）：</b>macOS 双击 <code>mac/start.command</code>，Windows（测试版）双击 <code>windows\start.bat</code>。第一次运行时会自动生成配置、实测代理端口、映射共享目录并自动打通宿主机 SSH（<code>hostrun</code>），随后构建、启动并打开独立桌面窗口。日常维护用 <code>stop</code>、<code>hostrun</code>、<code>update</code>、<code>check</code>、<code>config</code>、<code>rebuild</code> 即可。</p>
  </div>
@@ -306,7 +307,8 @@ document.getElementById("lim").innerHTML=lim.map(([t,d])=>`<div><h3>${esc(t)}</h
 document.addEventListener("click",e=>{
  const b=e.target.closest(".code button");if(!b)return;
  const txt=b.parentElement.querySelector("code").textContent;
- const done=()=>{b.textContent="已复制";setTimeout(()=>b.textContent="复制",1500)};
+ const orig=b.textContent;
+ const done=()=>{b.textContent="已复制";setTimeout(()=>b.textContent=orig,1500)};
  if(navigator.clipboard)navigator.clipboard.writeText(txt).then(done,()=>{b.textContent="复制失败"});
 });
 }
