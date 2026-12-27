@@ -18,10 +18,16 @@ done
 export HOME=/config
 export USER=abc
 export LOGNAME=abc
-export LANG=en_US.UTF-8
-export LC_ALL=en_US.UTF-8
-export LANGUAGE=en_US:en
-export TZ=America/Los_Angeles
+LANG="en_US.UTF-8"
+LC_ALL="en_US.UTF-8"
+LANGUAGE="en_US:en"
+# shellcheck disable=SC1091
+[ -r /etc/default/locale ] && . /etc/default/locale
+TZ="$(cat /etc/timezone 2>/dev/null || true)"
+export LANG="${LANG:-en_US.UTF-8}"
+export LC_ALL="${LC_ALL:-$LANG}"
+export LANGUAGE="${LANGUAGE:-en_US:en}"
+export TZ="${TZ:-America/Los_Angeles}"
 export TERM="${TERM:-xterm-256color}"
 
 clean=""

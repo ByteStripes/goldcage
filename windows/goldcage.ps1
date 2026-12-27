@@ -189,6 +189,184 @@ function Setup-Dirs([bool]$Force) {
     Setup-HostrunDirs $Force
 }
 
+function Get-EnglishLangForRegion([string]$Country, [string]$Tz) {
+    $cc = if ($Country) { $Country.Trim().ToUpperInvariant() } else { '' }
+    if ($cc -eq 'UK') { $cc = 'GB' }
+    if ($cc -in @('US','GB','SG','AU','CA','HK','IE','NZ','PH','ZA','DK','BW','SC','ZW')) {
+        return "en_${cc}.UTF-8"
+    }
+    if ($Tz -match '^(Europe|Africa|Indian|Australia)/') { return 'en_GB.UTF-8' }
+    if ($cc -in @('AT','DE','FR','NL','CH','BE','LU','SE','NO','FI','IT','ES','PT','PL','CZ','HU','RO','GR','IN','MY','TH','ID','VN','AE','IL','TR')) {
+        return 'en_GB.UTF-8'
+    }
+    return 'en_US.UTF-8'
+}
+
+function Test-ClaudeUnsupportedCountry([string]$Country) {
+    if (-not $Country) { return $false }
+    $cc = $Country.Trim().ToUpperInvariant()
+    return ($cc -in @('CN','HK','MO','RU','BY','IR','KP','CU','SY','VE','MM','AF','SD','SS','SO','LY','YE','ER','CF','CD','ML','NI'))
+}
+
+function Get-CountryCnName([string]$Country) {
+    $map = @{
+        'CN'='中国大陆'; 'HK'='中国香港'; 'MO'='中国澳门'; 'RU'='俄罗斯'; 'BY'='白俄罗斯';
+        'IR'='伊朗'; 'KP'='朝鲜'; 'CU'='古巴'; 'SY'='叙利亚'; 'VE'='委内瑞拉'; 'MM'='缅甸'; 'AF'='阿富汗'
+    }
+    $cc = if ($Country) { $Country.Trim().ToUpperInvariant() } else { '' }
+    if ($map.ContainsKey($cc)) { return $map[$cc] }
+    return $cc
+}
+
+function Get-ConfiguredProxyAddr {
+    $sb = Join-Path $Root 'proxy/sing-box.json'
+    if (-not (Test-Path -LiteralPath $sb)) { return $null }
+    try {
+        $cfg = Get-Content -LiteralPath $sb -Raw -Encoding UTF8 | ConvertFrom-Json
+        $out = $cfg.outbounds | Select-Object -First 1
+        if (-not $out -or -not $out.server_port) { return $null }
+        $h = [string]$out.server
+        if (-not $h -or $h -eq 'host.docker.internal') { $h = '127.0.0.1' }
+        return "${h}:$($out.server_port)"
+    } catch { return $null }
+}
+
+function Stop-AndBlockStartup([string]$Message) {
+    try {
+        $cid = (Invoke-Compose ps -q desktop 2>$null)
+        if ($cid) {
+            Invoke-Compose stop desktop *> $null
+            Write-Host "  （已同步暂停后台桌面容器，防止后台请求经未确认的出口发出；数据完全保留）" -ForegroundColor Yellow
+        }
+    } catch { }
+    Fail $Message
+}
+
+# 出口 IP 安全守卫与初始地区永久锁定：
+# 1) 首次构建/初始化时按代理出口 IP 自动对齐时区与地区（语言保持纯英文），并永久锁定不再变动；
+# 2) 若出口 IP 属于 Claude 官方不支持地区（CN/HK/MO/RU 等），立即警告并阻断；
+# 3) 后续每次启动/打开时，若检测到出口 IP 与上次锁定的 BOX_LOCKED_IP 不一致，先阻断启动并警告，用户确认接受风险后才打开（容器内部环境保持锁定不变）。
+function Test-AndLockRegionIp {
+    $curTz    = Get-EnvValue 'BOX_TZ'
+    $curCc    = Get-EnvValue 'BOX_COUNTRY'
+    $curLang  = Get-EnvValue 'BOX_LANG'
+    $lockedIp = Get-EnvValue 'BOX_LOCKED_IP'
+
+    $proxy = Get-ConfiguredProxyAddr
+    $curl  = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $ip = ''; $cc = ''; $tz = ''
+    if ($proxy -and (Test-Path -LiteralPath $curl)) {
+        try {
+            $raw = (& $curl -fsSL -m 6 --socks5-hostname $proxy 'https://ipinfo.io/json' 2>$null) -join "`n"
+            if ($raw) {
+                $obj = $raw | ConvertFrom-Json
+                if ($obj.ip -and $obj.country -and $obj.timezone) { $ip = [string]$obj.ip; $cc = [string]$obj.country; $tz = [string]$obj.timezone }
+            }
+        } catch { }
+        if (-not $ip -or -not $cc -or -not $tz) {
+            try {
+                $raw = (& $curl -fsSL -m 6 --socks5-hostname $proxy 'https://ipwho.is/' 2>$null) -join "`n"
+                if ($raw) {
+                    $obj = $raw | ConvertFrom-Json
+                    if ($obj.success -eq $true -and $obj.ip -and $obj.country_code -and $obj.timezone.id) {
+                        $ip = [string]$obj.ip; $cc = [string]$obj.country_code; $tz = [string]$obj.timezone.id
+                    }
+                }
+            } catch { }
+        }
+        if (-not $ip -or -not $cc -or -not $tz) {
+            try {
+                $raw = (& $curl -fsSL -m 6 --socks5-hostname $proxy 'https://get.geojs.io/v1/ip/geo.json' 2>$null) -join "`n"
+                if ($raw) {
+                    $obj = $raw | ConvertFrom-Json
+                    if ($obj.ip -and $obj.country_code -and $obj.timezone) {
+                        $ip = [string]$obj.ip; $cc = [string]$obj.country_code; $tz = [string]$obj.timezone
+                    }
+                }
+            } catch { }
+        }
+    }
+
+    if (-not $ip -or -not $cc -or -not $tz) {
+        Write-Host ""
+        Write-Host "  ⚠ 警告：未能通过代理探测到当前出口 IP（代理软件可能未启动、端口未通或节点超时）！" -ForegroundColor Yellow
+        $ans = Read-Host "  是否仍要强制继续启动？(y/N，直接回车取消并阻断)"
+        if ($ans -notmatch '^[yY]') {
+            Stop-AndBlockStartup "已阻断启动，请确认代理节点正常后再试"
+        }
+        return
+    }
+
+    $cc = $cc.Trim().ToUpperInvariant()
+    if ($cc -eq 'UK') { $cc = 'GB' }
+    $unsupported = Test-ClaudeUnsupportedCountry $cc
+
+    if ($unsupported) {
+        $cnName = Get-CountryCnName $cc
+        Write-Host ""
+        Write-Host "  🚨 严重警告：检测到当前代理出口 IP（$ip · $cc $cnName）属于 Claude 官方不受支持的地区！" -ForegroundColor Red
+        Write-Host "     （不支持地区含中国大陆 CN、香港 HK、澳门 MO、俄罗斯 RU 等，详见 anthropic.com/supported-countries）" -ForegroundColor Yellow
+        Write-Host "     使用该出口极易导致无法登录或触发账号风控封禁（常见原因：选了香港节点，或代理未开全局模式导致分流直连）。" -ForegroundColor Yellow
+        $ans = (Read-Host "  已阻断本次启动。如你明确知晓并接受风险仍要强制打开，请输入 yes（直接回车取消）").Trim()
+        if ($ans -ne 'yes') {
+            Stop-AndBlockStartup "已取消启动。请切换至美国、新加坡、英国、日本、欧盟等受支持地区节点并开启全局模式后重试"
+        }
+    }
+
+    # 情况 A：首次构建/初始化（环境尚未锁定）→ 按出口 IP 对齐时区与英文地区并永久锁定
+    if (-not $curTz -or $curTz -eq 'auto') {
+        $lang = Get-EnglishLangForRegion $cc $tz
+        Set-EnvValue 'BOX_COUNTRY' $cc
+        Set-EnvValue 'BOX_TZ' $tz
+        Set-EnvValue 'BOX_LANG' $lang
+        if (-not $unsupported) { Set-EnvValue 'BOX_LOCKED_IP' $ip }
+        Write-Host "  ✓ 已按代理出口 IP（$ip · $cc）构建并永久锁定环境：时区 $tz，地区/语言 $lang（纯英文，后续不再变动）" -ForegroundColor Green
+        return
+    }
+
+    # 情况 B：环境已构建锁定 → 绝不修改 BOX_TZ / BOX_COUNTRY / BOX_LANG
+    if (-not $curLang -or $curLang -eq 'auto') {
+        $curLang = Get-EnglishLangForRegion $curCc $curTz
+        Set-EnvValue 'BOX_LANG' $curLang
+    }
+    if (-not $curCc -or $curCc -eq 'auto') {
+        $curCc = if ($curLang -match '^en_([A-Z]{2})\.') { $Matches[1] } else { 'US' }
+        Set-EnvValue 'BOX_COUNTRY' $curCc
+    }
+
+    if (-not $lockedIp) {
+        if ($cc -ne $curCc) {
+            Write-Host ""
+            Write-Host "  ⚠ 警告：当前代理出口地区（$ip · $cc / $tz）与本实例锁定的环境（$curCc / $curTz）不一致！" -ForegroundColor Yellow
+            Write-Host "    （为保护账号指纹稳定，已构建好的容器内部环境 $curTz 不会被修改）" -ForegroundColor DarkGray
+            $ans = Read-Host "  是否接受此次出口风险并继续打开？(y/N，直接回车取消并阻断)"
+            if ($ans -notmatch '^[yY]') {
+                Stop-AndBlockStartup "已阻断启动。请切回 $curCc（$curTz）代理节点后再启动"
+            }
+        }
+        if (-not $unsupported) { Set-EnvValue 'BOX_LOCKED_IP' $ip }
+        Write-Host "  ✓ 代理出口校验通过并已锁定基准 IP：$ip（环境保持 $curCc / $curTz / $curLang 不变）" -ForegroundColor Green
+        return
+    }
+
+    if ($ip -ne $lockedIp) {
+        Write-Host ""
+        Write-Host "  ⚠ 警告：检测到代理出口 IP 已发生变化，已先阻断本次启动以保护账号安全！" -ForegroundColor Yellow
+        Write-Host "    · 原锁定出口 IP：$lockedIp（锁定环境：$curCc · $curTz · $curLang）" -ForegroundColor Cyan
+        Write-Host "    · 当前新出口 IP：$ip（当前位置：$cc · $tz）" -ForegroundColor Yellow
+        Write-Host "    （注：若确认继续，容器内部已构建好的地区与时区 $curTz 仍将保持锁定不变）" -ForegroundColor DarkGray
+        $ans = Read-Host "  是否接受本次 IP 变更风险并继续打开？(y/N，直接回车取消并阻断)"
+        if ($ans -notmatch '^[yY]') {
+            Stop-AndBlockStartup "已阻断启动。请切回原代理节点（$lockedIp）后再重新启动"
+        }
+        if (-not $unsupported) { Set-EnvValue 'BOX_LOCKED_IP' $ip }
+        Write-Host "  ✓ 已确认接受新出口 IP（$ip），容器环境保持 $curCc / $curTz / $curLang 不变" -ForegroundColor Green
+        return
+    }
+
+    Write-Host "  ✓ 代理出口 IP 校验一致：$ip（$curCc · $curTz）" -ForegroundColor Green
+}
+
 function Test-PortLocal([int]$Port) {
     $c = New-Object Net.Sockets.TcpClient
     try { return ($c.ConnectAsync('127.0.0.1', $Port).Wait(1200) -and $c.Connected) } catch { return $false } finally { $c.Close() }
@@ -459,26 +637,26 @@ function Open-Desktop([string]$url) {
 function Update-DesktopShortcut([string]$url) {
     try {
         if (Test-AuthorMode) { return }
-        $browser = Get-Browser
-        if (-not $browser) { return }
+        $startBat = Join-Path $Root 'windows\start.bat'
+        if (-not (Test-Path -LiteralPath $startBat)) { return }
         $desk = [Environment]::GetFolderPath('Desktop')
         if (-not $desk) { return }
         $lnk = Join-Path $desk 'GoldCage 金丝笼.lnk'
-        $arguments = "--app=$url --start-maximized"
         $icon = Join-Path $Root 'docs\assets\favicon.ico'
-        if (Test-Path -LiteralPath $icon) { $iconLoc = "$icon,0" } else { $iconLoc = "$browser,0" }
+        $browser = Get-Browser
+        if (Test-Path -LiteralPath $icon) { $iconLoc = "$icon,0" } elseif ($browser) { $iconLoc = "$browser,0" } else { $iconLoc = "$env:SystemRoot\System32\shell32.dll,14" }
         $ws = New-Object -ComObject WScript.Shell
         $isNew = -not (Test-Path -LiteralPath $lnk)
         if (-not $isNew) {
             $cur = $ws.CreateShortcut($lnk)
-            if ($cur.TargetPath -eq $browser -and $cur.Arguments -eq $arguments -and $cur.IconLocation -eq $iconLoc) { return }
+            if ($cur.TargetPath -eq $startBat -and $cur.IconLocation -eq $iconLoc) { return }
         } elseif (Get-EnvValue 'DESKTOP_SHORTCUT') {
             return
         }
         $s = $ws.CreateShortcut($lnk)
-        $s.TargetPath = $browser
-        $s.Arguments = $arguments
-        $s.WorkingDirectory = Split-Path -Parent $browser
+        $s.TargetPath = $startBat
+        $s.Arguments = ''
+        $s.WorkingDirectory = $Root
         $s.IconLocation = $iconLoc
         $s.Description = '打开 GoldCage 隔离桌面'
         $s.Save()
@@ -570,6 +748,7 @@ function Start-Box([bool]$OpenBrowser = $true) {
 
     Ensure-Docker
     Ensure-Identity
+    Test-AndLockRegionIp
     # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 windows\rebuild.bat）；只有第一次没有镜像时才构建
     $img = Get-EnvValue 'DESKTOP_IMAGE'; if (-not $img) { $img = 'goldcage-desktop:latest' }
     docker image inspect $img *> $null
@@ -685,6 +864,7 @@ if ($Action -in @('claude', 'shell')) {
         Write-Host "GoldCage 当前未运行，正在后台启动（不打开网页桌面）..." -ForegroundColor Cyan
         Start-Box $false
     } else {
+        Test-AndLockRegionIp
         Ensure-Hostrun $false *> $null
     }
 
@@ -742,7 +922,11 @@ if ($Action -in @('claude', 'shell')) {
         '    SELKIES_*|BOX_*|HOST_*|TITLE|LICENSE_KEY|LSIO_*|S6_*|VIRTUAL_ENV|PUID|PGID|START_DOCKER|DISABLE_DRI3|NVIDIA_*|FAKE_UDEV_LIB) unset "$v" ;;',
         '  esac',
         'done',
-        'export HOME=/config USER=abc LOGNAME=abc LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=en_US:en TZ=America/Los_Angeles',
+        'export HOME=/config USER=abc LOGNAME=abc',
+        'LANG="en_US.UTF-8"; LC_ALL="en_US.UTF-8"; LANGUAGE="en_US:en"',
+        '[ -r /etc/default/locale ] && . /etc/default/locale',
+        'TZ="$(cat /etc/timezone 2>/dev/null || true)"',
+        'export LANG="${LANG:-en_US.UTF-8}" LC_ALL="${LC_ALL:-$LANG}" LANGUAGE="${LANGUAGE:-en_US:en}" TZ="${TZ:-America/Los_Angeles}"',
         'clean=""',
         'IFS=: read -r -a parts <<<"${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"',
         'for p in "${parts[@]}"; do',
@@ -787,13 +971,14 @@ if ($Action -eq 'hostrun') {
     exit 0
 }
 
-# 容器常驻后台：已经在运行就直接检查一次 hostrun 并打开窗口，没运行才走完整的启动
+# 容器常驻后台：已经在运行也先校验出口 IP 是否变动或落入不支持地区，通过后再打开窗口
 if ($Action -eq 'start') {
     $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
     $url = "http://127.0.0.1:$port"
     $up = $false
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; $up = $true } catch { }
     if ($up) {
+        Test-AndLockRegionIp
         Write-Host "GoldCage 已在运行，正在打开桌面..."
         Ensure-Hostrun $false
         Open-Desktop $url
@@ -804,6 +989,7 @@ if ($Action -eq 'start') {
 if ($Action -eq 'rebuild') {
     Ensure-Docker
     Ensure-Identity
+    Test-AndLockRegionIp
     Write-Host "正在更新镜像：下载最新的基础镜像并重新构建，通常需要几分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
     Invoke-Compose pull --ignore-buildable
     Invoke-Compose build --pull

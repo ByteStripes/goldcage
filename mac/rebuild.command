@@ -22,6 +22,11 @@ instance_pick "${NAME}"
 instance_use "${PICKED}" || fail "没有这个实例：${PICKED}"
 log "实例：${INSTANCE}（compose 项目 ${PROJECT}）"
 ensure_identity
+if [ "${CHECK}" = 1 ]; then
+  check_and_lock_region_ip --check-only
+else
+  check_and_lock_region_ip
+fi
 BAK_DIR="${HOME}/goldcage-backups"
 VOL="$(get_env DATA_VOLUME)"; VOL="${VOL:-claudebox-home}"
 IMG="$(get_env DESKTOP_IMAGE)"; IMG="${IMG:-goldcage-desktop:latest}"

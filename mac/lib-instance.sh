@@ -150,6 +150,11 @@ new_instance() {
   set_env DATA_VOLUME "desktop-${name}_config"
   set_env SINGBOX_CONFIG "./$dir/sing-box.json"
   set_env DATA_DIR ""      # 数据放在这套自己的 Docker 数据卷里
+  # 新实例按它自己选用的代理出口 IP 重新自动匹配时区与地区（语言仍保持纯英文）
+  set_env BOX_COUNTRY auto
+  set_env BOX_TZ auto
+  set_env BOX_LANG auto
+  set_env BOX_LOCKED_IP ""
 
   local cur_host def
   cur_host="$(sed -nE '/"outbounds"/,/\}/ s/.*"server": "([^"]*)".*/\1/p' "$dir/sing-box.json" | head -n1)"
@@ -241,6 +246,233 @@ first_run_default() {
     mv "$tmp" proxy/sing-box.json
     echo "  已写入上游代理：${PROXY_SHOWN}"
   fi
+}
+
+# 读取当前实例 sing-box.json 的上游 SOCKS5 地址（host.docker.internal 在宿主机侧换为 127.0.0.1）
+instance_proxy_addr() {
+  local sb host port
+  sb="$(get_env SINGBOX_CONFIG)"
+  sb="${sb:-./proxy/sing-box.json}"
+  [ -f "$sb" ] || return 1
+  host="$(sed -nE '/"outbounds"/,/\}/ s/.*"server":[[:space:]]*"([^"]*)".*/\1/p' "$sb" | head -n1)"
+  port="$(sed -nE '/"outbounds"/,/\}/ s/.*"server_port":[[:space:]]*([0-9]+).*/\1/p' "$sb" | head -n1)"
+  [ -n "$port" ] || return 1
+  [ -z "$host" ] || [ "$host" = "host.docker.internal" ] && host="127.0.0.1"
+  printf '%s:%s' "$host" "$port"
+}
+
+# 根据国家代码 + IANA 时区，计算保持纯英文前提下匹配的 POSIX LANG（en_*.UTF-8）
+compute_english_lang() {
+  local cc="$1" tz="$2"
+  cc="$(printf '%s' "$cc" | tr '[:lower:]' '[:upper:]')"
+  [ "$cc" = "UK" ] && cc="GB"
+  case "$cc" in
+    US|GB|SG|AU|CA|HK|IE|NZ|PH|ZA|DK|BW|SC|ZW)
+      printf 'en_%s.UTF-8' "$cc"; return 0 ;;
+  esac
+  case "$tz" in
+    Europe/*|Africa/*|Indian/*|Australia/*)
+      printf 'en_GB.UTF-8'; return 0 ;;
+  esac
+  case "$cc" in
+    AT|DE|FR|NL|CH|BE|LU|SE|NO|FI|IT|ES|PT|PL|CZ|HU|RO|GR|IN|MY|TH|ID|VN|AE|IL|TR)
+      printf 'en_GB.UTF-8'; return 0 ;;
+  esac
+  printf 'en_US.UTF-8'
+}
+
+country_from_host_tz() {
+  local tz="$1" cc=""
+  [ -z "$tz" ] && return 1
+  if [ -r /usr/share/zoneinfo/zone.tab ]; then
+    cc="$(awk -v t="$tz" '$1 !~ /^#/ && $3 == t { print $1; exit }' /usr/share/zoneinfo/zone.tab)"
+  fi
+  [ -n "$cc" ] && printf '%s' "$cc"
+}
+
+# 判断国家/地区代码是否属于 Claude 官方不支持地区（参见 anthropic.com/supported-countries）
+is_claude_unsupported_cc() {
+  local cc
+  cc="$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')"
+  case "$cc" in
+    CN|HK|MO|RU|BY|IR|KP|CU|SY|VE|MM|AF|SD|SS|SO|LY|YE|ER|CF|CD|ML|NI) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+country_cn_name() {
+  local cc
+  cc="$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')"
+  case "$cc" in
+    CN) printf '中国大陆' ;; HK) printf '中国香港' ;; MO) printf '中国澳门' ;;
+    RU) printf '俄罗斯' ;;   BY) printf '白俄罗斯' ;; IR) printf '伊朗' ;;
+    KP) printf '朝鲜' ;;     CU) printf '古巴' ;;     SY) printf '叙利亚' ;;
+    VE) printf '委内瑞拉' ;; MM) printf '缅甸' ;;     AF) printf '阿富汗' ;;
+    *)  printf '%s' "$cc" ;;
+  esac
+}
+
+# 经当前实例的 SOCKS5 代理探测出口 IP、国家代码与时区（结果写入 PROBED_IP / PROBED_CC / PROBED_TZ）
+probe_proxy_geoip() {
+  local proxy raw
+  PROBED_IP=""; PROBED_CC=""; PROBED_TZ=""
+  proxy="$(instance_proxy_addr || true)"
+  [ -n "$proxy" ] || return 1
+
+  # 1) ipinfo.io
+  raw="$(curl -fsSL -m 6 --socks5-hostname "$proxy" https://ipinfo.io/json 2>/dev/null || true)"
+  if [ -n "$raw" ]; then
+    PROBED_IP="$(printf '%s\n' "$raw" | sed -nE 's/.*"ip"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+    PROBED_CC="$(printf '%s\n' "$raw" | sed -nE 's/.*"country"[[:space:]]*:[[:space:]]*"([A-Z]{2})".*/\1/p' | head -n1)"
+    PROBED_TZ="$(printf '%s\n' "$raw" | sed -nE 's/.*"timezone"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1 | sed 's#\\/#/#g')"
+  fi
+  # 2) ipwho.is
+  if [ -z "$PROBED_IP" ] || [ -z "$PROBED_CC" ] || [ -z "$PROBED_TZ" ]; then
+    raw="$(curl -fsSL -m 6 --socks5-hostname "$proxy" https://ipwho.is/ 2>/dev/null || true)"
+    if printf '%s' "$raw" | grep -qE '"success"[[:space:]]*:[[:space:]]*true'; then
+      PROBED_IP="$(printf '%s\n' "$raw" | sed -nE 's/.*"ip"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+      PROBED_CC="$(printf '%s\n' "$raw" | sed -nE 's/.*"country_code"[[:space:]]*:[[:space:]]*"([A-Z]{2})".*/\1/p' | head -n1)"
+      PROBED_TZ="$(printf '%s\n' "$raw" | sed -nE '/"timezone"/,/\}/ s/.*"id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1 | sed 's#\\/#/#g')"
+    fi
+  fi
+  # 3) geojs.io
+  if [ -z "$PROBED_IP" ] || [ -z "$PROBED_CC" ] || [ -z "$PROBED_TZ" ]; then
+    raw="$(curl -fsSL -m 6 --socks5-hostname "$proxy" https://get.geojs.io/v1/ip/geo.json 2>/dev/null || true)"
+    if [ -n "$raw" ]; then
+      PROBED_IP="$(printf '%s\n' "$raw" | sed -nE 's/.*"ip"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+      PROBED_CC="$(printf '%s\n' "$raw" | sed -nE 's/.*"country_code"[[:space:]]*:[[:space:]]*"([A-Z]{2})".*/\1/p' | head -n1)"
+      PROBED_TZ="$(printf '%s\n' "$raw" | sed -nE 's/.*"timezone"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1 | sed 's#\\/#/#g')"
+    fi
+  fi
+
+  [ "$PROBED_CC" = "UK" ] && PROBED_CC="GB"
+  [ -n "$PROBED_IP" ] && [ -n "$PROBED_CC" ] && [ -n "$PROBED_TZ" ]
+}
+
+block_and_stop_if_running() {
+  local msg="$1"
+  if [ -n "$(dc ps -q desktop 2>/dev/null)" ]; then
+    dc stop desktop >/dev/null 2>&1 || true
+    echo "  （已同步暂停后台桌面容器，防止后台请求经未确认的出口发出；数据完全保留）"
+  fi
+  fail "$msg"
+}
+
+# 出口 IP 安全守卫与初始地区永久锁定：
+# 1) 首次构建/初始化时按代理出口 IP 自动对齐时区与地区（语言保持纯英文），并永久锁定不再改动；
+# 2) 若出口 IP 属于 Claude 官方不支持地区（CN/HK/MO/RU 等），立即警告并默认阻断；
+# 3) 后续每次启动/打开时，若检测到出口 IP 与上次锁定的 BOX_LOCKED_IP 不一致，立即警告并先阻断启动，用户确认接受风险后才放行（容器内部已构建环境绝不改动）。
+# 用法：check_and_lock_region_ip [--check-only]
+# shellcheck disable=SC2120
+check_and_lock_region_ip() {
+  local mode="${1:-}" cur_tz cur_cc cur_lang locked_ip lang ans unsupported=0
+  cur_tz="$(get_env BOX_TZ)"
+  cur_cc="$(get_env BOX_COUNTRY)"
+  cur_lang="$(get_env BOX_LANG)"
+  locked_ip="$(get_env BOX_LOCKED_IP)"
+
+  if ! probe_proxy_geoip; then
+    if [ "$mode" = "--check-only" ]; then
+      echo "  ⚠ 未能通过代理探测当前出口 IP（--check 模式跳过阻断）"
+      return 0
+    fi
+    echo
+    echo "  ⚠ 警告：未能通过代理探测到当前出口 IP（代理软件可能未启动、端口未通或节点超时）！"
+    if [ ! -t 0 ]; then
+      block_and_stop_if_running "无法验证代理出口 IP，已自动阻断启动"
+    fi
+    read -r -p "  是否仍要强制继续启动？(y/N，直接回车取消并阻断)：" ans
+    case "$ans" in
+      [yY]*) return 0 ;;
+      *) block_and_stop_if_running "已阻断启动，请确认代理节点正常后再试" ;;
+    esac
+  fi
+
+  if is_claude_unsupported_cc "$PROBED_CC"; then
+    unsupported=1
+    echo
+    echo "  🚨 严重警告：检测到当前代理出口 IP（${PROBED_IP} · ${PROBED_CC} $(country_cn_name "$PROBED_CC")）属于 Claude 官方不受支持的地区！"
+    echo "     （不支持地区含中国大陆 CN、香港 HK、澳门 MO、俄罗斯 RU 等，详见 anthropic.com/supported-countries）"
+    echo "     使用该出口极易导致无法登录或触发账号风控封禁（常见原因：选了香港节点，或代理未开全局模式导致分流直连）。"
+    if [ "$mode" = "--check-only" ]; then
+      fail "检测到不受支持的代理出口地区（${PROBED_CC}），请切换代理节点后再构建"
+    fi
+    if [ ! -t 0 ]; then
+      block_and_stop_if_running "检测到不受支持的代理出口地区（${PROBED_CC}），已自动阻断启动"
+    fi
+    read -r -p "  已阻断本次启动。如你明确知晓并接受风险仍要强制打开，请输入 yes（直接回车取消）：" ans
+    if [ "$ans" != "yes" ]; then
+      block_and_stop_if_running "已取消启动。请切换至美国、新加坡、英国、日本、欧盟等受支持地区节点并开启全局模式后重试"
+    fi
+  fi
+
+  # 情况 A：首次构建/初始化（环境尚未锁定）→ 按出口 IP 对齐时区与英文地区并永久锁定
+  if [ -z "$cur_tz" ] || [ "$cur_tz" = "auto" ]; then
+    lang="$(compute_english_lang "$PROBED_CC" "$PROBED_TZ")"
+    set_env BOX_COUNTRY "$PROBED_CC"
+    set_env BOX_TZ "$PROBED_TZ"
+    set_env BOX_LANG "$lang"
+    [ "$unsupported" = 0 ] && set_env BOX_LOCKED_IP "$PROBED_IP"
+    echo "  ✓ 已按代理出口 IP（${PROBED_IP} · ${PROBED_CC}）构建并永久锁定环境：时区 ${PROBED_TZ}，地区/语言 ${lang}（纯英文，后续不再变动）"
+    return 0
+  fi
+
+  # 情况 B：环境已构建锁定 → 绝不改动已有的 BOX_TZ / BOX_COUNTRY / BOX_LANG（仅兼容旧版 .env 补齐缺失字段一次）
+  if [ -z "$cur_cc" ] || [ "$cur_cc" = "auto" ]; then
+    cur_cc="$(country_from_host_tz "$cur_tz" || echo US)"
+    set_env BOX_COUNTRY "$cur_cc"
+  fi
+  if [ -z "$cur_lang" ] || [ "$cur_lang" = "auto" ]; then
+    cur_lang="$(compute_english_lang "$cur_cc" "$cur_tz")"
+    set_env BOX_LANG "$cur_lang"
+  fi
+
+  if [ -z "$locked_ip" ]; then
+    # 旧实例升级首次记录基准 IP：若当前出口国家与原有锁定环境不一致，也先告警确认
+    if [ "$PROBED_CC" != "$cur_cc" ] && [ "$mode" != "--check-only" ]; then
+      echo
+      echo "  ⚠ 警告：当前代理出口地区（${PROBED_IP} · ${PROBED_CC} / ${PROBED_TZ}）与本实例锁定的环境（${cur_cc} / ${cur_tz}）不一致！"
+      echo "    （为保护账号指纹稳定，已构建好的容器内部环境 ${cur_tz} 不会被修改）"
+      if [ ! -t 0 ]; then
+        block_and_stop_if_running "出口地区（${PROBED_CC}）与实例锁定环境（${cur_cc}）不一致，已自动阻断"
+      fi
+      read -r -p "  是否接受此次出口风险并继续打开？(y/N，直接回车取消并阻断)：" ans
+      case "$ans" in
+        [yY]*) ;;
+        *) block_and_stop_if_running "已阻断启动。请切回 ${cur_cc}（${cur_tz}）代理节点后再启动" ;;
+      esac
+    fi
+    [ "$unsupported" = 0 ] && set_env BOX_LOCKED_IP "$PROBED_IP"
+    echo "  ✓ 代理出口校验通过并已锁定基准 IP：${PROBED_IP}（环境保持 ${cur_cc} / ${cur_tz} / ${cur_lang} 不变）"
+    return 0
+  fi
+
+  if [ "$PROBED_IP" != "$locked_ip" ]; then
+    if [ "$mode" = "--check-only" ]; then
+      echo "  ⚠ 提示：当前代理出口 IP（${PROBED_IP} · ${PROBED_CC}）与锁定记录（${locked_ip}）不同（--check 模式仅检查构建）"
+      return 0
+    fi
+    echo
+    echo "  ⚠ 警告：检测到代理出口 IP 已发生变化，已先阻断本次启动以保护账号安全！"
+    echo "    · 原锁定出口 IP：${locked_ip}（锁定环境：${cur_cc} · ${cur_tz} · ${cur_lang}）"
+    echo "    · 当前新出口 IP：${PROBED_IP}（当前位置：${PROBED_CC} · ${PROBED_TZ}）"
+    echo "    （注：若确认继续，容器内部已构建好的地区与时区 ${cur_tz} 仍将保持锁定不变）"
+    if [ ! -t 0 ]; then
+      block_and_stop_if_running "代理出口 IP 已变化（${locked_ip} → ${PROBED_IP}），已自动阻断；请在终端交互确认或切回原节点"
+    fi
+    read -r -p "  是否接受本次 IP 变更风险并继续打开？(y/N，直接回车取消并阻断)：" ans
+    case "$ans" in
+      [yY]*)
+        [ "$unsupported" = 0 ] && set_env BOX_LOCKED_IP "$PROBED_IP"
+        echo "  ✓ 已确认接受新出口 IP（${PROBED_IP}），容器环境保持 ${cur_cc} / ${cur_tz} / ${cur_lang} 不变"
+        return 0 ;;
+      *)
+        block_and_stop_if_running "已阻断启动。请切回原代理节点（${locked_ip}）后再重新启动" ;;
+    esac
+  fi
+
+  echo "  ✓ 代理出口 IP 校验一致：${PROBED_IP}（${cur_cc} · ${cur_tz}）"
+  return 0
 }
 
 # Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层（对所有实例生效）
@@ -377,8 +609,9 @@ start_instance() {
   port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
   echo
   echo "======== 实例 $INSTANCE ========"
-  # 容器常驻后台：已经在运行就直接检查一次 hostrun 并打开窗口
+  # 容器常驻后台：已经在运行也先校验出口 IP 是否变动或落入不支持地区，通过后再打开窗口
   if curl -s -o /dev/null -m 2 "http://127.0.0.1:$port"; then
+    check_and_lock_region_ip
     echo "实例 $INSTANCE 已在运行，正在打开桌面..."
     ensure_hostrun
     open_desktop "$port"
@@ -386,6 +619,7 @@ start_instance() {
   fi
   setup_dirs
   ensure_identity
+  check_and_lock_region_ip
   # 平时直接用本机已有的镜像启动，不检查更新（更新镜像请双击 mac/rebuild.command）；只有第一次没有镜像时才构建
   img="$(get_env DESKTOP_IMAGE)"; img="${img:-goldcage-desktop:latest}"
   if ! docker image inspect "$img" >/dev/null 2>&1; then
@@ -417,8 +651,37 @@ start_instance() {
 # shellcheck disable=SC2016  # 生成的小程序里 $URL 要原样保留
 desktop_app_script() {
   printf '%s\n' '#!/bin/bash' \
-    '# GoldCage 桌面图标（由 mac/start.command 生成）：直接用独立窗口打开 GoldCage 桌面' \
+    '# GoldCage 桌面图标（由 mac/start.command 生成）：打开前先静默校验出口 IP，未变时直接用独立窗口打开，变化或异常时弹窗确认' \
     "URL='$1'" \
+    "REPO='$2'" \
+    'if [ -f "$REPO/.env" ] && [ -f "$REPO/proxy/sing-box.json" ]; then' \
+    '  locked="$(grep -E "^BOX_LOCKED_IP=" "$REPO/.env" 2>/dev/null | tail -n1 | cut -d= -f2-)"' \
+    '  host="$(sed -nE "/\"outbounds\"/,/\}/ s/.*\"server\":[[:space:]]*\"([^\"]*)\".*/\1/p" "$REPO/proxy/sing-box.json" | head -n1)"' \
+    '  port="$(sed -nE "/\"outbounds\"/,/\}/ s/.*\"server_port\":[[:space:]]*([0-9]+).*/\1/p" "$REPO/proxy/sing-box.json" | head -n1)"' \
+    '  [ -z "$host" ] || [ "$host" = "host.docker.internal" ] && host="127.0.0.1"' \
+    '  raw="$(curl -fsSL -m 5 --socks5-hostname "${host}:${port}" https://ipinfo.io/json 2>/dev/null || true)"' \
+    '  ip="$(printf "%s\n" "$raw" | sed -nE "s/.*\"ip\"[[:space:]]*:[[:space:]]*\"([^\"]+)\".*/\1/p" | head -n1)"' \
+    '  cc="$(printf "%s\n" "$raw" | sed -nE "s/.*\"country\"[[:space:]]*:[[:space:]]*\"([A-Z]{2})\".*/\1/p" | head -n1)"' \
+    '  bad_msg=""' \
+    '  case "$cc" in CN|HK|MO|RU|BY|IR|KP|CU|SY|VE|MM|AF|SD|SS|SO|LY|YE|ER|CF|CD|ML|NI)' \
+    '    bad_msg="检测到当前代理出口地区（${ip} · ${cc}）属于 Claude 官方不支持的地区！继续打开极易触发风控封号。" ;;' \
+    '  esac' \
+    '  if [ -z "$bad_msg" ] && [ -n "$locked" ] && [ -n "$ip" ] && [ "$ip" != "$locked" ]; then' \
+    '    bad_msg="检测到代理出口 IP 已发生变化：\n原锁定 IP：${locked}\n当前新 IP：${ip}（${cc}）\n（继续打开不会修改容器内已锁定的地区/时区）"' \
+    '  elif [ -z "$ip" ]; then' \
+    '    bad_msg="未能通过代理（${host}:${port}）探测到当前出口 IP，代理软件可能未启动。"' \
+    '  fi' \
+    '  if [ -n "$bad_msg" ]; then' \
+    '    btn="$(osascript -e "button returned of (display dialog \"${bad_msg}\n\n是否接受风险继续打开？\" with title \"GoldCage 出口 IP 安全拦截\" buttons {\"阻断并取消\", \"接受风险打开\"} default button 1 with icon caution)" 2>/dev/null || echo "阻断并取消")"' \
+    '    if [ "$btn" != "接受风险打开" ]; then' \
+    '      (cd "$REPO" && docker compose stop desktop >/dev/null 2>&1 || true)' \
+    '      exit 0' \
+    '    fi' \
+    '    if [ -n "$ip" ] && [ -z "$(case "$cc" in CN|HK|MO|RU|BY|IR|KP|CU|SY|VE|MM|AF|SD|SS|SO|LY|YE|ER|CF|CD|ML|NI) echo 1;; esac)" ]; then' \
+    '      (cd "$REPO" && . mac/lib-dirs.sh && set_env BOX_LOCKED_IP "$ip") >/dev/null 2>&1 || true' \
+    '    fi' \
+    '  fi' \
+    'fi' \
     'if [ -d "/Applications/Google Chrome.app" ]; then open -na "Google Chrome" --args "--app=$URL"' \
     'elif [ -d "/Applications/Microsoft Edge.app" ]; then open -na "Microsoft Edge" --args "--app=$URL"' \
     'elif [ -d "/Applications/Chromium.app" ]; then open -na "Chromium" --args "--app=$URL"' \
@@ -432,7 +695,7 @@ ensure_desktop_app() {
   exe="$app/Contents/MacOS/GoldCage"
   ENV_FILE=.env
   port="$(get_env DESKTOP_PORT)"
-  want="$(desktop_app_script "http://127.0.0.1:${port:-3000}")"
+  want="$(desktop_app_script "http://127.0.0.1:${port:-3000}" "$PWD")"
   if [ -d "$app" ]; then
     isnew=0
     if [ "$(cat "$exe" 2>/dev/null)" = "$want" ]; then ENV_FILE="$saved"; return 0; fi

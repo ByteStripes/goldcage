@@ -93,7 +93,12 @@ RUN test -f /defaults/startwm.sh && mv /defaults/startwm.sh /defaults/startwm.ba
 
 COPY root/ /
 RUN find /custom-cont-init.d /usr/local/bin /defaults/startwm.sh /opt/claude-vm-hostrun/scripts -type f \
-        -exec sed -i 's/\r$//' {} + -exec chmod 755 {} +
+        -exec sed -i 's/\r$//' {} + -exec chmod 755 {} + && \
+    chmod 644 /usr/local/lib/*.sh && \
+    for loc in en_US.UTF-8 en_GB.UTF-8 en_SG.UTF-8 en_AU.UTF-8 en_CA.UTF-8 en_HK.UTF-8 en_IE.UTF-8 en_NZ.UTF-8; do \
+        sed -i -E "s/^# *(${loc} UTF-8)/\1/" /etc/locale.gen; \
+    done && \
+    locale-gen
 
 # 网页客户端的两份副本（40-notice 启动时选用其中一份）：
 # - web-fixed：在页面最前面固定像素密度，浏览器拖到不同显示器上时，远程桌面的分辨率和界面大小保持不变
@@ -109,3 +114,11 @@ RUN set -eux; \
         /usr/share/selkies/web-notice/index.html; \
     grep -q gc-notice /usr/share/selkies/web-notice/index.html; \
     printf '\n[ -r /etc/profile.d/zz-notice.sh ] && . /etc/profile.d/zz-notice.sh\n' >> /etc/bash.bashrc
+
+# 构建阶段同步默认地区/时区（宿主机脚本首次构建时已按代理出口 IP 探测传入；运行期多开不同地区时由 05-locale-proxy 动态覆盖）
+ARG BOX_COUNTRY=auto
+ARG BOX_TZ=auto
+ARG BOX_LANG=auto
+RUN . /usr/local/lib/region.sh && \
+    region_compute_profile "${BOX_COUNTRY}" "${BOX_TZ}" "${BOX_LANG}" && \
+    region_apply_system

@@ -43,6 +43,9 @@ services:
         https_proxy: ${PROXY_URL:-}
         NO_PROXY: localhost,127.0.0.1,::1
         no_proxy: localhost,127.0.0.1,::1
+        BOX_COUNTRY: ${BOX_COUNTRY:-auto}
+        BOX_TZ: ${BOX_TZ:-auto}
+        BOX_LANG: ${BOX_LANG:-auto}
     image: ${DESKTOP_IMAGE:-goldcage-desktop:latest}
     network_mode: "service:net"
     depends_on:
@@ -50,7 +53,12 @@ services:
     environment:
       PUID: "1000"
       PGID: "1000"
-      # 固定为美国洛杉矶时间、地区、语言，禁止变动
+      # 时区与地区语言：默认首次启动按代理出口 IP 自动匹配（界面语言保持纯英文），由 05-locale-proxy 全链路同步到系统、s6 会话与 Chrome 策略；
+      # startwm.sh 会在进入桌面会话前清理 BOX_* 变量，仅对应用保留标准 TZ / LANG / LC_ALL / LANGUAGE
+      BOX_COUNTRY: ${BOX_COUNTRY:-auto}
+      BOX_TZ: ${BOX_TZ:-auto}
+      BOX_LANG: ${BOX_LANG:-auto}
+      BOX_LOCKED_IP: ${BOX_LOCKED_IP:-}
       TZ: America/Los_Angeles
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8

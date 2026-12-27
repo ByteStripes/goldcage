@@ -32,7 +32,7 @@
 <tr>
 <td width="33%" valign="top"><b>开箱即用</b><br>Claude 桌面版、Claude Code、Chrome 和 Claude in Chrome 插件全部预装，桌面上一键升级。</td>
 <td width="33%" valign="top"><b>只走代理</b><br>sing-box TUN 接管全部流量和 DNS，没有直连出口；代理断开就断网，不会退回直连暴露真实 IP。</td>
-<td width="33%" valign="top"><b>环境统一</b><br>洛杉矶时区、美区英文环境，Chrome 锁定英文；容器里看不到真机的 Wi‑Fi、蓝牙和硬件信息。</td>
+<td width="33%" valign="top"><b>环境随 IP 构建锁定</b><br>首次构建按代理 IP 自动同步时区与英文地区并永久锁定；不支持地区自动告警，后续 IP 变动自动阻断确认。</td>
 </tr>
 <tr>
 <td valign="top"><b>每台身份随机</b><br>主机名、硬件身份、machine-id 首次启动时随机生成，像真实的商用电脑，之后不再变化。</td>
@@ -53,7 +53,7 @@
 | **空间与内存占用** | 动辄占用 30–60 GB 磁盘，且常驻切走大块内存 | 镜像仅 ~5.7 GB，CPU/内存按需动态占用，空闲极低，数据卷 `external: true` 防误删 |
 | **算力与硬件性能** | 受限于虚拟化层，编译、渲染、本地工具严重缩水 | 通过内置 `hostrun` + 目录映射（`/workspace/*`、`/skills`），重活直接交给物理机 100% 满血跑 |
 | **网络与 DNS 防泄漏** | 依赖手工设代理，易遗漏裸 TCP/UDP/DNS 或分流直连 | 独立 `sing-box` TUN 透明网关接管全流量与远端 DoH，无明文代理变量，**宿主机断代理自动硬断流（Kill-Switch）** |
-| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、错误时区 | 锁死 `America/Los_Angeles` / `en_US.UTF-8`、无输入法进程、Chrome 策略锁纯英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
+| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、时区与出口 IP 错位 | 按代理出口 IP 自动对齐时区与地区（`en_US` / `en_GB` / `en_SG` 等，界面始终纯英文）、无输入法进程、Chrome 策略锁英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
 | **开箱即用与维护** | 手工装桌面版、CLI、插件，升级繁琐 | 预装 Claude Desktop + Claude Code + Claude Duet + Chrome 官方插件，一键 `Update Claude` 全家桶同步升级 |
 
 ## 特性一览
@@ -70,7 +70,10 @@
   - 无 `direct` 兜底出站：宿主机代理异常中断时，容器直接断网，**不会回退直连泄露真实 IP**
   - `desktop` 容器本身无 `NET_ADMIN` / `SYS_ADMIN` / `SYS_TIME` 权限，即便容器内使用 `sudo` 也无法改路由、绕过代理或篡改系统时钟
 - **环境与显示优化**
-  - 默认固定美国洛杉矶时区与美区英文环境（`America/Los_Angeles` / `en_US.UTF-8`）
+  - **多地区初始自适应与永久锁定 + 出口 IP 安全守卫**：
+    - **初始对齐并永久锁定**：首次构建/初始化时自动按代理出口 IP 所在国家与 IANA 时区同步系统时区（`TZ` / `/etc/timezone`）、glibc 英文地区（`en_US.UTF-8`、`en_SG.UTF-8`、`en_GB.UTF-8`、`en_AU.UTF-8` 等，奥地利等非英语国家也保持 `en_GB.UTF-8` 纯英文界面而非切换小语种）与 Chrome `Accept-Language` 策略；**一旦构建完成，容器内部环境永久锁定不再变动**（需要其他国家环境时请用 `new-instance` 新开一套独立实例）。
+    - **不支持地区告警阻断**：若检测到代理出口落入 Claude 官方不支持地区（如中国大陆 `CN`、香港 `HK`、澳门 `MO`、俄罗斯 `RU` 等），立即高危告警并阻断启动。
+    - **后续启动 IP 变动阻断**：每次启动或打开前自动比对当前代理出口 IP 与锁定记录 `BOX_LOCKED_IP`；若发现 IP 变动，立即先阻断启动（若容器已在后台运行则同步暂停桌面容器防后台流量外发），仅在用户明确确认接受 IP 变更风险后才放行打开。
   - 每台安装首次启动时随机生成主机名、硬件身份（厂商、型号、序列号、UUID）和 `machine-id`：取值像真实的商用电脑，存在数据卷里不再变化，不同安装之间互不相同
   - 桌面会话启动前清掉容器配置用的环境变量，桌面里的程序看到的是普通桌面的环境
   - 针对高分屏与跨平台流畅度优化：原生 2x HiDPI 物理像素（`BOX_SCALE=2`，覆盖 Mac Retina 与 Windows 2K/4K 125%–200%+ 缩放；普通 1080p 屏自动用 `1`）+ 浏览器原生光标 + 默认 `H.264 4:2:0` 走宿主机浏览器 GPU 硬件解码 `60fps` + 静止瞬间自动 `PAINTOVER`（`CRF 12`）极清文字重绘（高配机可在 `.env` 设 `BOX_FULLCOLOR=true` 开启全程 4:4:4）
@@ -390,7 +393,10 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
   - 若在 2K / 4K 高分屏上觉得字体不够锐利（如早期旧版 `.env` 被设成了 `BOX_SCALE=1`），将 `.env` 中 `BOX_SCALE=2` 后重启容器即可启用 2x HiDPI 渲染；反之老旧低配电脑在 4K 屏上若觉得吃力，可改为 `BOX_SCALE=1`，并确保 Docker Desktop 分配了 **6 核+ CPU / 8 GB+ 内存**。
   - 默认 `BOX_FULLCOLOR=false` 让动态画面走宿主机浏览器 GPU 硬解（静止后自动补发 `CRF 12` 高清帧）；M 系列高配 Mac 若偏好滚动过程全程 4:4:4 色度，可在 `.env` 设 `BOX_FULLCOLOR=true` 或在左侧边栏视频设置中实时开启。
 - **多块显示器**：浏览器窗口在 Retina 屏和普通屏之间拖动时，桌面的分辨率和界面大小保持不变。网页客户端把像素密度固定为 `BOX_SCALE`，普通屏上的画面是按 2 倍分辨率渲染后缩小显示，更清晰。
-- **时区与地区**：默认锁定 `America/Los_Angeles` / `en_US.UTF-8`；若使用其他地区代理节点，可按需调整 `compose.yaml`、`desktop/Dockerfile` 与 `desktop/root/custom-cont-init.d/05-locale-proxy`。
+- **时区、地区永久锁定与出口 IP 变动拦截**：
+  - 首次构建/启动（或 `mac/new-instance.command` 新建多开实例）时，自动经代理探测出口 IP 的实际位置并同步全套时区与地区（如美国 → `America/Los_Angeles` + `en_US.UTF-8`；新加坡 → `Asia/Singapore` + `en_SG.UTF-8`；英国 → `Europe/London` + `en_GB.UTF-8`；奥地利等欧洲国家 → `Europe/Vienna` + `en_GB.UTF-8`），**界面与 Chrome 策略始终保持纯英文**。
+  - **构建后环境锁定不动**：实例初始化完成后，地区与时区永久写入 `.env` 与数据卷 `/config/.region` 锁定，后续绝不自动跳变（如需使用另一国家节点，请新建独立多开实例）。
+  - **不支持地区告警 & IP 变化先阻断**：检测到香港（`HK`）、中国大陆（`CN`）、俄罗斯（`RU`）等 Claude 不支持地区时立即告警拦截；后续每次启动若检测到代理出口 IP 与锁定的 `BOX_LOCKED_IP` 不同，会先阻断启动并暂停后台桌面容器，只有你明确输入确认接受 IP 变动风险后才会打开。
 - **容器限制**：
   - Claude Desktop 的 **Cowork**（需 KVM 嵌套虚拟化）在 Docker 容器内不可用，建议直接用桌面里的 **Claude Code** 替代。
   - Docker Desktop for Mac 无物理 GPU 直通，重度编译或视频硬件转码可通过 `hostrun` 交给物理宿主机执行。

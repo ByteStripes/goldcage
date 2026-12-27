@@ -60,11 +60,12 @@ else
 fi
 instance_use "$PICKED" || fail "没有这个实例：$PICKED"
 
-# 容器尚未运行时自动后台拉起（NO_BROWSER=1 不弹浏览器远程桌面）
+# 容器尚未运行时自动后台拉起（start_instance 内部会先校验出口 IP）；已运行时也在进入前校验出口 IP 是否变动或不受支持
 if [ -z "$(dc ps -q desktop 2>/dev/null)" ] || [ "$(docker inspect -f '{{.State.Running}}' "$(dc ps -q desktop 2>/dev/null)" 2>/dev/null)" != "true" ]; then
   echo "实例 ${INSTANCE} 当前未运行，正在后台启动（不打开网页桌面）..."
   NO_BROWSER=1 start_instance "${INSTANCE}"
 else
+  check_and_lock_region_ip
   ensure_hostrun >/dev/null 2>&1 || true
 fi
 
@@ -127,7 +128,11 @@ for v in $(compgen -e); do
       unset "$v" ;;
   esac
 done
-export HOME=/config USER=abc LOGNAME=abc LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=en_US:en TZ=America/Los_Angeles
+export HOME=/config USER=abc LOGNAME=abc
+LANG="en_US.UTF-8"; LC_ALL="en_US.UTF-8"; LANGUAGE="en_US:en"
+[ -r /etc/default/locale ] && . /etc/default/locale
+TZ="$(cat /etc/timezone 2>/dev/null || true)"
+export LANG="${LANG:-en_US.UTF-8}" LC_ALL="${LC_ALL:-$LANG}" LANGUAGE="${LANGUAGE:-en_US:en}" TZ="${TZ:-America/Los_Angeles}"
 clean=""
 IFS=: read -r -a parts <<<"${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 for p in "${parts[@]}"; do

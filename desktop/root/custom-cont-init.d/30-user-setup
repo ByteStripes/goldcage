@@ -81,11 +81,17 @@ if [ -f "$XFWM4" ]; then
   sed -i -E "s|(name=\"theme\" type=\"string\" value=)\"[^\"]+\"|\1\"${WM_THEME}\"|" "$XFWM4"
 fi
 
-# 5b) 锁定 Chrome Accept-Language 为 en-US,en，清除账号同步带进来的 zh-CN 语言项
+# 5b) 按当前地区配置锁定 Chrome Accept-Language（始终纯英文，如 en-US,en / en-GB,en / en-SG,en-GB,en），清除账号同步带进来的中文项
 CHROME_PREFS="$H/.config/google-chrome/Default/Preferences"
 if [ -f "$CHROME_PREFS" ] && command -v jq >/dev/null 2>&1; then
+  REG_ACCEPT_LANGS="en-US,en"
+  REG_SPELLCHECK="en-US"
+  # shellcheck disable=SC1091
+  [ -r /etc/default/locale-region ] && . /etc/default/locale-region
   tmp_prefs="$(mktemp)"
-  if jq '.intl.accept_languages = "en-US,en" | .intl.selected_languages = "en-US,en" | .spellcheck.dictionaries = ["en-US"] | del(.account_values.intl, .account_values.translate_recent_target, .account_values.translate_recent_targets, .translate_blocked_languages, .translate_recent_target)' "$CHROME_PREFS" > "$tmp_prefs" 2>/dev/null; then
+  if jq --arg al "$REG_ACCEPT_LANGS" --arg sp "$REG_SPELLCHECK" \
+       '.intl.accept_languages = $al | .intl.selected_languages = $al | .spellcheck.dictionaries = [$sp] | del(.account_values.intl, .account_values.translate_recent_target, .account_values.translate_recent_targets, .translate_blocked_languages, .translate_recent_target)' \
+       "$CHROME_PREFS" > "$tmp_prefs" 2>/dev/null; then
     mv "$tmp_prefs" "$CHROME_PREFS"
   else
     rm -f "$tmp_prefs"

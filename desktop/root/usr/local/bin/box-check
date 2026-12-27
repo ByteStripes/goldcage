@@ -52,17 +52,46 @@ bnd=$(( 16#$(awk '/^CapBnd/{print $2}' /proc/self/status) ))
 if umount /sys/devices/virtual/dmi/id 2>/dev/null; then warn "竟然能卸载 DMI 覆盖层！"; else ok "卸载 DMI 覆盖层失败（符合预期）"; fi
 
 hdr "6. 时间 / 地区 / 语言"
+cur_tz="$(cat /etc/timezone 2>/dev/null || echo '')"
+[ -r /etc/default/locale ] && . /etc/default/locale
+[ -r /etc/default/locale-region ] && . /etc/default/locale-region
+export TZ="${cur_tz:-${TZ:-}}"
+echo "  国家 / 地区      ${REG_COUNTRY:-（未记录）}"
 echo "  TZ               ${TZ:-（未设置）}"
-echo "  /etc/timezone    $(cat /etc/timezone 2>/dev/null || echo '(无)')"
+echo "  /etc/timezone    ${cur_tz:-（无）}"
 echo "  date             $(date)"
 echo "  LANG / LC_ALL    ${LANG:-（未设置）} / ${LC_ALL:-（未设置）}"
+echo "  Chrome 语言策略  ${REG_APP_LOCALE:-en-US} (${REG_ACCEPT_LANGS:-en-US,en})"
 
 hdr "7. 网络与透明代理"
+. /usr/local/lib/region.sh 2>/dev/null || true
+SAVED_IP=""; [ -r /config/.region ] && . /config/.region
 echo "  DNS              $(grep -E '^nameserver' /etc/resolv.conf 2>/dev/null | awk '{print $2}' | paste -sd ', ' -)"
 echo "  明文代理变量     ${HTTP_PROXY:-（无，纯透明网关模式）}"
+[ -n "$SAVED_IP" ] && echo "  锁定出口 IP      $SAVED_IP"
 ipinfo="$(curl -s -m 8 https://ipinfo.io/json 2>/dev/null || true)"
 if [ -n "$ipinfo" ]; then
   ok "国外出口: $(echo "$ipinfo" | jq -r '"\(.ip) | \(.city), \(.region), \(.country) | \(.timezone)"' 2>/dev/null || echo "$ipinfo")"
+  ip_addr="$(echo "$ipinfo" | jq -r '.ip // empty' 2>/dev/null || true)"
+  ip_cc="$(echo "$ipinfo" | jq -r '.country // empty' 2>/dev/null || true)"
+  ip_tz="$(echo "$ipinfo" | jq -r '.timezone // empty' 2>/dev/null || true)"
+  if [ -n "$ip_cc" ] && declare -F region_is_claude_unsupported >/dev/null 2>&1 && region_is_claude_unsupported "$ip_cc"; then
+    warn "严重警告：当前出口地区 $ip_cc（$(region_country_cn_name "$ip_cc")）属于 Claude 官方不支持地区！"
+  fi
+  if [ -n "$SAVED_IP" ] && [ -n "$ip_addr" ]; then
+    if [ "$ip_addr" = "$SAVED_IP" ]; then
+      ok "出口 IP 与锁定记录一致：$ip_addr"
+    else
+      warn "出口 IP 已变动：锁定记录为 $SAVED_IP，当前为 $ip_addr（容器内环境保持锁定未改动）"
+    fi
+  fi
+  if [ -n "$ip_tz" ] && [ -n "$cur_tz" ]; then
+    if [ "$ip_tz" = "$cur_tz" ]; then
+      ok "时区与出口 IP 一致：$cur_tz"
+    else
+      warn "出口 IP 时区 ($ip_tz) 与容器锁定环境时区 ($cur_tz) 不一致"
+    fi
+  fi
 else
   warn "无法访问 ipinfo.io"
 fi

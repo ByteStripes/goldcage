@@ -5,7 +5,7 @@
 ## 1. 设计目标
 
 - **把 Claude 关进一个干净的桌面。** Claude 桌面版、Claude Code、Chrome 都运行在 Docker 容器里的 Linux 桌面中，用户在本机浏览器里操作这个桌面。
-- **环境统一、可预测。** 时区、语言、浏览器语言、网络出口在容器里固定下来，不随宿主机变化。
+- **环境随出口 IP 初始构建并永久锁定 + 变动阻断。** 首次构建/启动或新建多开实例时，自动根据代理出口 IP 所在国家与城市匹配时区与地区格式（界面语言始终锁定纯英文），写入实例 `.env` 与数据卷 `/config/.region` 后**永久锁定不再变动**；若检测到 Claude 不支持地区（如 `CN` / `HK` / `MO` / `RU` 等）或后续启动时发现出口 IP 变动，自动先阻断启动并告警，仅在用户确认接受风险后才打开。
 - **网络只走代理。** 容器的全部流量都经宿主机的代理出去，代理断了就断网，不会退回直连。
 - **重活交回宿主机（默认打通，可一键切纯隔离）。** 默认通过 `hostrun` 把编译、硬件转码、全局工具与共用 Skill 库交给物理宿主机（macOS 或 Windows）原生执行（"大脑在容器，身体在宿主机"）。这一项会改变隔离边界，见第 9、10 节。
 
@@ -78,7 +78,7 @@
 
 | 项目 | 做法 | 位置 |
 |---|---|---|
-| 时区 / 语言 | 固定 `America/Los_Angeles`、`en_US.UTF-8`，写进 `/etc/timezone`、`/etc/default/locale`（只读）和 `/etc/environment` | `compose.yaml`、`Dockerfile`、`05-locale-proxy` |
+| 时区 / 地区 / 语言 | 首次构建/初始化时按代理出口 IP 自动探测国家与 IANA 时区（如 `Asia/Singapore` + `en_SG.UTF-8`、`Europe/London` + `en_GB.UTF-8`、`Europe/Vienna` + `en_GB.UTF-8`、`America/Los_Angeles` + `en_US.UTF-8`），界面语言始终保持纯英文；一旦写入 `/config/.region` 与 `.env` 即**永久锁定不再变动**。每次启动校验 `BOX_LOCKED_IP` 与受支持地区，发现 IP 变化或不支持地区先阻断告警 | `region.sh`、`05-locale-proxy`、`mac/lib-instance.sh`、`windows/goldcage.ps1` |
 | machine-id | 每台安装首次启动随机生成，存为 `/config/.machine-id`，每次启动复制到 `/etc/machine-id` | `10-identity` |
 | 主机名 | 启动脚本首次运行时随机生成（常见英文名加常见后缀，例如 `maya-desktop`），写进 env 文件的 `BOX_HOSTNAME`，之后不再变。容器没有改主机名的权限，所以必须在宿主机上、容器创建前定下来 | `mac/lib-instance.sh`、`compose.yaml` |
 | 硬件身份 | 容器首次启动时，从常见商用机型（Dell OptiPlex、联想 ThinkCentre、惠普 EliteDesk / ProDesk、华硕 PN 等）里随机选一款，按该厂商真实的格式生成序列号，UUID 随机，存进 `/config/.identity`（仅 root 可读），之后每次启动沿用 | `10-identity` |
@@ -87,8 +87,8 @@
 | 卷名与占位目录 | 卷名会出现在 `/proc/self/mountinfo` 里，新安装用通用名字；未设置的共享目录挂空的命名卷（`scratch-*`），不挂宿主机路径 | `compose.yaml` |
 | 网页标题 | `UI_TITLE`（默认 `Desktop`），也是 Chrome"安装为应用"时的默认名字。它也会出现在 Selkies 进程的环境里，所以默认不用项目名；安装时可以在 Chrome 的对话框里改名 | `compose.yaml` |
 | 硬件可见性 | 容器看到的是 Docker 虚拟机：CPU 没有型号，核数和内存是虚拟机分配的；没有 Wi‑Fi、蓝牙设备 | Docker Desktop |
-| Chrome 语言与同步 | 托管策略：`ApplicationLocaleValue=en-US`、`ForcedLanguages`、`SpellcheckLanguage`，禁止同步 `preferences` | `desktop/root/etc/opt/chrome/policies/managed/` |
-| Chrome 首选语言 | 每次启动把 `Preferences` 里的 `accept_languages` 改回 `en-US,en`，并清掉同步带进来的中文项 | `30-user-setup` |
+| Chrome 语言与同步 | 托管策略按当前地区自动匹配纯英文 `ApplicationLocaleValue`（`en-US` 或 `en-GB`）、`ForcedLanguages`（如 `["en-SG","en-GB","en"]`）与 `SpellcheckLanguage`，禁止同步 `preferences` | `region.sh`、`05-locale-proxy`、`box-update` |
+| Chrome 首选语言 | 每次启动按 `/etc/default/locale-region` 同步 `Preferences` 里的 `accept_languages`（纯英文）并清掉账号同步带进来的中文项 | `30-user-setup` |
 | 输入法 | 容器里不运行任何输入法进程（fcitx5 已安装，但默认不启动）。中文由宿主机的输入法组字，经 Selkies 送进来 | `30-user-setup`、第 7 节 |
 
 **为什么这样随机。** 代码一开源，所有人都知道默认值和生成规则。所以要求是三条：
