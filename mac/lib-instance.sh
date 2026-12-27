@@ -175,6 +175,9 @@ new_instance() {
 
 ensure_docker() {
   if ! docker info >/dev/null 2>&1; then
+    if [ ! -d "/Applications/Docker.app" ] && ! command -v docker >/dev/null 2>&1; then
+      fail "未检测到 Docker Desktop，请先安装 Docker Desktop（https://www.docker.com/products/docker-desktop/）后重试"
+    fi
     echo "正在启动 Docker Desktop..."
     open -a Docker
     local _
@@ -228,7 +231,46 @@ ask_proxy() {
   if [ "$host" = host.docker.internal ]; then PROXY_SHOWN="本机端口 ${port}"; else PROXY_SHOWN="${host}:${port}"; fi
 }
 
-# 首次克隆仓库时：从模板生成默认实例的配置，并询问上游代理
+# 非交互自动探测本机混合代理端口（优先使用 --proxy 参数，其次读取 macOS 系统代理设置，最后扫描常见客户端端口）
+auto_configure_proxy() {
+  local sb="$1" cand="" ans host port test_host code p sys_ports
+  if [ -n "${AUTO_PROXY:-}" ]; then
+    ans="${AUTO_PROXY// /}"; ans="${ans#*://}"; ans="${ans%/}"
+    if [[ "$ans" =~ ^[0-9]{1,5}$ ]]; then
+      host=host.docker.internal; port="$ans"
+    elif [[ "$ans" =~ ^([A-Za-z0-9.-]+):([0-9]{1,5})$ ]]; then
+      host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
+    else
+      fail "--proxy 格式无效（应为端口如 7890，或 IP:端口如 192.168.1.10:7890）：${AUTO_PROXY}"
+    fi
+    case "$host" in localhost|127.0.0.1) host=host.docker.internal ;; esac
+    test_host="$host"; [ "$host" = host.docker.internal ] && test_host=127.0.0.1
+    code="$(curl -s -o /dev/null -m 6 -w '%{http_code}' --socks5-hostname "${test_host}:${port}" https://www.gstatic.com/generate_204 2>/dev/null || true)"
+    [ "$code" = 204 ] || fail "指定的代理 ${test_host}:${port} 无法连通（需同时支持 SOCKS5 与 HTTP 的混合端口）"
+    cand="${host}:${port}"
+  else
+    sys_ports="$(scutil --proxy 2>/dev/null | awk '/(SOCKSPort|HTTPPort|HTTPSPort)[[:space:]]*:/ { print $3 }' | tr '\n' ' ')"
+    for p in $sys_ports 7890 7897 7891 10808 10809 20170 1080 3066 6152 6153; do
+      [[ "$p" =~ ^[0-9]{1,5}$ ]] || continue
+      [ "$p" -ge 1 ] && [ "$p" -le 65535 ] || continue
+      nc -z -G 1 127.0.0.1 "$p" >/dev/null 2>&1 || continue
+      code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' --socks5-hostname "127.0.0.1:${p}" https://www.gstatic.com/generate_204 2>/dev/null || true)"
+      if [ "$code" = 204 ]; then
+        host=host.docker.internal; port="$p"; cand="${host}:${port}"
+        break
+      fi
+    done
+    [ -n "$cand" ] || fail "自动探测未找到可用的本机 SOCKS5 混合代理端口。请确认代理软件已开启，或向用户获取端口后重跑：./mac/start.command --auto --proxy <端口或IP:端口>"
+  fi
+
+  sed -i '' -E "/\"outbounds\"/,/\}/ s/\"server\": \"[^\"]*\"/\"server\": \"${host}\"/" "$sb"
+  sed -i '' -E "s/\"server_port\": [0-9]+/\"server_port\": ${port}/" "$sb"
+  set_env PROXY_URL "http://${host}:${port}"
+  if [ "$host" = host.docker.internal ]; then PROXY_SHOWN="本机端口 ${port}"; else PROXY_SHOWN="${host}:${port}"; fi
+  echo "  ✓ 已自动探测并配置上游代理：${PROXY_SHOWN}"
+}
+
+# 首次克隆仓库时：从模板生成默认实例的配置，并询问（或 --auto 自动探测）上游代理
 first_run_default() {
   if [ ! -f .env ] && [ -f .env.example ]; then
     cp .env.example .env
@@ -238,13 +280,19 @@ first_run_default() {
     # 先写到临时文件，填完才放到位：中途关掉窗口的话，下次还会重新询问
     local tmp; tmp="$(mktemp)"
     cp proxy/sing-box.json.example "$tmp"
-    echo
-    echo "【首次配置：上游代理】"
-    echo "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
-    ask_proxy "$tmp" 7890
+    if [ "${AUTO_DEPLOY:-0}" = "1" ]; then
+      auto_configure_proxy "$tmp"
+    else
+      echo
+      echo "【首次配置：上游代理】"
+      echo "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
+      ask_proxy "$tmp" 7890
+      echo "  已写入上游代理：${PROXY_SHOWN}"
+    fi
     chmod 644 "$tmp"
     mv "$tmp" proxy/sing-box.json
-    echo "  已写入上游代理：${PROXY_SHOWN}"
+  elif [ "${AUTO_DEPLOY:-0}" = "1" ] && [ -n "${AUTO_PROXY:-}" ] && [ -f proxy/sing-box.json ]; then
+    auto_configure_proxy "proxy/sing-box.json"
   fi
 }
 
@@ -378,7 +426,7 @@ check_and_lock_region_ip() {
     fi
     echo
     echo "  ⚠ 警告：未能通过代理探测到当前出口 IP（代理软件可能未启动、端口未通或节点超时）！"
-    if [ ! -t 0 ]; then
+    if [ ! -t 0 ] || [ "${AUTO_DEPLOY:-0}" = "1" ]; then
       block_and_stop_if_running "无法验证代理出口 IP，已自动阻断启动"
     fi
     read -r -p "  是否仍要强制继续启动？(y/N，直接回车取消并阻断)：" ans
@@ -397,8 +445,8 @@ check_and_lock_region_ip() {
     if [ "$mode" = "--check-only" ]; then
       fail "检测到不受支持的代理出口地区（${PROBED_CC}），请切换代理节点后再构建"
     fi
-    if [ ! -t 0 ]; then
-      block_and_stop_if_running "检测到不受支持的代理出口地区（${PROBED_CC}），已自动阻断启动"
+    if [ ! -t 0 ] || [ "${AUTO_DEPLOY:-0}" = "1" ]; then
+      block_and_stop_if_running "检测到不受支持的代理出口地区（${PROBED_CC}），已自动阻断启动。请提醒用户切换至美国、新加坡、英国、日本、欧盟等受支持节点并开启全局模式"
     fi
     read -r -p "  已阻断本次启动。如你明确知晓并接受风险仍要强制打开，请输入 yes（直接回车取消）：" ans
     if [ "$ans" != "yes" ]; then
@@ -433,7 +481,7 @@ check_and_lock_region_ip() {
       echo
       echo "  ⚠ 警告：当前代理出口地区（${PROBED_IP} · ${PROBED_CC} / ${PROBED_TZ}）与本实例锁定的环境（${cur_cc} / ${cur_tz}）不一致！"
       echo "    （为保护账号指纹稳定，已构建好的容器内部环境 ${cur_tz} 不会被修改）"
-      if [ ! -t 0 ]; then
+      if [ ! -t 0 ] || [ "${AUTO_DEPLOY:-0}" = "1" ]; then
         block_and_stop_if_running "出口地区（${PROBED_CC}）与实例锁定环境（${cur_cc}）不一致，已自动阻断"
       fi
       read -r -p "  是否接受此次出口风险并继续打开？(y/N，直接回车取消并阻断)：" ans
@@ -457,7 +505,7 @@ check_and_lock_region_ip() {
     echo "    · 原锁定出口 IP：${locked_ip}（锁定环境：${cur_cc} · ${cur_tz} · ${cur_lang}）"
     echo "    · 当前新出口 IP：${PROBED_IP}（当前位置：${PROBED_CC} · ${PROBED_TZ}）"
     echo "    （注：若确认继续，容器内部已构建好的地区与时区 ${cur_tz} 仍将保持锁定不变）"
-    if [ ! -t 0 ]; then
+    if [ ! -t 0 ] || [ "${AUTO_DEPLOY:-0}" = "1" ]; then
       block_and_stop_if_running "代理出口 IP 已变化（${locked_ip} → ${PROBED_IP}），已自动阻断；请在终端交互确认或切回原节点"
     fi
     read -r -p "  是否接受本次 IP 变更风险并继续打开？(y/N，直接回车取消并阻断)：" ans

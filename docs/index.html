@@ -154,10 +154,11 @@ footer h3{font-size:16px;margin-bottom:6px}
    <p class="sub">给 Claude 一只金丝笼</p>
    <p class="lead">在 Docker 里运行的隔离 Linux 桌面。Claude 桌面版、Claude Code 和 Chrome 都住在笼子里：时区、语言、网络出口固定不变，全部流量经宿主机代理出去，代理一断就断网。你在浏览器里打开 <code>127.0.0.1:3000</code> 就能使用。</p>
    <div class="cta">
-    <a class="btn main" href="#start">快速开始</a>
+    <a class="btn main" href="#start">🤖 AI 一键自动部署 / 快速开始</a>
     <a class="btn ghost" href="https://github.com/jidouqie/goldcage">查看源码</a>
    </div>
-   <p class="fine">免费、源码公开。作者 jidouqie，X / Bilibili / 抖音 / YouTube / 公众号 全网同名「吉豆茄」，欢迎关注。主要在 macOS（Apple 芯片）上测试。</p>
+   <div class="code" style="margin:18px 0 12px;max-width:640px"><pre><code style="white-space:pre-wrap;word-break:break-word">请阅读 https://github.com/jidouqie/goldcage 的 README（按「给 AI Agent 的全自动部署指令」执行），在我的电脑上全自动完成 GoldCage 克隆、代理探测、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。</code></pre><button type="button">复制给 AI 一键部署</button></div>
+   <p class="fine">支持复制上方提示词交给 Claude Code / Cursor / Codex 等 AI 全自动部署 · 免费、源码公开 · 作者 jidouqie（X / Bilibili / 抖音 / YouTube / 公众号 全网同名「吉豆茄」）。</p>
   </div>
  </div>
  <p class="credit">形象：Claude 大小姐 · 金丝笼（AI 生成），基于 ZipZipPipe「Claude娘」二创</p>
@@ -231,7 +232,7 @@ footer h3{font-size:16px;margin-bottom:6px}
  <div class="wrap">
   <h2>快速开始</h2>
   <p class="lead">需要 Docker Desktop（建议给它 8 GB 内存）、一个提供 SOCKS5 端口的本机代理软件，以及 Chrome 或 Edge 浏览器。</p>
-  <div class="code" style="margin:0 0 24px"><pre><code>请阅读 https://github.com/jidouqie/goldcage 的 README（重点阅读「给 AI Agent 的全自动部署指令」一节），在我的电脑上全自动完成 GoldCage 克隆、本机代理端口探测、配置生成、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。</code></pre><button type="button">复制给 AI 自动部署</button></div>
+  <div class="code" style="margin:0 0 24px"><pre><code style="white-space:pre-wrap;word-break:break-word">请阅读 https://github.com/jidouqie/goldcage 的 README（按「给 AI Agent 的全自动部署指令」执行），在我的电脑上全自动完成 GoldCage 克隆、代理探测、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。</code></pre><button type="button">复制给 AI 自动部署</button></div>
   <ol class="steps" id="steps"></ol>
   <p class="mac"><b>双击脚本更省事（Mac &amp; Windows 测试版）：</b>macOS 双击 <code>mac/start.command</code>，Windows（测试版）双击 <code>windows\start.bat</code>。第一次运行时会自动生成配置、实测代理端口、映射共享目录并自动打通宿主机 SSH（<code>hostrun</code>），随后构建、启动并打开独立桌面窗口。日常维护用 <code>stop</code>、<code>hostrun</code>、<code>update</code>、<code>check</code>、<code>config</code>、<code>rebuild</code> 即可。</p>
  </div>

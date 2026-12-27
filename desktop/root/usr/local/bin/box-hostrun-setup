@@ -322,7 +322,11 @@ if [ "$HOST_OS" = "windows" ]; then
     *PSVersion*|*Hashtable*) HOST_LOGIN_SHELL="powershell" ;;
   esac
 fi
-ok "识别宿主机系统：${HOST_OS}${HOST_LOGIN_SHELL:+（SSH 登录 Shell: ${HOST_LOGIN_SHELL}）}"
+if [ "$HOST_OS" = "windows" ]; then
+  ok "识别宿主机系统：${HOST_OS}（SSH 登录 Shell: ${HOST_LOGIN_SHELL}）"
+else
+  ok "识别宿主机系统：${HOST_OS}"
+fi
 
 HOST_SHELL=""
 if [ "$HOST_OS" = "windows" ]; then

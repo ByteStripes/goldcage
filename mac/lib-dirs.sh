@@ -135,12 +135,35 @@ setup_hostrun_dirs() {
 }
 
 setup_dirs() {
-  local force="${1:-}" hr_cur warn_data="yes"
+  local force="${1:-}" hr_cur warn_data="yes" d def_skills def_code
+  if [ "${AUTO_DEPLOY:-0}" = "1" ]; then
+    [ -n "$(get_env DATA_DIR)" ] || set_env DATA_DIR ""
+    if [ "${AUTO_ISOLATION:-0}" = "1" ] || [ "$(get_env HOSTRUN_ENABLED)" = "0" ]; then
+      set_env HOSTRUN_ENABLED 0
+      set_env SKILLS_DIR ""
+      set_env DESKTOP_DIR ""
+      set_env DOWNLOADS_DIR ""
+      set_env CODE_DIR ""
+      echo "  ✓ 自动配置：纯隔离模式（HOSTRUN_ENABLED=0）"
+    else
+      set_env HOSTRUN_ENABLED 1
+      def_skills="$(get_env SKILLS_DIR)"; def_skills="${def_skills:-$HOME/.agents/skills}"
+      mkdir -p "$def_skills" 2>/dev/null || true
+      set_env SKILLS_DIR "$def_skills"
+      [ -z "$(get_env DESKTOP_DIR)" ]   && [ -d "$HOME/Desktop" ]   && set_env DESKTOP_DIR "$HOME/Desktop"
+      [ -z "$(get_env DOWNLOADS_DIR)" ] && [ -d "$HOME/Downloads" ] && set_env DOWNLOADS_DIR "$HOME/Downloads"
+      def_code="$(get_env CODE_DIR)"; def_code="${def_code:-$HOME/code}"
+      mkdir -p "$def_code" 2>/dev/null || true
+      set_env CODE_DIR "$def_code"
+      echo "  ✓ 自动配置共享目录：/skills ⇔ $def_skills | /workspace/code ⇔ $def_code"
+    fi
+    return 0
+  fi
   hr_cur="$(get_env HOSTRUN_ENABLED)"
   [ "${hr_cur:-1}" = "1" ] && warn_data="no"
   ask_dir DATA_DIR "用户数据目录（Chrome 资料、Claude 登录状态，建议直接回车放 Docker 内部存储）" \
           "-" yes "$force" "$warn_data"
-  local d; d="$(get_env DATA_DIR)"
+  d="$(get_env DATA_DIR)"
   if [ -n "$d" ]; then chmod 700 "$d"; fi   # 只允许当前用户访问
   setup_hostrun_dirs "$force"
   return 0

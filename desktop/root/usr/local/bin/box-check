@@ -41,7 +41,7 @@ echo "  PCI 设备数: $(ls /sys/bus/pci/devices 2>/dev/null | wc -l)   USB 设�
 echo "  CPU: $(grep -m1 -E 'model name|Hardware|CPU part' /proc/cpuinfo | cut -d: -f2- | xargs)  （CPU 型号可见属正常）"
 echo "  内核: $(uname -r)"
 
-hdr "4. 挂载路径（不应出现真机用户名）"
+hdr "4. 挂载路径（开启宿主机互通时显示共享目录属正常；纯隔离模式下不出现真机路径）"
 awk '{print $4" -> "$5}' /proc/self/mountinfo | grep -vE '^/ -> /(proc|sys|dev)|^/ -> /$' \
   | grep -E '/Users/|/home/|[A-Za-z]:|/mnt/|/run/host' | sed 's/^/  /' || true
 grep -E ' /(workspace/|skills )' /proc/self/mountinfo | awk '{print "  "$5" 来源: "$4}' || true

@@ -8,6 +8,9 @@
 #   修订：qGfMmHo-LjKCFXmV22SXjxnX
 param(
     [ValidateSet('start', 'config', 'rebuild', 'hostrun', 'claude', 'shell')][string]$Action = 'start',
+    [switch]$Auto,
+    [string]$Proxy = '',
+    [switch]$PureIsolation,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$PassArgs = @()
 )
 
@@ -28,7 +31,7 @@ function Invoke-Compose {
 function Fail($msg) {
     Write-Host ""
     Write-Host "✗ $msg" -ForegroundColor Red
-    Read-Host "按回车关闭" | Out-Null
+    if (-not $Auto) { Read-Host "按回车关闭" | Out-Null }
     exit 1
 }
 
@@ -179,6 +182,38 @@ function Setup-HostrunDirs([bool]$Force) {
 }
 
 function Setup-Dirs([bool]$Force) {
+    if ($Auto) {
+        if ($null -eq (Get-EnvValue 'DATA_DIR')) { Set-EnvValue 'DATA_DIR' '' }
+        if ($PureIsolation -or (Get-EnvValue 'HOSTRUN_ENABLED') -eq '0') {
+            Set-EnvValue 'HOSTRUN_ENABLED' '0'
+            Set-EnvValue 'SKILLS_DIR' ''
+            Set-EnvValue 'DESKTOP_DIR' ''
+            Set-EnvValue 'DOWNLOADS_DIR' ''
+            Set-EnvValue 'CODE_DIR' ''
+            Write-Host "  ✓ 自动配置：纯隔离模式（HOSTRUN_ENABLED=0）" -ForegroundColor Green
+        } else {
+            Set-EnvValue 'HOSTRUN_ENABLED' '1'
+            $profileNorm = ($env:USERPROFILE -replace '\\', '/').TrimEnd('/')
+            $curSkills = Get-EnvValue 'SKILLS_DIR'
+            $defSkills = if ($curSkills) { $curSkills } else { "$profileNorm/.agents/skills" }
+            New-Item -ItemType Directory -Force -Path $defSkills -ErrorAction SilentlyContinue | Out-Null
+            Set-EnvValue 'SKILLS_DIR' $defSkills
+            if (-not (Get-EnvValue 'DESKTOP_DIR')) {
+                $deskRaw = [Environment]::GetFolderPath('Desktop')
+                if ($deskRaw -and (Test-Path -LiteralPath $deskRaw -PathType Container)) { Set-EnvValue 'DESKTOP_DIR' (($deskRaw -replace '\\', '/').TrimEnd('/')) }
+            }
+            if (-not (Get-EnvValue 'DOWNLOADS_DIR')) {
+                $dlRaw = Join-Path $env:USERPROFILE 'Downloads'
+                if (Test-Path -LiteralPath $dlRaw -PathType Container) { Set-EnvValue 'DOWNLOADS_DIR' (($dlRaw -replace '\\', '/').TrimEnd('/')) }
+            }
+            $curCode = Get-EnvValue 'CODE_DIR'
+            $defCode = if ($curCode) { $curCode } elseif (Test-Path -LiteralPath 'D:\') { 'D:/code' } else { "$profileNorm/code" }
+            New-Item -ItemType Directory -Force -Path $defCode -ErrorAction SilentlyContinue | Out-Null
+            Set-EnvValue 'CODE_DIR' $defCode
+            Write-Host "  ✓ 自动配置共享目录：/skills ⇔ $defSkills | /workspace/code ⇔ $defCode" -ForegroundColor Green
+        }
+        return
+    }
     $note = @(
         '说明：Windows 上把用户数据放在真机文件夹，可能出现 SSH 私钥权限报错、Chrome 偶尔变慢；',
         '      放在 Docker 内部存储最稳定（会占用 Docker 虚拟磁盘 1-2 GB）。'
@@ -290,6 +325,7 @@ function Test-AndLockRegionIp {
     if (-not $ip -or -not $cc -or -not $tz) {
         Write-Host ""
         Write-Host "  ⚠ 警告：未能通过代理探测到当前出口 IP（代理软件可能未启动、端口未通或节点超时）！" -ForegroundColor Yellow
+        if ($Auto) { Stop-AndBlockStartup "无法验证代理出口 IP，已自动阻断启动" }
         $ans = Read-Host "  是否仍要强制继续启动？(y/N，直接回车取消并阻断)"
         if ($ans -notmatch '^[yY]') {
             Stop-AndBlockStartup "已阻断启动，请确认代理节点正常后再试"
@@ -307,6 +343,7 @@ function Test-AndLockRegionIp {
         Write-Host "  🚨 严重警告：检测到当前代理出口 IP（$ip · $cc $cnName）属于 Claude 官方不受支持的地区！" -ForegroundColor Red
         Write-Host "     （不支持地区含中国大陆 CN、香港 HK、澳门 MO、俄罗斯 RU 等，详见 anthropic.com/supported-countries）" -ForegroundColor Yellow
         Write-Host "     使用该出口极易导致无法登录或触发账号风控封禁（常见原因：选了香港节点，或代理未开全局模式导致分流直连）。" -ForegroundColor Yellow
+        if ($Auto) { Stop-AndBlockStartup "检测到不受支持的代理出口地区（$cc），已自动阻断启动。请提醒用户切换至美国、新加坡、英国、日本、欧盟等受支持地区节点并开启全局模式" }
         $ans = (Read-Host "  已阻断本次启动。如你明确知晓并接受风险仍要强制打开，请输入 yes（直接回车取消）").Trim()
         if ($ans -ne 'yes') {
             Stop-AndBlockStartup "已取消启动。请切换至美国、新加坡、英国、日本、欧盟等受支持地区节点并开启全局模式后重试"
@@ -339,6 +376,7 @@ function Test-AndLockRegionIp {
             Write-Host ""
             Write-Host "  ⚠ 警告：当前代理出口地区（$ip · $cc / $tz）与本实例锁定的环境（$curCc / $curTz）不一致！" -ForegroundColor Yellow
             Write-Host "    （为保护账号指纹稳定，已构建好的容器内部环境 $curTz 不会被修改）" -ForegroundColor DarkGray
+            if ($Auto) { Stop-AndBlockStartup "出口地区（$cc）与实例锁定环境（$curCc）不一致，已自动阻断" }
             $ans = Read-Host "  是否接受此次出口风险并继续打开？(y/N，直接回车取消并阻断)"
             if ($ans -notmatch '^[yY]') {
                 Stop-AndBlockStartup "已阻断启动。请切回 $curCc（$curTz）代理节点后再启动"
@@ -355,6 +393,7 @@ function Test-AndLockRegionIp {
         Write-Host "    · 原锁定出口 IP：$lockedIp（锁定环境：$curCc · $curTz · $curLang）" -ForegroundColor Cyan
         Write-Host "    · 当前新出口 IP：$ip（当前位置：$cc · $tz）" -ForegroundColor Yellow
         Write-Host "    （注：若确认继续，容器内部已构建好的地区与时区 $curTz 仍将保持锁定不变）" -ForegroundColor DarkGray
+        if ($Auto) { Stop-AndBlockStartup "代理出口 IP 已变化（$lockedIp → $ip），已自动阻断；请在终端交互确认或切回原节点" }
         $ans = Read-Host "  是否接受本次 IP 变更风险并继续打开？(y/N，直接回车取消并阻断)"
         if ($ans -notmatch '^[yY]') {
             Stop-AndBlockStartup "已阻断启动。请切回原代理节点（$lockedIp）后再重新启动"
@@ -681,11 +720,16 @@ function Check-DockerResources {
 }
 
 function Ensure-Docker {
-    docker info *> $null
-    if ($LASTEXITCODE -eq 0) { Check-DockerResources; return }
-    Write-Host "正在启动 Docker Desktop..."
+    if (Get-Command docker -ErrorAction SilentlyContinue) {
+        docker info *> $null
+        if ($LASTEXITCODE -eq 0) { Check-DockerResources; return }
+    }
     $exe = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-    if (Test-Path $exe) { Start-Process $exe }
+    if (-not (Test-Path -LiteralPath $exe) -and -not (Get-Command docker -ErrorAction SilentlyContinue)) {
+        Fail "未检测到 Docker Desktop，请先安装 Docker Desktop（https://www.docker.com/products/docker-desktop/）并开启 WSL 2 后重试"
+    }
+    Write-Host "正在启动 Docker Desktop..."
+    if (Test-Path -LiteralPath $exe) { Start-Process $exe }
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 2
         docker info *> $null
@@ -838,37 +882,72 @@ if (-not (Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath $Example
 }
 $SingBox = Join-Path $Root 'proxy/sing-box.json'
 $SingBoxExample = Join-Path $Root 'proxy/sing-box.json.example'
-if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBoxExample)) {
-    Write-Host ""
-    Write-Host "【首次配置：上游代理】" -ForegroundColor Cyan
-    Write-Host "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
-    Write-Host "  代理软件装在这台电脑上：只填端口，例如 7890"
-    Write-Host "  代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（那台电脑的代理要开启「允许局域网连接」）"
-    while ($true) {
-        $raw = Read-Host "  请输入代理（直接回车默认 7890）"
-        if ($null -eq $raw) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
-        $ans = $raw.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
-        if ($ans -eq '') { $ans = '7890' }
-        if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
-        elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
-        else { Write-Host "  ✗ 格式不对：只填端口（7890），或者填 IP:端口（192.168.1.10:7890）" -ForegroundColor Yellow; continue }
-        if ($port -lt 1 -or $port -gt 65535) { Write-Host "  ✗ 端口要在 1 到 65535 之间" -ForegroundColor Yellow; continue }
-        # 容器里的 127.0.0.1 是容器自己，本机代理要经 host.docker.internal 访问
-        if ($proxyHost -in 'localhost', '127.0.0.1') { $proxyHost = 'host.docker.internal' }
-        Write-Host "  正在测试代理..." -NoNewline
-        if (Test-Proxy $proxyHost $port) { Write-Host " 可以连通" -ForegroundColor Green; break }
-        Write-Host " 连不通" -ForegroundColor Yellow
-        $yn = Read-Host "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址"
-        if ($null -eq $yn) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
-        if ($yn -match '^[yY]') { break }
+if ((-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBoxExample)) -or ($Auto -and $Proxy)) {
+    $proxyHost = ''; $port = 0
+    if ($Auto) {
+        if ($Proxy) {
+            $ans = $Proxy.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
+            if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
+            elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
+            else { Fail "-Proxy 参数格式无效（应为端口如 7890，或 IP:端口如 192.168.1.10:7890）：$Proxy" }
+            if ($proxyHost -in 'localhost', '127.0.0.1') { $proxyHost = 'host.docker.internal' }
+            if (-not (Test-Proxy $proxyHost $port)) { Fail "指定的代理 ${proxyHost}:$port 无法连通（需同时支持 SOCKS5 与 HTTP 的混合端口）" }
+        } else {
+            $cands = [System.Collections.Generic.List[int]]::new()
+            try {
+                $ie = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+                if ($ie -and $ie.ProxyServer) {
+                    foreach ($m in [regex]::Matches([string]$ie.ProxyServer, ':([0-9]{2,5})')) {
+                        $p = [int]$m.Groups[1].Value
+                        if ($p -ge 1 -and $p -le 65535 -and -not $cands.Contains($p)) { $cands.Add($p) }
+                    }
+                }
+            } catch { }
+            foreach ($p in @(7890, 7897, 7891, 10808, 10809, 20170, 1080, 3066)) {
+                if (-not $cands.Contains($p)) { $cands.Add($p) }
+            }
+            foreach ($p in $cands) {
+                if ((Test-PortLocal $p) -and (Test-Proxy 'host.docker.internal' $p)) {
+                    $proxyHost = 'host.docker.internal'; $port = $p; break
+                }
+            }
+            if ($port -le 0) {
+                Fail "自动探测未找到可用的本机 SOCKS5 混合代理端口。请确认代理软件已开启，或向用户询问端口后重跑：powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\goldcage.ps1 -Action start -Auto -Proxy <端口或IP:端口>"
+            }
+        }
+    } else {
+        Write-Host ""
+        Write-Host "【首次配置：上游代理】" -ForegroundColor Cyan
+        Write-Host "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
+        Write-Host "  代理软件装在这台电脑上：只填端口，例如 7890"
+        Write-Host "  代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（那台电脑的代理要开启「允许局域网连接」）"
+        while ($true) {
+            $raw = Read-Host "  请输入代理（直接回车默认 7890）"
+            if ($null -eq $raw) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
+            $ans = $raw.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
+            if ($ans -eq '') { $ans = '7890' }
+            if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
+            elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
+            else { Write-Host "  ✗ 格式不对：只填端口（7890），或者填 IP:端口（192.168.1.10:7890）" -ForegroundColor Yellow; continue }
+            if ($port -lt 1 -or $port -gt 65535) { Write-Host "  ✗ 端口要在 1 到 65535 之间" -ForegroundColor Yellow; continue }
+            # 容器里的 127.0.0.1 是容器自己，本机代理要经 host.docker.internal 访问
+            if ($proxyHost -in 'localhost', '127.0.0.1') { $proxyHost = 'host.docker.internal' }
+            Write-Host "  正在测试代理..." -NoNewline
+            if (Test-Proxy $proxyHost $port) { Write-Host " 可以连通" -ForegroundColor Green; break }
+            Write-Host " 连不通" -ForegroundColor Yellow
+            $yn = Read-Host "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址"
+            if ($null -eq $yn) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
+            if ($yn -match '^[yY]') { break }
+        }
     }
-    $json = [IO.File]::ReadAllText($SingBoxExample)
-    $json = $json -replace '"server": "host\.docker\.internal"', ('"server": "' + $proxyHost + '"')
-    $json = $json -replace '"server_port": [0-9]+', ('"server_port": ' + $port)
+    $srcSb = if (Test-Path -LiteralPath $SingBox) { $SingBox } else { $SingBoxExample }
+    $json = [IO.File]::ReadAllText($srcSb)
+    $json = [regex]::Replace($json, '("outbounds"[\s\S]*?"server":\s*")[^"]*(")', "`${1}$proxyHost`${2}")
+    $json = [regex]::Replace($json, '("outbounds"[\s\S]*?"server_port":\s*)[0-9]+', "`${1}$port")
     [IO.File]::WriteAllText($SingBox, $json, (New-Object Text.UTF8Encoding($false)))
     if (Test-Path -LiteralPath $EnvFile) { Set-EnvValue 'PROXY_URL' "http://${proxyHost}:$port" }
     if ($proxyHost -eq 'host.docker.internal') { $shown = "本机端口 $port" } else { $shown = "${proxyHost}:$port" }
-    Write-Host "  已写入上游代理：$shown" -ForegroundColor Green
+    Write-Host "  ✓ 已配置上游代理：$shown" -ForegroundColor Green
 }
 if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
 
@@ -987,7 +1066,7 @@ if ($Action -eq 'hostrun') {
         Start-Box $false
     }
     Ensure-Hostrun $true
-    Read-Host "按回车关闭" | Out-Null
+    if (-not $Auto) { Read-Host "按回车关闭" | Out-Null }
     exit 0
 }
 
@@ -999,10 +1078,12 @@ if ($Action -eq 'start') {
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; $up = $true } catch { }
     if ($up) {
         Test-AndLockRegionIp
-        Write-Host "GoldCage 已在运行，正在打开桌面..."
+        Write-Host "GoldCage 已在运行：$url" -ForegroundColor Green
         Ensure-Hostrun $false
-        Open-Desktop $url
-        Update-DesktopShortcut $url
+        if (-not $Auto) {
+            Open-Desktop $url
+            Update-DesktopShortcut $url
+        }
         exit 0
     }
 }
@@ -1027,4 +1108,8 @@ if ($Action -eq 'config') {
     if ($yn -match '^[nN]') { exit 0 }
     Invoke-Compose down *> $null
 }
-Start-Box $true
+Start-Box (-not $Auto)
+if ($Auto) {
+    $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
+    Write-Host "GoldCage 自动部署完成：http://127.0.0.1:$port" -ForegroundColor Green
+}

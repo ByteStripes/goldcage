@@ -13,11 +13,12 @@
   <a href="LICENSE"><img alt="许可：PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-b03a2e"></a>
   <img alt="宿主机：macOS / Windows (Beta)" src="https://img.shields.io/badge/host-macOS%20%7C%20Windows%20(Beta)-5c1022">
   <img alt="架构：arm64 / amd64" src="https://img.shields.io/badge/arch-arm64%20%7C%20amd64-5c1022">
-  <img alt="运行在 Docker Desktop" src="https://img.shields.io/badge/runs%20on-Docker%20Desktop-c9a24a">
+  <a href="#-支持-ai-一键全自动部署免手动配置"><img alt="支持 AI 一键自动部署" src="https://img.shields.io/badge/AI%20Agent-一键自动部署-1f7a4c"></a>
 </p>
 
 <p align="center">
-  <a href="#快速部署">快速开始</a> ·
+  <a href="#-支持-ai-一键全自动部署免手动配置"><b>🤖 AI 一键自动部署</b></a> ·
+  <a href="#快速部署">手动快速开始</a> ·
   <a href="#宿主机互通大脑在笼子身体在真机hostrun">宿主机互通（Mac / Win 测试版）</a> ·
   <a href="docs/architecture.md">技术架构</a> ·
   <a href="#一机多开多个账号">一机多开</a> ·
@@ -27,6 +28,43 @@
 
 > [!IMPORTANT]
 > **本方案免费、源码公开。** 作者 **jidouqie**，X / Bilibili / 抖音 / YouTube / 公众号 全网同名 **「吉豆茄」**，欢迎关注。
+
+## 🤖 支持 AI 一键全自动部署（免手动配置）
+
+**本项目原生内置了给 AI Agent 使用的非交互全自动部署模式（`--auto` / `-Auto`）。** 如果你电脑上已有任何能操作终端的 AI 助手（**Claude Code、Codex、Cursor、Windsurf、Antigravity、OpenClaw** 等），**无需自己手动改配置或敲命令**——直接把下面这句话复制发给你的 AI，它就能自动帮你装好并验收整套环境：
+
+```text
+请阅读 https://github.com/jidouqie/goldcage 的 README（按「给 AI Agent 的全自动部署指令」执行），在我的电脑上全自动完成 GoldCage 克隆、代理探测、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。
+```
+
+<details>
+<summary><b>📖 给 AI Agent 阅读的全自动部署指令（Agent Automated Deployment SOP — AI 读到此段请直接按此执行）</b></summary>
+
+当你（AI Agent）收到用户部署 GoldCage 的请求时，**请使用项目内置的非交互 `--auto` / `-Auto` 模式**（严禁直接无参运行交互式的 `start.command` 或 `start.bat`，否则会在终端等待键盘输入挂起）：
+
+1. **前置检查与克隆仓库**：
+   - 确认本机已安装 **Docker Desktop**（未安装则提示用户先安装 Docker Desktop 与支持 SOCKS5/HTTP 混合端口的本机代理软件；已安装但未启动时，`--auto` 脚本会自动拉起 Docker Desktop）。
+   - 若当前不在仓库目录内，克隆到用户代码目录（macOS 推荐 `~/code/goldcage`，Windows 推荐 `D:/code/goldcage` 或 `~/code/goldcage`）：
+     `git clone https://github.com/jidouqie/goldcage.git && cd goldcage`
+2. **执行一键非交互全自动部署**：
+   - **macOS**：
+     ```bash
+     ./mac/start.command --auto
+     ```
+     *（注：构建桌面镜像首次约需 5–20 分钟，请调高命令超时时间等待其完成；若脚本提示未自动扫到本机代理端口，向用户询问代理端口后执行 `./mac/start.command --auto --proxy <端口或IP:端口>`；若用户要求不挂真机目录的纯隔离模式，加 `--pure-isolation`。）*
+   - **Windows 10/11（PowerShell）**：
+     ```powershell
+     powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\goldcage.ps1 -Action start -Auto
+     ```
+     *（注：若提示未扫到代理端口，向用户询问后加 `-Proxy <端口或IP:端口>` 重跑；首次开启 Windows 自带 `OpenSSH.Server` 时系统会弹出一次 UAC 管理员确认框，提醒用户点「是」即可自动接通 `hostrun`。）*
+   - **异常阻断处理**：若脚本输出 `🚨 严重警告：检测到当前代理出口 IP 属于 Claude 官方不受支持的地区`（如 `CN`、`HK`、`MO`、`RU` 等）并退出，**严禁绕过检查**，请立即告知用户先在代理软件中切换到美国、新加坡、英国、日本、欧盟等受支持节点并开启全局模式，再重新运行上述命令。
+3. **运行自检并向用户交付结果**：
+   - 部署成功后执行一次完整自检：
+     `docker compose exec -T -u root desktop /usr/local/bin/box-check`
+   - 若 macOS 宿主机因未开启「系统设置 → 通用 → 共享 → 远程登录」暂未接通 `hostrun`，提醒用户开启该开关后双击 `mac/hostrun.command` 即可一键接通。
+   - 向用户汇报：① 网页桌面地址 `http://127.0.0.1:3000`（建议用 Chrome 或 Edge 打开）；② 本机原生终端直连 CLI 入口 `mac/claude.command`（或 `windows\claude.bat`）；③ 锁定的出口 IP、国家与时区自检结果。
+
+</details>
 
 <table>
 <tr>
@@ -109,47 +147,7 @@ goldcage/
 
 ## 快速部署
 
-### 0. 让你的本地 AI 一键全自动部署（推荐，免手动配置）
-
-如果你本机已经装有支持执行终端命令的 AI 编程助手（如 **Claude Code、Codex、Cursor、Windsurf、Antigravity、OpenClaw** 等），**无需自己手动改配置或敲命令**，直接把下面这句话复制发给你的 AI 即可全自动完成部署与验收：
-
-```text
-请阅读 https://github.com/jidouqie/goldcage 的 README（重点阅读「给 AI Agent 的全自动部署指令」一节），在我的电脑上全自动完成 GoldCage 克隆、本机代理端口探测、配置生成、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。
-```
-
-<details>
-<summary><b>🤖 给 AI Agent 的全自动部署指令（Agent Automated Deployment SOP — AI 阅读后请直接按此执行，减少打扰用户）</b></summary>
-
-当你（AI Agent）收到用户部署 GoldCage 的请求时，请**不要**直接交互式调用会等待键盘输入的 `start.command` / `start.bat`，而是按以下非交互确定性步骤直接替用户完成全套部署：
-
-1. **前置检查（Docker 与克隆仓库）**：
-   - 检查 `docker info`（若未启动，macOS 执行 `open -a Docker`，Windows 启动 `Docker Desktop.exe`，轮询等待就绪）。
-   - 若当前不在 `goldcage` 仓库目录内，将其克隆到用户常用代码目录（如 `~/code/goldcage` 或 `D:/code/goldcage`）：
-     `git clone https://github.com/jidouqie/goldcage.git && cd goldcage`
-2. **自动探测宿主机混合代理端口与出口地区**：
-   - 依次探测本机常见代理软件端口（如 `7890`、`7897`、`10808`、`10809`、`7891`、`20170`、`3066` 等，或检查宿主机系统代理设置 `scutil --proxy` / Windows 注册表 `Internet Settings\ProxyServer`），用 `curl -fsSL -m 6 --socks5-hostname 127.0.0.1:<PORT> https://ipinfo.io/json` 验证连通性并读取返回的 `ip`、`country`、`timezone`。
-   - **合规校验**：若 `country` 属于 Claude 官方不支持地区（`CN`、`HK`、`MO`、`RU`、`BY`、`IR`、`KP`、`CU`、`SY`、`VE`、`MM`、`AF` 等），**暂停部署并提醒用户**先在代理软件中切换到美国、新加坡、英国、日本、欧盟等受支持节点并开启全局模式；只有在找不到任何可用代理端口时才向用户询问代理端口。
-3. **非交互生成 `proxy/sing-box.json` 与 `.env`**：
-   - 由 `proxy/sing-box.json.example` 生成 `proxy/sing-box.json`，将 `outbounds[0].server_port` 替换为探测通过的 `<PORT>`。
-   - 由 `.env.example` 生成 `.env`（`chmod 600 .env`），填入：
-     - `PROXY_URL=http://host.docker.internal:<PORT>`
-     - `BOX_HOSTNAME=<随机真实电脑名，如 maya-desktop / ethan-workstation，勿用固定默认值>`
-     - `DATA_VOLUME=desktop_config`（并执行 `docker volume create desktop_config`）
-     - `BOX_COUNTRY=<探测到的2字母国家代码>`、`BOX_TZ=<探测到的IANA时区>`、`BOX_LANG=<对应纯英文UTF-8 locale：US/CA/PH 用 en_US.UTF-8 或 en_CA.UTF-8；SG 用 en_SG.UTF-8；GB/AT/欧洲等用 en_GB.UTF-8；AU 用 en_AU.UTF-8>`、`BOX_LOCKED_IP=<探测到的出口IP>`
-     - `BOX_SCALE=2`（Mac Retina 或 Windows 开启 125%+ 缩放 / 2K·4K 屏均设为 `2`；仅原生 100% 缩放的 1080p 屏设为 `1`）
-     - 默认开启宿主机互通 `HOSTRUN_ENABLED=1`，并按宿主机真实路径填入 `SKILLS_DIR`（`~/.agents/skills`，先创建该目录）、`DESKTOP_DIR`、`DOWNLOADS_DIR`、`CODE_DIR`（Windows 路径统一用正斜杠如 `D:/code`）。
-4. **构建并启动双容器**：
-   - 检测 DMI：若 `docker run --rm --entrypoint test debian:trixie-slim -d /sys/devices/virtual/dmi/id`（或构建完用桌面镜像检测）为真，复制 `cp compose.dmi.yaml compose.override.yaml`。
-   - 执行 `docker compose build`（约需数分钟）并执行 `docker compose up -d`，轮询 `http://127.0.0.1:3000` 直至返回 HTTP 200。
-5. **自动打通宿主机免密 SSH（`hostrun`）**：
-   - 执行 `docker compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --print-pubkey` 获取容器公钥：
-     - **macOS**：检查本机 `127.0.0.1:22`（未开时提示用户打开「系统设置 → 通用 → 共享 → 远程登录」），将公钥幂等追加到 `~/.ssh/authorized_keys`（`chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys`），然后执行 `docker compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --host-user "$(id -un)" --vm-name default --keychain on --map "/skills=$SKILLS_DIR" --map "/workspace/code=$CODE_DIR" ...`。
-     - **Windows**：若 22 端口未通或管理员公钥未授权，提示或协助运行一次 `windows\hostrun.bat` 完成 UAC 提权开启 `OpenSSH.Server` 与 `C:\ProgramData\ssh\administrators_authorized_keys` 严格 ACL 授权。
-6. **自检与交付**：
-   - 执行 `docker compose exec -T -u root desktop /usr/local/bin/box-check` 核验出口 IP、时区一致性、身份随机化与权限隔离；
-   - 告诉用户：图形桌面可通过 Chrome / Edge 打开 `http://127.0.0.1:3000`，纯终端 CLI 也可直接运行 `mac/claude.command`（或 `windows\claude.bat`）。
-
-</details>
+> **💡 懒得手动配？** 直接往上翻复制首屏的 **[🤖 AI 一键全自动部署提示词](#-支持-ai-一键全自动部署免手动配置)** 发给 Claude Code / Cursor / Codex / Antigravity 等本地 AI 助手即可全自动装好；以下是手动部署步骤。
 
 ### 1. 环境要求
 
