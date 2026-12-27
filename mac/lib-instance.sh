@@ -47,7 +47,15 @@ instance_use() {
   [ -f "$ENV_FILE" ] || { echo "找不到实例 $INSTANCE 的配置：$ENV_FILE"; return 1; }
 }
 
-dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" "$@"; }
+dc() {
+  local files=(-f compose.yaml)
+  [ -f compose.override.yaml ] && files+=(-f compose.override.yaml)
+  [ -f compose.custom.yaml ] && files+=(-f compose.custom.yaml)
+  if [ "${INSTANCE:-default}" != default ] && [ -f "$INSTANCES_DIR/$INSTANCE/compose.custom.yaml" ]; then
+    files+=(-f "$INSTANCES_DIR/$INSTANCE/compose.custom.yaml")
+  fi
+  docker compose -p "$PROJECT" --env-file "$ENV_FILE" "${files[@]}" "$@"
+}
 
 port_of() { ( instance_use "$1" >/dev/null 2>&1 && p="$(get_env DESKTOP_PORT)" && echo "${p:-3000}" ); }
 

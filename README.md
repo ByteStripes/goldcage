@@ -192,6 +192,7 @@ http://127.0.0.1:3000
 | 操作 | 桌面内操作 | Mac 脚本 | Windows 脚本（测试版） | 命令行 |
 |---|---|---|---|---|
 | 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `windows\start.bat`，之后也可以双击桌面图标 | `docker compose up -d` |
+| **本机原生终端直连 Claude Code（免开远程桌面，支持传参与 `--shell`）** | — | 双击或在终端运行 `mac/claude.command` | 双击或在终端运行 `windows\claude.bat` | `docker compose exec -u abc desktop box-claude` |
 | 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
 | **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
 | **打通 / 刷新宿主机 SSH 互通（`hostrun`）** | 终端运行 `box-hostrun-setup` | 双击 `mac/hostrun.command` | 双击 `windows\hostrun.bat` | `docker compose exec -u abc desktop box-hostrun-setup` |
@@ -364,8 +365,13 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
 - **Skill 映射与创建规范**：
   - 宿主机 skill 库通过 `SKILLS_DIR` 读写挂载到容器 `/skills`，由 `hostrun --sync` 在 `~/.claude/skills/` 内自动建符号链接；**不要直接覆盖挂载 `/config/.claude/skills/`**（会覆盖内置 `claude-vm-hostrun` skill）。
   - 在容器内新建或安装 skill 时，一律放入 `/skills/<名字>/`（对应宿主机 `~/.agents/skills/<名字>/`）并执行 `hostrun --link-skill <名字>`，确保与物理机始终是同一份。
-- **Claude Code「本地」模式入口**：
-  - 需使用桌面左下角原生 **`Claude`** 图标（Claude Desktop）里的 Code 标签页，或 **`Claude Code (Chrome)`** 终端；在 Chrome 网页版打开 `claude.ai/code` 会提示「本地（仅限桌面应用）」。
+- **Claude Code「本地」模式与本机原生终端直连（免开远程桌面）**：
+  - **桌面内使用**：使用桌面左下角原生 **`Claude`** 图标（Claude Desktop）里的 Code 标签页，或 **`Claude Code (Chrome)`** 终端；在 Chrome 网页版打开 `claude.ai/code` 会提示「本地（仅限桌面应用）」。
+  - **本机原生终端直连（纯 CLI 用户推荐）**：如果平时主要用 Claude Code CLI、不想打开网页远程桌面，可直接双击或在任意本机终端（iTerm2、Ghostty、Cursor / VS Code 终端、Windows Terminal）运行 **`mac/claude.command`** 或 **`windows\claude.bat`**：
+    - 容器未启动时会自动后台拉起（不弹浏览器远程桌面；浏览器未连接时 Selkies 不会执行 x264 视频编码，零画面开销）；
+    - 自动按 `startwm.sh` 同款规则清洗 `SELKIES_*`、`LSIO_*` 等容器特征变量，直接运行容器内 **100% 官方原版交互式 `claude` CLI**（流量仍 100% 走 `sing-box` 透明代理，时区、语言、随机身份与 `hostrun` 全部照常生效，**无第三方 SDK 包装带来的订阅号风控风险**）；
+    - 在宿主机共享目录（如 `~/code/my-app` 或 `D:\code\my-app`）下调用时，自动换算并定位到容器对应的 `/workspace/code/my-app`；支持透传参数（如 `mac/claude.command -c`、`mac/claude.command work -r`）或加 `--shell` 进入干净的容器交互式 `bash`。
+  - **自定义无头服务 / 端口扩展（`compose.custom.yaml`）**：高阶用户若需在容器内自行运行纯终端编排工具（如 T3 Code、code-server 等）并向本机暴露端口，可将 `compose.custom.yaml.example` 复制为 `compose.custom.yaml`（多开实例可放到 `instances/<实例名>/compose.custom.yaml`），在 `net.ports` 下添加 `127.0.0.1:<端口>:<端口>`，启动脚本会自动叠加且不会与 DMI 覆盖层冲突。注意两点：① 自定义进程启动 Claude Code 时请调用 `/usr/local/bin/box-claude` 以清洗容器环境变量；② **使用 Claude Pro / Max 订阅（OAuth 登录）时，请勿使用基于 `Claude Agent SDK` 包装的第三方 Harness 驱动订阅凭证**（易触发官方合规风控），建议坚持使用官方 CLI 直连或纯伪终端（PTY）工具，且仅走 `127.0.0.1` 本机回环。
 - **Chrome 纯英文环境与开机免弹窗**：
   - 已通过托管策略锁死 `en-US`、`ForcedLanguages: ["en-US", "en"]` 并禁用 Google `preferences` 偏好同步（防止登录 Google 账号后同步回中文）；同时已启用 `--password-store=basic` 避免刚开机弹出 GNOME Keyring 解锁授权框。
 - **中文输入防丢字（keysync 模块）**：

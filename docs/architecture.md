@@ -185,6 +185,7 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 | 脚本 | 作用 |
 |---|---|
 | `start` | 已经在运行就检查一次 `hostrun` 并直接打开桌面窗口。否则：首次运行时从模板生成 `.env` 和 `sing-box.json`，询问代理（本机代理只填端口，局域网代理填 `IP:端口`，填完当场实测连通）、数据目录与宿主机互通目录（默认开启） → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 只有本机还没有镜像时才构建 → 检测 DMI → `docker compose up -d` → **自动完成宿主机 SSH 免密授权与 `box-hostrun-setup` 对接** → 打开浏览器 → 第一次成功后在桌面放「GoldCage 金丝笼」图标 |
+| `claude` | 在本机原生终端直接进入容器内清洗过环境变量的官方 `claude` CLI（或 `--shell` 进入交互式 `bash`）；容器未运行时自动后台拉起且不打开浏览器，宿主机当前目录位于共享目录内时自动换算到容器 `/workspace/*` |
 | `hostrun` | 一键打通、修复或刷新宿主机 SSH 互通（Mac 自动写 `~/.ssh/authorized_keys` 并刷新 `zsh` 环境快照；Windows 自动安装启动 `OpenSSH.Server`、配置 `administrators_authorized_keys` 严格 ACL 并部署 PowerShell 任务引擎），同时同步宿主机共用 Skill 清单 |
 | `new-instance`（仅 Mac） | 新建一套：生成 `instances/<名字>/` 下的 env 和 sing-box 配置（新端口、随机主机名、独立数据卷、可选不同的代理）→ 启动并自动接上宿主机的 `hostrun`、工具与共用 Skill 库 |
 | `stop` | `docker compose stop`，数据保留；有多套时可以选一套或全部 |
@@ -213,4 +214,5 @@ Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command wo
 - `instances/` 已被 `.gitignore` 排除。
 - 每套的 sing-box 配置可以指向宿主机上不同的 SOCKS5 端口。
 - DMI 覆盖层（`compose.override.yaml`）对所有实例一起生效。
+- 如需自定义扩展（例如在 `net.ports` 下向 `127.0.0.1` 额外映射本地工具端口），可创建 `compose.custom.yaml`（或针对单套实例创建 `instances/<名字>/compose.custom.yaml`，参考 `compose.custom.yaml.example`），启动脚本会自动叠加加载，不会被 `compose.override.yaml` 覆盖。容器内通过 `docker exec` 或自定义服务调用 Claude Code 时，应通过 `/usr/local/bin/box-claude` 启动以执行与 `startwm.sh` 一致的环境变量清洗。
 - 命令行操作某一套时，带上项目名和 env 文件：`docker compose -p goldcage-work --env-file instances/work/.env up -d`。

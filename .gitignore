@@ -3,6 +3,7 @@
 .env.local
 proxy/sing-box.json
 compose.override.yaml
+compose.custom.yaml
 instances/
 /作者版/
 

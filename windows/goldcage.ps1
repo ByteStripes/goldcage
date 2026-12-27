@@ -1,16 +1,29 @@
-﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat / rebuild.bat / hostrun.bat 调用）
+﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat / rebuild.bat / hostrun.bat / claude.bat 调用）
 #   -Action start  ：已在运行就直接检查宿主机互通并打开窗口；否则启动（首次自动配置共享目录并打通宿主机 SSH / hostrun）
+#   -Action claude ：直接在本机原生终端启动容器内的官方 Claude Code CLI（无需打开网页远程桌面）
+#   -Action shell  ：直接在本机原生终端进入容器内清洗过环境变量的交互式 bash
 #   -Action config ：重新设置数据目录与宿主机共享目录 / hostrun 开关，然后重启
 #   -Action rebuild：拉取最新的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
 #   -Action hostrun：一键开启/修复 Windows OpenSSH Server、授权容器公钥并刷新 hostrun（由 hostrun.bat 调用）
 #   修订：qGfMmHo-LjKCFXmV22SXjxnX
-param([ValidateSet('start', 'config', 'rebuild', 'hostrun')][string]$Action = 'start')
+param(
+    [ValidateSet('start', 'config', 'rebuild', 'hostrun', 'claude', 'shell')][string]$Action = 'start',
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$PassArgs = @()
+)
 
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
+$CallerPwd = (Get-Location).Path
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 $EnvFile = Join-Path $Root '.env'
+
+function Invoke-Compose {
+    $files = @('-f', 'compose.yaml')
+    if (Test-Path -LiteralPath (Join-Path $Root 'compose.override.yaml')) { $files += @('-f', 'compose.override.yaml') }
+    if (Test-Path -LiteralPath (Join-Path $Root 'compose.custom.yaml'))   { $files += @('-f', 'compose.custom.yaml') }
+    & docker compose @files @args
+}
 
 function Fail($msg) {
     Write-Host ""
@@ -208,9 +221,9 @@ function Ensure-Hostrun([bool]$Force) {
 
     # 快速检查：已经打通时直接跳过，不弹 UAC
     if (-not $Force -and (Test-PortLocal 22)) {
-        docker compose exec -T -u abc desktop test -f /config/.config/claude-vm-hostrun/env *> $null
+        Invoke-Compose exec -T -u abc desktop test -f /config/.config/claude-vm-hostrun/env *> $null
         if ($LASTEXITCODE -eq 0) {
-            docker compose exec -T -u abc desktop ssh -n -o BatchMode=yes -o ConnectTimeout=3 host "echo ok" *> $null
+            Invoke-Compose exec -T -u abc desktop ssh -n -o BatchMode=yes -o ConnectTimeout=3 host "echo ok" *> $null
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "  ✓ 宿主机 SSH 互通（hostrun）已就绪" -ForegroundColor Green
                 return
@@ -220,12 +233,12 @@ function Ensure-Hostrun([bool]$Force) {
 
     Write-Host "正在自动打通 Windows 宿主机 SSH 互通（hostrun）..." -ForegroundColor Cyan
     for ($i = 0; $i -lt 30; $i++) {
-        docker compose exec -T desktop id abc *> $null
+        Invoke-Compose exec -T desktop id abc *> $null
         if ($LASTEXITCODE -eq 0) { break }
         Start-Sleep -Seconds 1
     }
 
-    $pubLines = @(docker compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --print-pubkey 2>$null)
+    $pubLines = @(Invoke-Compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --print-pubkey 2>$null)
     $pub = ($pubLines | Select-Object -Last 1)
     if ($pub) { $pub = $pub.Trim() }
     if (-not $pub -or $pub -notmatch '^ssh-') {
@@ -241,7 +254,7 @@ function Ensure-Hostrun([bool]$Force) {
     $needElev = -not (Test-PortLocal 22)
     if (-not $needElev) {
         $probeTarget = "$($env:USERNAME)@host.docker.internal"
-        docker compose exec -T -u abc desktop ssh -n -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=4 -i /config/.ssh/id_host $probeTarget "echo ok" *> $null
+        Invoke-Compose exec -T -u abc desktop ssh -n -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=4 -i /config/.ssh/id_host $probeTarget "echo ok" *> $null
         if ($LASTEXITCODE -ne 0) { $needElev = $true }
     }
 
@@ -353,7 +366,7 @@ try {
     $d = Get-EnvValue 'DOWNLOADS_DIR'; if ($d) { $mapArgs += @('--map', "/workspace/Downloads=$d") }
     $d = Get-EnvValue 'CODE_DIR';      if ($d) { $mapArgs += @('--map', "/workspace/code=$d") }
 
-    & docker compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --host-user $env:USERNAME @mapArgs
+    Invoke-Compose exec -T -u abc desktop /usr/local/bin/box-hostrun-setup --host-user $env:USERNAME @mapArgs
     if ($LASTEXITCODE -eq 0) {
         if ($hr -eq '0') { Set-EnvValue 'HOSTRUN_ENABLED' '1' }
     } else {
@@ -562,20 +575,20 @@ function Start-Box([bool]$OpenBrowser = $true) {
     docker image inspect $img *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
-        docker compose build
+        Invoke-Compose build
         if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     }
 
     # Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层
     Remove-Item -LiteralPath (Join-Path $Root 'compose.override.yaml') -ErrorAction SilentlyContinue
-    docker compose run --rm --no-deps -T --entrypoint test desktop -d /sys/devices/virtual/dmi/id *> $null
+    Invoke-Compose run --rm --no-deps -T --entrypoint test desktop -d /sys/devices/virtual/dmi/id *> $null
     if ($LASTEXITCODE -eq 0) { Copy-Item (Join-Path $Root 'compose.dmi.yaml') (Join-Path $Root 'compose.override.yaml') -Force }
 
     # 项目改名前（ClaudeBox）的旧容器属于 compose 项目 claudebox：先移除，否则会抢同一个端口（数据卷保留）
     $legacy = docker ps -aq --filter label=com.docker.compose.project=claudebox
     if ($legacy) { docker compose -p claudebox down *> $null }
 
-    docker compose up -d
+    Invoke-Compose up -d
     if ($LASTEXITCODE -ne 0) { Fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
 
     $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
@@ -660,6 +673,99 @@ if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBox
 }
 if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
 
+if ($Action -in @('claude', 'shell')) {
+    Ensure-Docker
+    $cid = (Invoke-Compose ps -q desktop 2>$null)
+    $running = $false
+    if ($cid) {
+        $st = (docker inspect -f '{{.State.Running}}' $cid 2>$null)
+        if ($st -eq 'true') { $running = $true }
+    }
+    if (-not $running) {
+        Write-Host "GoldCage 当前未运行，正在后台启动（不打开网页桌面）..." -ForegroundColor Cyan
+        Start-Box $false
+    } else {
+        Ensure-Hostrun $false *> $null
+    }
+
+    function ConvertTo-ContainerCwd([string]$HostPath) {
+        if (-not $HostPath) { return $null }
+        $norm = ($HostPath -replace '\\', '/').TrimEnd('/')
+        if ($norm -match '^/(workspace|skills|config)(/|$)') { return $norm }
+        $pairs = @(
+            @('/workspace/code',      (Get-EnvValue 'CODE_DIR')),
+            @('/workspace/Desktop',   (Get-EnvValue 'DESKTOP_DIR')),
+            @('/workspace/Downloads', (Get-EnvValue 'DOWNLOADS_DIR')),
+            @('/skills',              (Get-EnvValue 'SKILLS_DIR'))
+        )
+        foreach ($pair in $pairs) {
+            $vm = $pair[0]; $hp = $pair[1]
+            if (-not $hp) { continue }
+            $hpNorm = ($hp -replace '\\', '/').TrimEnd('/')
+            if ($norm.Equals($hpNorm, [StringComparison]::OrdinalIgnoreCase)) { return $vm }
+            if ($norm.StartsWith($hpNorm + '/', [StringComparison]::OrdinalIgnoreCase)) {
+                return ($vm + '/' + $norm.Substring($hpNorm.Length + 1))
+            }
+        }
+        return $null
+    }
+
+    $userCwd = $null
+    $forwardArgs = [System.Collections.Generic.List[string]]::new()
+    $shellOnly = if ($Action -eq 'shell') { '1' } else { '0' }
+    for ($i = 0; $i -lt $PassArgs.Count; $i++) {
+        $a = $PassArgs[$i]
+        if (($a -eq '-C' -or $a -eq '--cwd') -and ($i + 1) -lt $PassArgs.Count) {
+            $userCwd = $PassArgs[$i + 1]; $i++; continue
+        }
+        if ($a -eq '--shell') { $shellOnly = '1'; continue }
+        $forwardArgs.Add($a)
+    }
+
+    $targetCwd = $null
+    if ($userCwd) {
+        $mapped = ConvertTo-ContainerCwd $userCwd
+        $targetCwd = if ($mapped) { $mapped } else { $userCwd }
+    } elseif ($CallerPwd -and
+              -not $CallerPwd.Equals($Root, [StringComparison]::OrdinalIgnoreCase) -and
+              -not $CallerPwd.Equals($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase) -and
+              -not $CallerPwd.Equals($PSScriptRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        $targetCwd = ConvertTo-ContainerCwd $CallerPwd
+    }
+    if (-not $targetCwd) {
+        $targetCwd = if (Get-EnvValue 'CODE_DIR') { '/workspace/code' } else { '/config' }
+    }
+
+    $innerCmd = @(
+        'for v in $(compgen -e); do',
+        '  case "$v" in',
+        '    SELKIES_*|BOX_*|HOST_*|TITLE|LICENSE_KEY|LSIO_*|S6_*|VIRTUAL_ENV|PUID|PGID|START_DOCKER|DISABLE_DRI3|NVIDIA_*|FAKE_UDEV_LIB) unset "$v" ;;',
+        '  esac',
+        'done',
+        'export HOME=/config USER=abc LOGNAME=abc LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 LANGUAGE=en_US:en TZ=America/Los_Angeles',
+        'clean=""',
+        'IFS=: read -r -a parts <<<"${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"',
+        'for p in "${parts[@]}"; do',
+        '  case "$p" in /lsiopy/bin|/command|/config/.local/bin|"") continue ;; esac',
+        '  clean="${clean:+$clean:}$p"',
+        'done',
+        'export PATH="/config/.local/bin${clean:+:$clean}"',
+        'target_cwd="$1"; shell_only="$2"; shift 2',
+        'if [ -d "$target_cwd" ]; then cd "$target_cwd" || cd /config; else cd /config; fi',
+        'if [ "$shell_only" = "1" ]; then exec /bin/bash -il "$@"; fi',
+        'if [ ! -x /config/.local/bin/claude ]; then',
+        '  echo "[GoldCage] 首次运行正在安装官方 Claude Code..." >&2',
+        '  curl -fsSL https://claude.ai/install.sh | bash || exit 1',
+        'fi',
+        'exec /config/.local/bin/claude "$@"'
+    ) -join "`n"
+
+    $termVal = if ($env:TERM) { $env:TERM } else { 'xterm-256color' }
+    $execArgs = @('exec', '-u', 'abc', '-e', "TERM=$termVal", 'desktop', '/bin/bash', '-c', $innerCmd, 'box-claude', $targetCwd, $shellOnly) + @($forwardArgs)
+    Invoke-Compose @execArgs
+    exit $LASTEXITCODE
+}
+
 if ($Action -eq 'hostrun') {
     Ensure-Docker
     if ((Get-EnvValue 'HOSTRUN_ENABLED') -eq '0' -or -not ((Get-EnvValue 'SKILLS_DIR') -or (Get-EnvValue 'CODE_DIR'))) {
@@ -671,9 +777,9 @@ if ($Action -eq 'hostrun') {
         }
         Write-Host "正在重新挂载共享目录并启动容器..."
         Ensure-Identity
-        docker compose up -d
+        Invoke-Compose up -d
         if ($LASTEXITCODE -ne 0) { Fail "容器启动失败" }
-    } elseif (-not (docker compose ps -q desktop 2>$null)) {
+    } elseif (-not (Invoke-Compose ps -q desktop 2>$null)) {
         Start-Box $false
     }
     Ensure-Hostrun $true
@@ -699,8 +805,8 @@ if ($Action -eq 'rebuild') {
     Ensure-Docker
     Ensure-Identity
     Write-Host "正在更新镜像：下载最新的基础镜像并重新构建，通常需要几分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
-    docker compose pull --ignore-buildable
-    docker compose build --pull
+    Invoke-Compose pull --ignore-buildable
+    Invoke-Compose build --pull
     if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，原来的容器没有动。请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     Write-Host "镜像已更新，正在用新镜像重启（登录状态在数据卷里，不会丢）..." -ForegroundColor Green
 }
@@ -710,6 +816,6 @@ if ($Action -eq 'config') {
     Write-Host "提示：如果改动了「用户数据目录（DATA_DIR）」，之前的登录状态不会自动搬过去；仅修改共享目录不影响登录状态。"
     $yn = Read-Host "现在重启 GoldCage 让新配置生效？(Y/n)"
     if ($yn -match '^[nN]') { exit 0 }
-    docker compose down *> $null
+    Invoke-Compose down *> $null
 }
 Start-Box $true
