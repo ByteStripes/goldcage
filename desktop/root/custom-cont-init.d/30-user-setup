@@ -64,18 +64,30 @@ EOF
 # 移除后台 fcitx5 自启动（避免东亚输入法进程特征；Mac 宿主机输入法可直接经 Selkies 输入中文）
 rm -f "$H/.config/autostart/org.fcitx.Fcitx5.desktop"
 
-# 5) 按 GDK_SCALE（由 .env 的 BOX_SCALE 传入）统一设置 XFCE 原生 HiDPI 缩放（2=Retina 锐利 2x，1=普通 1080p 1x）
+# 5) 按 GDK_SCALE（由 .env 的 BOX_SCALE 传入）统一设置 XFCE 原生 HiDPI 缩放与光标大小（2=Retina 锐利 2x / 48px 光标，1=普通 1080p 1x / 24px 光标）
 SCALE="${GDK_SCALE:-2}"
+CUR_SZ=24; [ "$SCALE" = "2" ] && CUR_SZ=48
 XSETTINGS="$H/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
 XFWM4="$H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
 if [ -f "$XSETTINGS" ]; then
-  CUR_SZ=24; [ "$SCALE" = "2" ] && CUR_SZ=48
   sed -i -E \
-    -e 's/(name="DPI" type="int" value=)"[0-9]+"/\1"96"/' \
-    -e "s/(name=\"CursorThemeSize\" type=\"int\" value=)\"[0-9]+\"/\1\"${CUR_SZ}\"/" \
+    -e "s|<property name=\"DPI\"[^>]*/>|<property name=\"DPI\" type=\"int\" value=\"96\"/>|" \
+    -e "s|<property name=\"CursorThemeName\"[^>]*/>|<property name=\"CursorThemeName\" type=\"string\" value=\"Adwaita\"/>|" \
+    -e "s|<property name=\"CursorThemeSize\"[^>]*/>|<property name=\"CursorThemeSize\" type=\"int\" value=\"${CUR_SZ}\"/>|" \
     -e "s|<property name=\"WindowScalingFactor\"[^>]*/>|<property name=\"WindowScalingFactor\" type=\"int\" value=\"${SCALE}\"/>|" \
     "$XSETTINGS"
 fi
+cat > "$H/.Xresources" <<EOF
+Xcursor.theme: Adwaita
+Xcursor.size: ${CUR_SZ}
+EOF
+cat > "$H/.config/autostart/x11-cursor-scale.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Cursor Scale
+Exec=sh -c '[ -f /config/.Xresources ] && xrdb -merge /config/.Xresources 2>/dev/null; xsetroot -cursor_name left_ptr 2>/dev/null || true'
+X-GNOME-Autostart-enabled=true
+EOF
 if [ -f "$XFWM4" ]; then
   WM_THEME="Default"; [ "$SCALE" = "2" ] && WM_THEME="Default-xhdpi"
   sed -i -E "s|(name=\"theme\" type=\"string\" value=)\"[^\"]+\"|\1\"${WM_THEME}\"|" "$XFWM4"
@@ -121,4 +133,4 @@ elif ! grep -q 'terminal-window/paste-alt' "$TERM_ACCELS"; then
   printf '\n(gtk_accel_path "<Actions>/terminal-window/paste-alt" "<Primary>v")\n' >> "$TERM_ACCELS"
 fi
 
-chown -R "$U:$U" "$H/.config" "$H/.local" "$H/.bashrc" "$H/Desktop" 2>/dev/null || true
+chown -R "$U:$U" "$H/.config" "$H/.local" "$H/.bashrc" "$H/.Xresources" "$H/Desktop" 2>/dev/null || true

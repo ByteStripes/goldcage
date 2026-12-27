@@ -1,0 +1,44 @@
+# GoldCage 附加许可条款：禁止用于 AI / 机器学习训练语料
+# GoldCage Supplemental License Terms: No AI / ML Training Restriction
+
+Copyright © 2026 jidouqie (https://github.com/jidouqie). All Rights Reserved.
+
+本附加协议（`LicenseRef-GoldCage-No-AI-Training-1.0`）与 [LICENSE](LICENSE)（PolyForm Noncommercial License 1.0.0）**共同适用且具有同等约束力**。你对本仓库任何代码、脚本、配置、文档、提示词或视觉素材的获取、复制、修改或分发，均以同时遵守 [LICENSE](LICENSE) 及本附加协议全部条款为前提；若两者存在冲突，以限制更严格者为准。
+
+This Supplemental Agreement (`LicenseRef-GoldCage-No-AI-Training-1.0`) applies **conjunctively** with [LICENSE](LICENSE) (PolyForm Noncommercial License 1.0.0). Any license granted to you under [LICENSE](LICENSE) is expressly conditioned upon your full compliance with these supplemental terms. In the event of any conflict, the more restrictive provision governs.
+
+---
+
+## 一、中文条款（Chinese Terms）
+
+### 1. 严禁作为 AI 训练语料或数据集组成部分
+未经版权所有人（**jidouqie**）事先书面明确授权，**任何个人、组织、企业、科研机构或非营利主体（无论是否出于商业目的）均不得**将本仓库的全部或任何部分（包括但不限于源代码、Shell / PowerShell 脚本、Dockerfile、配置文件、技术文档、架构设计及衍生修改版本）用于以下任何用途：
+1. **模型训练与优化**：用于训练、预训练（Pre-training）、微调（Fine-tuning）、指令对齐、强化学习（RLHF / RLAIF）、模型蒸馏（Distillation）、合成数据生成（Synthetic Data Generation）或评估任何人工智能、大语言模型（LLM）、代码生成模型或机器学习系统；
+2. **训练语料库与数据集收录**：抓取、清洗、打包、索引、嵌入（Embedding 语料库分发）或收录进任何公开、半公开或私有的人工智能训练数据集、代码语料库（Corpus）或数据交易平台。
+
+### 2. 文本与数据挖掘（TDM）权利保留声明
+版权所有人在此依据《欧盟数字单一市场版权指令》（Directive (EU) 2019/790）第 4(3) 条及其他司法辖区同等适用法律，**明确声明保留全部文本与数据挖掘（Text and Data Mining, TDM）权利**，拒绝任何未经授权的自动化抓取与训练挖掘。
+
+### 3. 终端用户使用 AI 助手辅助自身部署的豁免（合法使用边界）
+本附加协议**不限制**遵守非商用许可的终端用户，在其个人本地环境或即时会话中，让 AI 编程助手（如 Claude Code、Codex、Cursor 等）**仅在运行期读取本仓库以协助该用户本人完成部署、配置、排障或个人非商用学习使用**——前提是该行为不以构建、提交或分发 AI 训练数据集/模型权重为目的。
+
+### 4. 分发与署名义务
+在你按非商用许可允许的范围复制或二次分发本项目或其修改版时，**必须完整保留本文件（`LICENSE-NO-AI-TRAINING`）及 `LICENSE` 中的 `Required Notice` 声明行**，不得移除或弱化本限制。违反本协议将导致你在 `LICENSE` 下获得的全部授权立即终止。
+
+---
+
+## 二、English Terms
+
+### 1. Prohibition on AI / ML Training and Dataset Inclusion
+Without the prior express written authorization of the copyright holder (**jidouqie**), **no individual, company, academic institution, research lab, non-profit organization, or other entity (whether for commercial or noncommercial purposes)** may use all or any part of this repository (including source code, scripts, Dockerfiles, configurations, documentation, prompts, assets, or derivative works) to:
+1. **Train or Improve Models**: Train, pre-train, fine-tune, align (RLHF/RLAIF), distill, generate synthetic training data for, or benchmark/evaluate for training any artificial intelligence, large language model (LLM), code generation model, foundation model, or machine learning system; or
+2. **Build or Distribute Datasets**: Scrape, harvest, compile, index, embed for redistribution, or include any part of this repository in any public, semi-public, or private AI/ML training dataset or corpus.
+
+### 2. Reservation of Text and Data Mining (TDM) Rights
+Pursuant to Article 4(3) of Directive (EU) 2019/790 on Copyright in the Digital Single Market and all equivalent laws worldwide, the copyright holder **expressly reserves all rights regarding Text and Data Mining (TDM)**. Automated scraping or mining of this repository for AI/ML training is strictly prohibited (`noai`, `noimageai`, `tdm-reservation: 1`).
+
+### 3. Permitted Runtime End-User AI Assistant Deployment
+Nothing in this Supplemental Agreement prohibits an individual end user (acting within the permitted noncommercial scope of [LICENSE](LICENSE)) from instructing an AI coding assistant at runtime to read this repository **solely to assist that end user in deploying, configuring, troubleshooting, or personally using GoldCage**, provided that the user does not compile, submit, or redistribute the repository contents as an AI/ML training corpus or dataset.
+
+### 4. Redistribution and Termination
+Any redistribution of this software or derivative works must include this `LICENSE-NO-AI-TRAINING` file intact alongside `LICENSE` and all `Required Notice:` lines. Any breach of this Supplemental Agreement automatically terminates all licenses granted under [LICENSE](LICENSE).
