@@ -26,7 +26,7 @@
 </p>
 
 > [!IMPORTANT]
-> **本方案免费、源码公开。** 作者 **jidouqie**，欢迎抖音关注 **「吉豆茄」**。
+> **本方案免费、源码公开。** 作者 **jidouqie**，X / Bilibili / 抖音 / YouTube / 公众号 全网同名 **「吉豆茄」**，欢迎关注。
 
 <table>
 <tr>
@@ -394,7 +394,7 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
 
 ## 许可证
 
-Copyright © 2026 [jidouqie](https://github.com/jidouqie)。作者 jidouqie，欢迎抖音关注「吉豆茄」。
+Copyright © 2026 [jidouqie](https://github.com/jidouqie)。作者 jidouqie，X / Bilibili / 抖音 / YouTube / 公众号 全网同名「吉豆茄」，欢迎关注。
 
 镜像里多处写有署名声明（桌面壁纸、桌面说明文件、终端提示、网页客户端顶部、脚本输出）。二次分发时请保留署名。
 

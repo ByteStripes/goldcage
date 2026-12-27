@@ -28,7 +28,7 @@ show_notice() {
   echo
   echo "────────────────────────────────────────────────────────────"
   echo " GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案"
-  echo " 作者 jidouqie · 欢迎抖音关注「吉豆茄」"
+  echo " 作者 jidouqie · X / Bilibili / 抖音 / YouTube / 公众号 全网同名「吉豆茄」"
   echo " 源码：https://github.com/jidouqie/goldcage"
   echo "────────────────────────────────────────────────────────────"
 }

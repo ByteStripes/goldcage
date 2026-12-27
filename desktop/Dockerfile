@@ -19,7 +19,7 @@ RUN gcc -shared -fPIC -O2 -Wall -Werror -o /src/im-keysync.so /src/im-keysync.c 
 FROM ${BASE_IMAGE}
 
 LABEL org.opencontainers.image.title="GoldCage" \
-      org.opencontainers.image.description="GoldCage 金丝笼：免费、源码公开的 Claude 隔离桌面方案。作者 jidouqie，欢迎抖音关注「吉豆茄」。" \
+      org.opencontainers.image.description="GoldCage 金丝笼：免费、源码公开的 Claude 隔离桌面方案。作者 jidouqie，X / Bilibili / 抖音 / YouTube / 公众号 全网同名「吉豆茄」。" \
       org.opencontainers.image.authors="jidouqie" \
       org.opencontainers.image.source="https://github.com/jidouqie/goldcage" \
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"

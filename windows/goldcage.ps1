@@ -599,7 +599,7 @@ function Start-Box([bool]$OpenBrowser = $true) {
     if (-not (Test-AuthorMode)) {
         Write-Host ""
         Write-Host " GoldCage 金丝笼（Windows 测试版）· 免费、源码公开的 Claude 隔离桌面方案" -ForegroundColor Yellow
-        Write-Host " 作者 jidouqie · 欢迎抖音关注「吉豆茄」" -ForegroundColor Yellow
+        Write-Host " 作者 jidouqie · X / Bilibili / 抖音 / YouTube / 公众号 全网同名「吉豆茄」" -ForegroundColor Yellow
         Write-Host " 源码：https://github.com/jidouqie/goldcage" -ForegroundColor Yellow
     }
     if ($OpenBrowser) { Start-Sleep -Seconds 5 }
