@@ -178,6 +178,20 @@ button, input, select, textarea {
 .badge.stop { background: rgba(148,158,179,0.1); color: var(--muted); border: 1px solid rgba(148,158,179,0.2); }
 .badge.node { background: var(--gold-bg); color: var(--gold2); border: 1px solid var(--line-gold); }
 .badge.port { background: var(--blue-bg); color: var(--blue); border: 1px solid rgba(96,165,250,0.3); }
+.badge.disc { background: rgba(167,139,250,0.14); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.35); }
+.orphan-box {
+  background: rgba(229, 184, 75, 0.08);
+  border: 1px dashed var(--line-gold);
+  border-radius: 12px;
+  padding: 13px 16px;
+  margin-bottom: 16px;
+  display: none;
+}
+.orphan-box.show { display: block; }
+.orphan-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 0; flex-wrap: wrap;
+}
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .badge.run .dot { box-shadow: 0 0 8px var(--green); }
 
@@ -341,6 +355,8 @@ button, input, select, textarea {
     <div id="dockerBannerMsg">检测到 Docker Desktop 当前未运行，启动或新建环境前请先启动 Docker Desktop。</div>
     <button class="btn sm" type="button" onclick="loadState()">重新检测</button>
   </div>
+
+  <div class="orphan-box" id="orphanBox"></div>
 
   <section class="stats-row">
     <div class="stat-card">
@@ -562,6 +578,21 @@ function renderState(d) {
 
   document.getElementById("listTitle").textContent = `Claude 隔离环境列表（共 ${d.summary.total} 个）`;
 
+  const obox = document.getElementById("orphanBox");
+  const orphans = d.orphan_volumes || [];
+  if (orphans.length > 0) {
+    obox.className = "orphan-box show";
+    obox.innerHTML = `<div style="font-weight:600;color:var(--gold2);margin-bottom:6px">🔍 自动检测到 ${orphans.length} 个本机历史安装遗留的数据卷（保留着原有的 Claude / Chrome 登录数据，尚未接入当前面板）：</div>` +
+      orphans.map(v => `
+        <div class="orphan-item">
+          <span>数据卷：<code style="font-family:var(--mono);color:var(--fg)">${esc(v)}</code></span>
+          <button class="btn sm gold-ghost" type="button" onclick="adoptVolume('${esc(v)}')">一键认领并接入面板</button>
+        </div>`).join("");
+  } else {
+    obox.className = "orphan-box";
+    obox.innerHTML = "";
+  }
+
   const box = document.getElementById("envList");
   box.innerHTML = d.instances.map((it, idx) => renderCard(it, idx + 1)).join("");
 }
@@ -597,9 +628,12 @@ function renderCard(it, num) {
   const ipTxt = it.locked_ip || "待首次启动记录基准 IP";
   const hrTxt = it.hostrun_enabled ? "已开启宿主机互通 (hostrun)" : "纯隔离模式（不挂真机）";
   const noteHtml = it.note ? `<span class="env-note">${esc(it.note)}</span>` : "";
+  const discHtml = it.discovered_label ? `<span class="badge disc">${esc(it.discovered_label)}</span>` : "";
+  const idKey = it.id || it.name;
+  const hwTxt = it.hardware_model ? `${it.hostname || "已生成"} · ${it.hardware_model}` : (it.hostname || "首次启动随机生成");
 
-  const delBtn = it.name !== "default"
-    ? `<button class="btn sm danger" type="button" onclick="deleteEnv('${esc(it.name)}')">删除</button>`
+  const delBtn = (!it.is_external && it.name !== "default")
+    ? `<button class="btn sm danger" type="button" onclick="deleteEnv('${esc(idKey)}')">删除</button>`
     : "";
 
   return `
@@ -609,19 +643,20 @@ function renderCard(it, num) {
         <span class="env-index">#${num}</span>
         <span class="env-name">${esc(it.name)}</span>
         ${noteHtml}
+        ${discHtml}
         ${stBadge}
         ${modeBadge}
       </div>
       <div class="env-actions">
         ${isRun
-          ? `<button class="btn sm primary" type="button" onclick="openDesktop('${esc(it.name)}', false)">窗口操作 Claude</button>
-             <button class="btn sm" type="button" onclick="openDesktop('${esc(it.name)}', true)" title="直接在当前窗口切入该 Claude 桌面">当前窗进入</button>
-             <button class="btn sm" type="button" onclick="openClaudeTerm('${esc(it.name)}')">Claude 终端</button>
-             <button class="btn sm" type="button" onclick="runBoxCheck('${esc(it.name)}')">防漏自检</button>
-             <button class="btn sm gold-ghost" type="button" onclick="openEditModal('${esc(it.name)}')">更换节点/端口</button>
-             <button class="btn sm" type="button" onclick="stopEnv('${esc(it.name)}')">停止</button>`
-          : `<button class="btn sm primary" type="button" onclick="startEnv('${esc(it.name)}')">启动并打开窗口</button>
-             <button class="btn sm gold-ghost" type="button" onclick="openEditModal('${esc(it.name)}')">配置节点/端口</button>
+          ? `<button class="btn sm primary" type="button" onclick="openDesktop('${esc(idKey)}', false)">窗口操作 Claude</button>
+             <button class="btn sm" type="button" onclick="openDesktop('${esc(idKey)}', true)" title="直接在当前窗口切入该 Claude 桌面">当前窗进入</button>
+             <button class="btn sm" type="button" onclick="openClaudeTerm('${esc(idKey)}')">Claude 终端</button>
+             <button class="btn sm" type="button" onclick="runBoxCheck('${esc(idKey)}')">防漏自检</button>
+             <button class="btn sm gold-ghost" type="button" onclick="openEditModal('${esc(idKey)}')">更换节点/端口</button>
+             <button class="btn sm" type="button" onclick="stopEnv('${esc(idKey)}')">停止</button>`
+          : `<button class="btn sm primary" type="button" onclick="startEnv('${esc(idKey)}')">启动并打开窗口</button>
+             <button class="btn sm gold-ghost" type="button" onclick="openEditModal('${esc(idKey)}')">配置节点/端口</button>
              ${delBtn}`
         }
       </div>
@@ -640,8 +675,8 @@ function renderCard(it, num) {
         <div class="attr-v mono" title="${esc(tzTxt)}">${esc(tzTxt)}</div>
       </div>
       <div class="attr-item">
-        <div class="attr-k">独立身份 / 数据卷 / 互通属性</div>
-        <div class="attr-v mono" title="${esc((it.hostname || '自动生成') + ' · ' + it.data_volume + ' · ' + hrTxt)}">${esc(it.hostname || "首次启动随机生成")} <span class="sub">· ${esc(hrTxt)}</span></div>
+        <div class="attr-k">独立硬件身份 / 数据卷 (${esc(it.data_volume)})</div>
+        <div class="attr-v mono" title="${esc(hwTxt + ' · 卷 ' + it.data_volume + ' · ' + hrTxt)}">${esc(hwTxt)} <span class="sub">· ${esc(hrTxt)}</span></div>
       </div>
     </div>
   </article>`;
@@ -674,12 +709,12 @@ function openCreateModal() {
   document.getElementById("envModal").classList.add("open");
 }
 
-function openEditModal(name) {
-  const it = (STATE && STATE.instances || []).find(x => x.name === name);
+function openEditModal(idKey) {
+  const it = (STATE && STATE.instances || []).find(x => (x.id || x.name) === idKey);
   if (!it) return;
   MODAL_MODE = "edit";
-  EDIT_INSTANCE = name;
-  document.getElementById("modalTitle").textContent = `修改环境「${name}」的网络出口与备注`;
+  EDIT_INSTANCE = idKey;
+  document.getElementById("modalTitle").textContent = `修改环境「${it.name}」的网络出口与备注`;
   document.getElementById("createOnlyFields").style.display = "none";
   document.getElementById("createHostrunField").style.display = "none";
   document.getElementById("editOnlyNoteField").style.display = "block";
@@ -894,6 +929,20 @@ async function deleteEnv(name) {
   if (input !== name) return;
   const r = await api("/api/action", { instance: name, action: "delete", confirm_name: name });
   if (!r.ok) { alert(r.error || "删除失败"); return; }
+  await loadState();
+}
+
+async function adoptVolume(volName) {
+  const suggested = volName.replace(/^(desktop-|goldcage-author-|goldcage-|claudebox-)/, "").replace(/(_config|-home)$/, "") || "imported";
+  const safeDef = /^[a-z0-9][a-z0-9-]*$/.test(suggested) && suggested !== "default" && suggested !== "all" ? suggested : "legacy-01";
+  const name = prompt(`将该历史数据卷「${volName}」认领接入面板（原有 Claude / Chrome 登录态完整保留）。\n请给这套恢复的环境起个标识名（小写字母/数字/连字符）：`, safeDef);
+  if (!name) return;
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || name === "all") {
+    alert("环境名只能用小写字母、数字和连字符");
+    return;
+  }
+  const r = await api("/api/adopt-volume", { volume: volName, name: name.trim() });
+  if (!r.ok) { alert(r.error || "认领失败"); return; }
   await loadState();
 }
 

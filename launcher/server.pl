@@ -13,6 +13,8 @@ use File::Basename qw(dirname);
 binmode(STDOUT, ':utf8');
 binmode(STDERR, ':utf8');
 
+$ENV{PATH} = "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin:/usr/sbin:/sbin:" . ($ENV{PATH} // '');
+
 my $ROOT = abs_path(dirname(abs_path($0)) . '/..');
 chdir($ROOT) or die "无法进入项目目录 $ROOT: $!\n";
 
@@ -25,7 +27,6 @@ mkdir($TASK_DIR, 0700) unless -d $TASK_DIR;
 my @HEX = ('0'..'9', 'a'..'f');
 my $BOOT_TOKEN = join('', map { $HEX[int(rand(16))] } 1..32);
 
-$SIG{CHLD} = 'IGNORE';
 $SIG{PIPE} = 'IGNORE';
 
 # 绑定 127.0.0.1 可用端口
@@ -121,19 +122,25 @@ sub start_async_task {
 
     my $pid = fork();
     if (defined($pid) && $pid == 0) {
-        close($server);
-        open STDIN,  '<', '/dev/null';
-        open STDOUT, '>>:raw', $log_file;
-        open STDERR, '>&STDOUT';
-        chdir($ROOT);
-        my $rc = system('/bin/bash', '-c', $bash_body);
-        my $exit_code = ($rc == -1) ? 1 : ($rc >> 8);
-        if (open my $cf, '>:raw', $code_file) {
-            print $cf "$exit_code\n";
-            close $cf;
+        # 双重 fork 脱离父进程托管，既不产生僵尸进程，也不影响主进程反引号读取子命令真实退出码 $?
+        my $grand = fork();
+        if (defined($grand) && $grand == 0) {
+            close($server);
+            open STDIN,  '<', '/dev/null';
+            open STDOUT, '>>:raw', $log_file;
+            open STDERR, '>&STDOUT';
+            chdir($ROOT);
+            my $rc = system('/bin/bash', '-c', $bash_body);
+            my $exit_code = ($rc == -1) ? 1 : ($rc >> 8);
+            if (open my $cf, '>:raw', $code_file) {
+                print $cf "$exit_code\n";
+                close $cf;
+            }
+            POSIX::_exit(0);
         }
         POSIX::_exit(0);
     }
+    waitpid($pid, 0) if defined $pid;
     return $tid;
 }
 
@@ -171,12 +178,213 @@ sub parse_singbox_summary {
     return ($proto, $ep, $ob->{tag} // '');
 }
 
+# 已发现环境的路由表（支持管理当前目录下的实例，也支持自动接管本机其他目录/旧版已安装的 GoldCage / ClaudeBox 容器）
+my %ENV_REGISTRY;
+
+sub probe_live_container_meta {
+    my ($cid) = @_;
+    return ('', '', '', '', '', '') unless $cid;
+    my $sh = q~
+v=""; p=""; ip=""; cc=""; city=""; tz=""; lang=""
+if [ -r /config/.identity ]; then
+  v=$(grep -E '^VENDOR=' /config/.identity | head -n1 | cut -d= -f2- | sed 's/\\ / /g' | tr -d '"')
+  p=$(grep -E '^PRODUCT=' /config/.identity | head -n1 | cut -d= -f2- | sed 's/\\ / /g' | tr -d '"')
+fi
+if [ -r /config/.region ]; then
+  . /config/.region 2>/dev/null || true
+  ip="$SAVED_IP"; cc="$SAVED_COUNTRY"; city="$SAVED_CITY"; tz="$SAVED_TZ"; lang="$SAVED_LANG"
+fi
+[ -z "$tz" ] && [ -r /etc/timezone ] && tz=$(cat /etc/timezone)
+printf "%s|%s|%s|%s|%s|%s\n" "${v}${p:+ $p}" "$ip" "$cc" "$city" "$tz" "$lang"
+~;
+    my $cmd = "docker exec " . shell_quote($cid) . " sh -c " . shell_quote($sh) . " 2>/dev/null";
+    my $out = `$cmd`;
+    utf8::decode($out);
+    $out =~ s/\r?\n$//;
+    my ($hw, $ip, $cc, $city, $tz, $lang) = split /\|/, ($out // ''), 6;
+    $hw =~ s/\\ / /g if defined $hw;
+    return ($hw // '', $ip // '', $cc // '', $city // '', $tz // '', $lang // '');
+}
+
+sub discover_docker_projects {
+    my %projs;
+    my ($rc, $out) = run_bash_capture(q{docker ps -a --format '{{.ID}}|{{.Names}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.Label "com.docker.compose.project.working_dir"}}'});
+    return \%projs unless $rc == 0 && length $out;
+
+    for my $ln (split /\r?\n/, $out) {
+        my ($cid, $cname, $cstate, $proj, $svc, $wdir) = split /\|/, $ln, 6;
+        next unless $proj && $proj =~ /^(?:goldcage|claudebox)(?:-[A-Za-z0-9_-]+)?$/;
+        next unless $svc && ($svc eq 'desktop' || $svc eq 'net');
+        $projs{$proj} //= { project => $proj, workdir => ($wdir // ''), running => 0 };
+        $projs{$proj}{workdir} ||= $wdir if $wdir;
+        if ($svc eq 'desktop') {
+            $projs{$proj}{desktop_cid} = $cid;
+            $projs{$proj}{running} = 1 if ($cstate // '') eq 'running';
+        } elsif ($svc eq 'net') {
+            $projs{$proj}{net_cid} = $cid;
+        }
+    }
+
+    for my $p (keys %projs) {
+        my $info = $projs{$p};
+        if ($info->{net_cid}) {
+            my ($nrc, $nout) = run_bash_capture("docker inspect " . shell_quote($info->{net_cid}));
+            my $arr = eval { decode_json(do { my $b = $nout; utf8::encode($b); $b }) };
+            if (ref($arr) eq 'ARRAY' && @$arr) {
+                my $ins = $arr->[0];
+                $info->{hostname} = $ins->{Config}{Hostname} // '';
+                my $ports = $ins->{NetworkSettings}{Ports}{'3000/tcp'};
+                if (ref($ports) eq 'ARRAY' && @$ports && $ports->[0]{HostPort}) {
+                    $info->{host_port} = int($ports->[0]{HostPort});
+                }
+                for my $m (@{ $ins->{Mounts} // [] }) {
+                    if (($m->{Destination} // '') eq '/etc/sing-box/config.json' && $m->{Source}) {
+                        $info->{singbox_path} = $m->{Source};
+                    }
+                }
+            }
+        }
+        if ($info->{desktop_cid}) {
+            my ($drc, $dout) = run_bash_capture("docker inspect " . shell_quote($info->{desktop_cid}));
+            my $arr = eval { decode_json(do { my $b = $dout; utf8::encode($b); $b }) };
+            if (ref($arr) eq 'ARRAY' && @$arr) {
+                my $ins = $arr->[0];
+                for my $m (@{ $ins->{Mounts} // [] }) {
+                    if (($m->{Destination} // '') eq '/config') {
+                        $info->{data_volume} = $m->{Name} || $m->{Source} || '';
+                    }
+                }
+                my %cenv;
+                for my $e (@{ $ins->{Config}{Env} // [] }) {
+                    if ($e =~ /^([A-Za-z0-9_]+)=(.*)$/) { $cenv{$1} = $2; }
+                }
+                $info->{cenv} = \%cenv;
+            }
+            if ($info->{running}) {
+                my ($hw, $ip, $cc, $city, $tz, $lang) = probe_live_container_meta($info->{desktop_cid});
+                $info->{hw} = $hw; $info->{live_ip} = $ip; $info->{live_cc} = $cc;
+                $info->{live_city} = $city; $info->{live_tz} = $tz; $info->{live_lang} = $lang;
+            }
+        }
+    }
+    return \%projs;
+}
+
+sub build_instance_record {
+    my ($id, $nm, $proj, $wdir, $ef, $def_port_fallback, $docker_running, $dinfo, $is_ext, $disc_label) = @_;
+    my $env = (-f $ef) ? read_env_map($ef) : {};
+    my $cenv = ($dinfo && $dinfo->{cenv}) ? $dinfo->{cenv} : {};
+
+    my $prt = int($env->{DESKTOP_PORT} || ($dinfo && $dinfo->{host_port}) || $def_port_fallback);
+    my $running = 0;
+    if ($docker_running) {
+        $running = ($dinfo && $dinfo->{running}) ? 1 : (is_port_open($prt) ? 1 : 0);
+    }
+
+    my $sb_abs = '';
+    if ($env->{SINGBOX_CONFIG}) {
+        my $rel = $env->{SINGBOX_CONFIG}; $rel =~ s{^\./}{};
+        $sb_abs = ($rel =~ m{^/}) ? $rel : "$wdir/$rel";
+    } elsif ($dinfo && $dinfo->{singbox_path}) {
+        $sb_abs = $dinfo->{singbox_path};
+    } else {
+        $sb_abs = ($nm eq 'default' || $is_ext) ? "$wdir/proxy/sing-box.json" : "$wdir/instances/$nm/sing-box.json";
+    }
+    my ($ob_proto, $ob_ep) = parse_singbox_summary($sb_abs);
+
+    my $pmode = $env->{PROXY_MODE} || '';
+    if (!$pmode) {
+        if ($env->{PROXY_NODE_URL}) { $pmode = 'node'; }
+        elsif ($ob_proto && $ob_proto ne 'socks') { $pmode = 'node'; }
+        else { $pmode = 'port'; }
+    }
+    my $pport = $env->{PROXY_PORT} || '';
+    if (!$pport && $ob_proto eq 'socks' && $ob_ep =~ /:(\d+)$/) { $pport = $1; }
+    $pport ||= ($proj =~ /^goldcage-author/ ? '3066' : '7890');
+
+    my $node_url = $env->{PROXY_NODE_URL} // '';
+    my $node_label = '';
+    if ($node_url =~ /#(.+)$/) {
+        $node_label = $1;
+        $node_label =~ tr/+/ /;
+        $node_label =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
+        utf8::decode($node_label);
+    }
+
+    my $locked_ip = $env->{BOX_LOCKED_IP} || ($dinfo && $dinfo->{live_ip}) || $cenv->{BOX_LOCKED_IP} || '';
+    my $country   = $env->{BOX_COUNTRY}   || ($dinfo && $dinfo->{live_cc}) || $cenv->{BOX_COUNTRY}   || 'auto';
+    $country = ($dinfo->{live_cc}) if ($country eq 'auto' && $dinfo && $dinfo->{live_cc});
+    my $city      = $env->{BOX_CITY}      || ($dinfo && $dinfo->{live_city}) || $cenv->{BOX_CITY}    || '';
+    my $tz        = $env->{BOX_TZ}        || ($dinfo && $dinfo->{live_tz})   || $cenv->{BOX_TZ}      || 'auto';
+    $tz = ($dinfo->{live_tz}) if ($tz eq 'auto' && $dinfo && $dinfo->{live_tz});
+    if (!$city && $tz && $tz ne 'auto' && $tz =~ m{/([^/]+)$}) {
+        $city = $1;
+        $city =~ tr/_/ /;
+    }
+    my $lang      = $env->{BOX_LANG}      || ($dinfo && $dinfo->{live_lang}) || $cenv->{BOX_LANG}    || 'auto';
+    $lang = ($dinfo->{live_lang}) if ($lang eq 'auto' && $dinfo && $dinfo->{live_lang});
+    my $hostname  = $env->{BOX_HOSTNAME}  || ($dinfo && $dinfo->{hostname})  || '';
+    my $vol       = $env->{DATA_VOLUME}   || ($dinfo && $dinfo->{data_volume}) || ($nm eq 'default' ? 'desktop_config' : "desktop-${nm}_config");
+    my $hw        = ($dinfo && $dinfo->{hw}) ? $dinfo->{hw} : '';
+
+    # 自动为旧版已安装环境的 .env 回填补齐识别到的地区/主机名信息（不篡改已有值）
+    if (-f $ef && -w $ef && $dinfo) {
+        if (!$env->{BOX_CITY} && $city) {
+            run_bash_capture("cd " . shell_quote($wdir) . " && ENV_FILE=" . shell_quote($ef) . " && . mac/lib-dirs.sh 2>/dev/null && set_env BOX_CITY " . shell_quote($city));
+        }
+    }
+
+    my $inst_arg = $nm;
+    if ($is_ext && $ef =~ m{/instances/([^/]+)/\.env$}) { $inst_arg = $1; }
+    elsif ($is_ext) { $inst_arg = 'default'; }
+
+    $ENV_REGISTRY{$id} = {
+        id       => $id,
+        name     => $nm,
+        inst_arg => $inst_arg,
+        project  => $proj,
+        workdir  => $wdir,
+        env_file => $ef,
+        sb_path  => $sb_abs,
+        is_ext   => $is_ext,
+    };
+
+    return {
+        id                    => $id,
+        name                  => $nm,
+        note                  => ($env->{BOX_NOTE} // ''),
+        project               => $proj,
+        is_external           => ($is_ext ? JSON::PP::true : JSON::PP::false),
+        discovered_label      => ($disc_label // ''),
+        status                => ($running ? 'running' : 'stopped'),
+        desktop_port          => $prt,
+        url                   => "http://127.0.0.1:$prt",
+        proxy_mode            => $pmode,
+        proxy_port            => $pport,
+        proxy_node_url        => $node_url,
+        proxy_node_url_masked => mask_node_url($node_url),
+        proxy_sub_node        => ($env->{PROXY_SUB_NODE} // ''),
+        outlet_proto          => ($ob_proto || ($pmode eq 'port' ? 'socks5' : 'node')),
+        outlet_endpoint       => $ob_ep,
+        outlet_label          => $node_label,
+        locked_ip             => $locked_ip,
+        country               => $country,
+        city                  => $city,
+        timezone              => $tz,
+        lang                  => $lang,
+        hostname              => $hostname,
+        hardware_model        => $hw,
+        data_volume           => $vol,
+        hostrun_enabled       => (($env->{HOSTRUN_ENABLED} // '1') ne '0' ? JSON::PP::true : JSON::PP::false),
+        scale                 => ($env->{BOX_SCALE} || '2'),
+    };
+}
+
 sub build_state {
     my $prefix = get_project_prefix();
     my ($author_rc) = run_bash_capture("cd " . shell_quote($ROOT) . " && . mac/lib-instance.sh && is_author");
     my $is_author = ($author_rc == 0) ? JSON::PP::true : JSON::PP::false;
 
-    # 确保默认 .env 已存在（未生成时从模板创建，但不阻塞弹窗）
     if (!-f "$ROOT/.env" && -f "$ROOT/.env.example") {
         run_bash_capture("cp .env.example .env && chmod 600 .env");
     }
@@ -193,15 +401,20 @@ sub build_state {
     my $def_img = $def_env->{DESKTOP_IMAGE} || ($prefix eq 'goldcage-author' ? 'goldcage-author-desktop:local' : 'goldcage-desktop:latest');
     my $image_ready = 0;
     if ($docker_running) {
-        my ($irc) = run_bash_capture("docker image inspect " . shell_quote($def_img) . " >/dev/null 2>&1");
+        my ($irc) = run_bash_capture("docker image inspect " . shell_quote($def_img) . " >/dev/null 2>&1 || docker image inspect goldcage-author-desktop:local >/dev/null 2>&1 || docker image inspect goldcage-desktop:latest >/dev/null 2>&1");
         $image_ready = ($irc == 0) ? 1 : 0;
     }
 
-    my @names = ('default');
+    my $discovered = $docker_running ? discover_docker_projects() : {};
+    %ENV_REGISTRY = ();
+    my %seen_projects;
+    my %used_volumes;
+
+    my @local_names = ('default');
     if (opendir(my $dh, "$ROOT/instances")) {
         for my $d (sort readdir($dh)) {
             next if $d =~ /^\./;
-            push @names, $d if -f "$ROOT/instances/$d/.env";
+            push @local_names, $d if -f "$ROOT/instances/$d/.env";
         }
         closedir($dh);
     }
@@ -210,62 +423,63 @@ sub build_state {
     my ($run_cnt, $stop_cnt) = (0, 0);
     my $def_port_fallback = ($prefix eq 'goldcage-author') ? 3317 : 3000;
 
-    for my $nm (@names) {
+    # 1) 当前工作目录下的实例（若与已存在的 Docker 容器项目匹配，自动标注「已匹配既有环境」并融合容器实时属性）
+    for my $nm (@local_names) {
+        my $proj = ($nm eq 'default') ? $prefix : "$prefix-$nm";
+        # 兼容旧版改名前的 claudebox 默认容器
+        my $dinfo = $discovered->{$proj} || ($nm eq 'default' ? $discovered->{claudebox} : undef);
+        $seen_projects{$proj} = 1;
+        $seen_projects{claudebox} = 1 if $nm eq 'default' && $discovered->{claudebox};
+
         my $ef = ($nm eq 'default') ? "$ROOT/.env" : "$ROOT/instances/$nm/.env";
-        my $env = read_env_map($ef);
-        my $prt = int($env->{DESKTOP_PORT} || $def_port_fallback);
-        my $running = ($docker_running && is_port_open($prt)) ? 1 : 0;
-        if ($running) { $run_cnt++; } else { $stop_cnt++; }
-
-        my $sb_rel = $env->{SINGBOX_CONFIG} || ($nm eq 'default' ? './proxy/sing-box.json' : "./instances/$nm/sing-box.json");
-        $sb_rel =~ s{^\./}{};
-        my $sb_abs = "$ROOT/$sb_rel";
-        my ($ob_proto, $ob_ep) = parse_singbox_summary($sb_abs);
-
-        my $pmode = $env->{PROXY_MODE} || '';
-        if (!$pmode) {
-            if ($env->{PROXY_NODE_URL}) { $pmode = 'node'; }
-            elsif ($ob_proto && $ob_proto ne 'socks') { $pmode = 'node'; }
-            else { $pmode = 'port'; }
-        }
-        my $pport = $env->{PROXY_PORT} || '';
-        if (!$pport && $ob_proto eq 'socks' && $ob_ep =~ /:(\d+)$/) { $pport = $1; }
-        $pport ||= ($prefix eq 'goldcage-author' ? '3066' : '7890');
-
-        my $node_url = $env->{PROXY_NODE_URL} // '';
-        my $node_label = '';
-        if ($node_url =~ /#(.+)$/) {
-            $node_label = $1;
-            $node_label =~ tr/+/ /;
-            $node_label =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
-            utf8::decode($node_label);
+        # 如果当前目录 default 尚未初始化 sing-box.json 且没有任何容器，但本机其实已有其他目录运行中的 GoldCage 环境，则优先展示真实既有环境
+        my $other_real = scalar(grep { !$seen_projects{$_} } keys %$discovered);
+        if ($nm eq 'default' && !-f "$ROOT/proxy/sing-box.json" && !$dinfo && $other_real > 0) {
+            next;
         }
 
-        push @instances, {
-            name                  => $nm,
-            note                  => ($env->{BOX_NOTE} // ''),
-            project               => ($nm eq 'default' ? $prefix : "$prefix-$nm"),
-            status                => ($running ? 'running' : 'stopped'),
-            desktop_port          => $prt,
-            url                   => "http://127.0.0.1:$prt",
-            proxy_mode            => $pmode,
-            proxy_port            => $pport,
-            proxy_node_url        => $node_url,
-            proxy_node_url_masked => mask_node_url($node_url),
-            proxy_sub_node        => ($env->{PROXY_SUB_NODE} // ''),
-            outlet_proto          => ($ob_proto || ($pmode eq 'port' ? 'socks5' : 'node')),
-            outlet_endpoint       => $ob_ep,
-            outlet_label          => $node_label,
-            locked_ip             => ($env->{BOX_LOCKED_IP} // ''),
-            country               => ($env->{BOX_COUNTRY} // 'auto'),
-            city                  => ($env->{BOX_CITY} // ''),
-            timezone              => ($env->{BOX_TZ} // 'auto'),
-            lang                  => ($env->{BOX_LANG} // 'auto'),
-            hostname              => ($env->{BOX_HOSTNAME} // ''),
-            data_volume           => ($env->{DATA_VOLUME} || ($nm eq 'default' ? 'desktop_config' : "desktop-${nm}_config")),
-            hostrun_enabled       => (($env->{HOSTRUN_ENABLED} // '1') ne '0' ? JSON::PP::true : JSON::PP::false),
-            scale                 => ($env->{BOX_SCALE} || '2'),
-        };
+        my $disc_lbl = $dinfo ? '已匹配本机既有环境' : '';
+        my $rec = build_instance_record($nm, $nm, ($dinfo ? $dinfo->{project} : $proj), $ROOT, $ef, $def_port_fallback, $docker_running, $dinfo, 0, $disc_lbl);
+        $used_volumes{$rec->{data_volume}} = 1 if $rec->{data_volume};
+        push @instances, $rec;
+    }
+
+    # 2) 自动扫描发现本机其他目录或历史版本安装过的 GoldCage / ClaudeBox 容器环境，直接无缝接入面板管理！
+    for my $proj (sort keys %$discovered) {
+        next if $seen_projects{$proj};
+        my $dinfo = $discovered->{$proj};
+        my $wdir = $dinfo->{workdir} || $ROOT;
+        my $ef = "$wdir/.env";
+        my $disp = $proj;
+        if ($proj =~ /^(?:goldcage-author|goldcage|claudebox)-(.+)$/) {
+            my $sub = $1;
+            if (-f "$wdir/instances/$sub/.env") {
+                $ef = "$wdir/instances/$sub/.env";
+            }
+        }
+        my $id = "ext:$proj";
+        my $rec = build_instance_record($id, $disp, $proj, $wdir, $ef, ($proj =~ /^goldcage-author/ ? 3317 : 3000), $docker_running, $dinfo, 1, '已自动发现既有安装环境');
+        $used_volumes{$rec->{data_volume}} = 1 if $rec->{data_volume};
+        unshift @instances, $rec if $rec->{status} eq 'running';
+        push @instances, $rec    if $rec->{status} ne 'running';
+    }
+
+    for my $it (@instances) {
+        if ($it->{status} eq 'running') { $run_cnt++; } else { $stop_cnt++; }
+    }
+
+    # 3) 自动检测本机是否有历史遗留、尚未绑定任何实例的数据卷（如旧版 claudebox-home / desktop_config / desktop-*_config）
+    my @orphan_vols;
+    if ($docker_running) {
+        my ($vrc, $vout) = run_bash_capture("docker volume ls --format '{{.Name}}' 2>/dev/null");
+        if ($vrc == 0) {
+            for my $v (split /\r?\n/, $vout) {
+                $v =~ s/^\s+|\s+$//g;
+                next unless $v =~ /^(?:claudebox-home|desktop_config|goldcage-author-home|desktop-[A-Za-z0-9_-]+_config|goldcage-author-[A-Za-z0-9_-]+_config)$/;
+                next if $used_volumes{$v};
+                push @orphan_vols, $v;
+            }
+        }
     }
 
     return {
@@ -284,6 +498,7 @@ sub build_state {
             running => $run_cnt,
             stopped => $stop_cnt,
         },
+        orphan_volumes => \@orphan_vols,
         instances      => \@instances,
     };
 }
@@ -416,9 +631,83 @@ sub handle_create {
     return { ok => JSON::PP::true, task_id => $tid };
 }
 
+sub resolve_target_env {
+    my ($key) = @_;
+    build_state() unless %ENV_REGISTRY;
+    if (exists $ENV_REGISTRY{$key}) {
+        return $ENV_REGISTRY{$key};
+    }
+    return {
+        id       => $key,
+        name     => $key,
+        inst_arg => $key,
+        project  => ($key eq 'default' ? get_project_prefix() : get_project_prefix() . "-$key"),
+        workdir  => $ROOT,
+        env_file => ($key eq 'default' ? "$ROOT/.env" : "$ROOT/instances/$key/.env"),
+        is_ext   => 0,
+    };
+}
+
+sub handle_adopt_volume {
+    my ($body) = @_;
+    my $vol  = $body->{volume} // '';
+    my $name = $body->{name}   // '';
+    return { ok => JSON::PP::false, error => '数据卷名称无效' } unless $vol =~ /^[A-Za-z0-9_.-]+$/;
+    return { ok => JSON::PP::false, error => '环境名只能包含小写字母、数字和连字符' }
+        unless $name =~ /^[a-z0-9][a-z0-9-]*$/ && $name ne 'all';
+
+    my ($vrc) = run_bash_capture("docker volume inspect " . shell_quote($vol) . " >/dev/null 2>&1");
+    return { ok => JSON::PP::false, error => "找不到数据卷 $vol" } unless $vrc == 0;
+
+    # 从既有数据卷里读取历史锁定的地区、时区与出口 IP（若有），完整保留老环境指纹
+    my ($mrc, $mout) = run_bash_capture(
+        "docker run --rm -v " . shell_quote("$vol:/cfg:ro") . " --entrypoint sh ghcr.io/sagernet/sing-box:latest -c "
+        . shell_quote('[ -r /cfg/.region ] && . /cfg/.region; printf "%s|%s|%s|%s|%s\n" "$SAVED_COUNTRY" "$SAVED_CITY" "$SAVED_TZ" "$SAVED_LANG" "$SAVED_IP"')
+    );
+    $mout =~ s/\r?\n$//;
+    my ($scc, $scity, $stz, $slang, $sip) = split /\|/, ($mout // ''), 5;
+
+    if ($name eq 'default') {
+        my $cmd = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; "
+                . "[ -f .env ] || { cp .env.example .env && chmod 600 .env; }; "
+                . "ENV_FILE=.env; set_env DATA_VOLUME " . shell_quote($vol) . "; set_env DATA_DIR ''; "
+                . ($scc   ? "set_env BOX_COUNTRY "   . shell_quote($scc)   . "; " : "")
+                . ($scity ? "set_env BOX_CITY "      . shell_quote($scity) . "; " : "")
+                . ($stz   ? "set_env BOX_TZ "        . shell_quote($stz)   . "; " : "")
+                . ($slang ? "set_env BOX_LANG "      . shell_quote($slang) . "; " : "")
+                . ($sip   ? "set_env BOX_LOCKED_IP " . shell_quote($sip)   . "; " : "")
+                . "set_env BOX_NOTE " . shell_quote("认领自历史数据卷 $vol");
+        my ($rc, $out) = run_bash_capture($cmd);
+        return $rc == 0 ? { ok => JSON::PP::true } : { ok => JSON::PP::false, error => $out };
+    }
+
+    return { ok => JSON::PP::false, error => "环境「$name」已存在" } if -d "$ROOT/instances/$name";
+    my $prep = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; "
+             . "base_env='.env'; [ -f \"\$base_env\" ] || base_env='.env.example'; "
+             . "base_sb='proxy/sing-box.json'; [ -f \"\$base_sb\" ] || base_sb='proxy/sing-box.json.example'; "
+             . "dir=\"instances/$name\"; mkdir -p \"\$dir\"; "
+             . "cp \"\$base_env\" \"\$dir/.env\"; cp \"\$base_sb\" \"\$dir/sing-box.json\"; chmod 600 \"\$dir/.env\"; "
+             . "instance_use " . shell_quote($name) . "; "
+             . "dp=\$(free_port); set_env DESKTOP_PORT \"\$dp\"; "
+             . "set_env BOX_HOSTNAME \"\$(gen_hostname)\"; "
+             . "set_env DATA_VOLUME " . shell_quote($vol) . "; "
+             . "set_env SINGBOX_CONFIG " . shell_quote("./instances/$name/sing-box.json") . "; "
+             . "set_env DATA_DIR ''; "
+             . "set_env BOX_NOTE " . shell_quote("认领自历史数据卷 $vol") . "; "
+             . "set_env BOX_COUNTRY "   . shell_quote($scc   || 'auto') . "; "
+             . "set_env BOX_CITY "      . shell_quote($scity || '')     . "; "
+             . "set_env BOX_TZ "        . shell_quote($stz   || 'auto') . "; "
+             . "set_env BOX_LANG "      . shell_quote($slang || 'auto') . "; "
+             . "set_env BOX_LOCKED_IP " . shell_quote($sip   || '');
+    my ($rc, $out) = run_bash_capture($prep);
+    return $rc == 0 ? { ok => JSON::PP::true } : { ok => JSON::PP::false, error => $out };
+}
+
 sub handle_update_outlet {
     my ($body) = @_;
-    my $inst = $body->{instance} // 'default';
+    my $t    = resolve_target_env($body->{instance} // 'default');
+    my $wdir = (-f "$t->{workdir}/mac/lib-instance.sh") ? $t->{workdir} : $ROOT;
+    my $inst = $t->{inst_arg};
     my $note = $body->{note} // '';
     my $mode = $body->{mode} // 'node';
     my $port = $body->{port} // '7890';
@@ -426,9 +715,10 @@ sub handle_update_outlet {
     my $subn = $body->{sub_node} // '';
     $note =~ s/[\r\n]+/ /g;
 
-    my $upd = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; "
+    my $upd = "set -e; cd " . shell_quote($wdir) . "; . mac/lib-instance.sh; "
             . "if [ " . shell_quote($inst) . " = default ] && [ ! -f .env ] && [ -f .env.example ]; then cp .env.example .env; chmod 600 .env; fi; "
             . "instance_use " . shell_quote($inst) . "; "
+            . "PROJECT=" . shell_quote($t->{project}) . "; "
             . "set_env BOX_NOTE " . shell_quote($note) . "; ";
     if ($mode eq 'node') {
         $upd .= "set_env PROXY_MODE node; set_env PROXY_NODE_URL " . shell_quote($nurl) . "; set_env PROXY_SUB_NODE " . shell_quote($subn) . "; set_env PROXY_URL ''; ";
@@ -452,12 +742,15 @@ sub handle_update_outlet {
 
 sub handle_action {
     my ($body) = @_;
-    my $inst = $body->{instance} // 'default';
+    my $t    = resolve_target_env($body->{instance} // 'default');
+    my $wdir = (-f "$t->{workdir}/mac/lib-instance.sh") ? $t->{workdir} : $ROOT;
+    my $inst = $t->{inst_arg};
+    my $proj = $t->{project};
     my $act  = $body->{action} // '';
     my $same = $body->{same_window} ? 1 : 0;
 
     if ($act eq 'start') {
-        my $task_cmd = "set -e; cd " . shell_quote($ROOT) . "; "
+        my $task_cmd = "set -e; cd " . shell_quote($wdir) . "; "
                      . "export AUTO_DEPLOY=1 NO_BROWSER=0; "
                      . ". mac/lib-instance.sh; ensure_docker; "
                      . "if [ " . shell_quote($inst) . " = default ] && [ ! -f proxy/sing-box.json ]; then sync_outlet_from_env; fi; "
@@ -467,13 +760,13 @@ sub handle_action {
     }
 
     if ($act eq 'stop') {
-        my ($rc, $out) = run_bash_capture("cd " . shell_quote($ROOT) . " && . mac/lib-instance.sh && instance_use " . shell_quote($inst) . " && dc stop");
+        my ($rc, $out) = run_bash_capture("cd " . shell_quote($wdir) . " && . mac/lib-instance.sh && instance_use " . shell_quote($inst) . " && PROJECT=" . shell_quote($proj) . " && dc stop");
         return $rc == 0 ? { ok => JSON::PP::true } : { ok => JSON::PP::false, error => $out };
     }
 
     if ($act eq 'open') {
-        my $chk = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; "
-                . "instance_use " . shell_quote($inst) . "; "
+        my $chk = "set -e; cd " . shell_quote($wdir) . "; . mac/lib-instance.sh; "
+                . "instance_use " . shell_quote($inst) . "; PROJECT=" . shell_quote($proj) . "; "
                 . "port=\$(get_env DESKTOP_PORT); port=\${port:-3000}; "
                 . "locked=\$(get_env BOX_LOCKED_IP); "
                 . "if probe_proxy_geoip; then "
@@ -497,17 +790,17 @@ sub handle_action {
                 };
             }
             if (!$same) {
-                run_bash_capture("cd " . shell_quote($ROOT) . " && . mac/lib-instance.sh && open_desktop " . shell_quote($prt));
+                run_bash_capture("cd " . shell_quote($wdir) . " && . mac/lib-instance.sh && open_desktop " . shell_quote($prt));
             }
             return { ok => JSON::PP::true, opened => JSON::PP::true, url => "http://127.0.0.1:$prt" };
         }
-        return { ok => JSON::PP::false, error => "无法验证实例 $inst 的出口状态，请确认容器与节点正常" };
+        return { ok => JSON::PP::false, error => "无法验证实例 $t->{name} 的出口状态，请确认容器与节点正常" };
     }
 
     if ($act eq 'accept-ip-and-open') {
         my $nip = $body->{new_ip} // '';
         my $ncc = $body->{country} // '';
-        my $cmd = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; instance_use " . shell_quote($inst) . "; "
+        my $cmd = "set -e; cd " . shell_quote($wdir) . "; . mac/lib-instance.sh; instance_use " . shell_quote($inst) . "; "
                 . "port=\$(get_env DESKTOP_PORT); port=\${port:-3000}; "
                 . "if [ -n " . shell_quote($nip) . " ] && ! is_claude_unsupported_cc " . shell_quote($ncc) . "; then set_env BOX_LOCKED_IP " . shell_quote($nip) . "; fi; "
                 . ($same ? "" : "open_desktop \"\$port\"; ")
@@ -518,7 +811,7 @@ sub handle_action {
     }
 
     if ($act eq 'claude-terminal') {
-        my $cmd_line = "cd " . shell_quote($ROOT) . " && ./mac/claude.command --instance " . shell_quote($inst);
+        my $cmd_line = "cd " . shell_quote($wdir) . " && ./mac/claude.command --instance " . shell_quote($inst);
         my $osa = 'tell application "Terminal" to activate' . "\n"
                 . 'tell application "Terminal" to do script ' . '"' . ($cmd_line =~ s/([\\"])/\\$1/gr) . '"';
         my ($rc, $out) = run_bash_capture("osascript -e " . shell_quote($osa));
@@ -526,17 +819,17 @@ sub handle_action {
     }
 
     if ($act eq 'box-check') {
-        my ($rc, $out) = run_bash_capture("cd " . shell_quote($ROOT) . " && . mac/lib-instance.sh && instance_use " . shell_quote($inst) . " && dc exec -T -u root desktop /usr/local/bin/box-check");
+        my ($rc, $out) = run_bash_capture("docker compose -p " . shell_quote($proj) . " --env-file " . shell_quote($t->{env_file}) . " -f " . shell_quote("$wdir/compose.yaml") . " exec -T -u root desktop /usr/local/bin/box-check");
         return $rc == 0 ? { ok => JSON::PP::true, output => $out } : { ok => JSON::PP::false, error => $out };
     }
 
     if ($act eq 'delete') {
-        return { ok => JSON::PP::false, error => '默认环境 default 不能删除' } if $inst eq 'default';
+        return { ok => JSON::PP::false, error => '默认或跨目录既有环境不支持在此直接删除' } if $t->{is_ext} || $inst eq 'default';
         return { ok => JSON::PP::false, error => '环境名校验不一致' } if ($body->{confirm_name} // '') ne $inst;
-        my $del = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; instance_use " . shell_quote($inst) . "; "
+        my $del = "set -e; cd " . shell_quote($wdir) . "; . mac/lib-instance.sh; instance_use " . shell_quote($inst) . "; "
                 . "vol=\$(get_env DATA_VOLUME); dc down >/dev/null 2>&1 || true; "
                 . "[ -n \"\$vol\" ] && docker volume rm \"\$vol\" >/dev/null 2>&1 || true; "
-                . "rm -rf " . shell_quote("$ROOT/instances/$inst");
+                . "rm -rf " . shell_quote("$wdir/instances/$inst");
         my ($rc, $out) = run_bash_capture($del);
         return $rc == 0 ? { ok => JSON::PP::true } : { ok => JSON::PP::false, error => $out };
     }
@@ -646,6 +939,7 @@ while (my $client = $server->accept()) {
             if ($path eq '/api/parse-sub')     { send_json($client, '200 OK', handle_parse_sub($jbody)); return; }
             if ($path eq '/api/precheck')      { send_json($client, '200 OK', handle_precheck($jbody)); return; }
             if ($path eq '/api/create')        { send_json($client, '200 OK', handle_create($jbody)); return; }
+            if ($path eq '/api/adopt-volume')  { send_json($client, '200 OK', handle_adopt_volume($jbody)); return; }
             if ($path eq '/api/update-outlet') { send_json($client, '200 OK', handle_update_outlet($jbody)); return; }
             if ($path eq '/api/action')        { send_json($client, '200 OK', handle_action($jbody)); return; }
         }

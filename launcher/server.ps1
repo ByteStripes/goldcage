@@ -257,18 +257,66 @@ function Get-LauncherState {
     }
 
     $instList = New-Object System.Collections.Generic.List[object]
+    $usedVols = @{}
+    $seenProjs = @{}
+    $discProjs = @{}
+
+    if ($dRun) {
+        try {
+            $psLines = @(docker ps -a --format '{{.ID}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>$null)
+            foreach ($ln in $psLines) {
+                $sp = $ln -split '\|', 5
+                if ($sp.Count -lt 5) { continue }
+                $cid = $sp[0]; $cst = $sp[1]; $pj = $sp[2]; $svc = $sp[3]; $wd = $sp[4]
+                if ($pj -notmatch '^(goldcage|claudebox)(-[A-Za-z0-9_\-]+)?$') { continue }
+                if ($svc -notin @('desktop', 'net')) { continue }
+                if (-not $discProjs.ContainsKey($pj)) { $discProjs[$pj] = @{ project = $pj; workdir = $wd; running = $false } }
+                if ($wd -and -not $discProjs[$pj].workdir) { $discProjs[$pj].workdir = $wd }
+                if ($svc -eq 'desktop') {
+                    $discProjs[$pj].desktop_cid = $cid
+                    if ($cst -eq 'running') { $discProjs[$pj].running = $true }
+                    try {
+                        $ins = (docker inspect $cid 2>$null | ConvertFrom-Json)[0]
+                        foreach ($m in $ins.Mounts) { if ($m.Destination -eq '/config') { $discProjs[$pj].data_volume = $(if ($m.Name) { [string]$m.Name } else { [string]$m.Source }) } }
+                        if ($cst -eq 'running') {
+                            $meta = (docker exec $cid sh -c 'v=""; p=""; [ -r /config/.identity ] && { v=$(grep -E "^VENDOR=" /config/.identity | head -n1 | cut -d= -f2- | sed "s/\\\\ / /g"); p=$(grep -E "^PRODUCT=" /config/.identity | head -n1 | cut -d= -f2- | sed "s/\\\\ / /g"); }; [ -r /config/.region ] && . /config/.region 2>/dev/null; [ -z "$SAVED_TZ" ] && [ -r /etc/timezone ] && SAVED_TZ=$(cat /etc/timezone); printf "%s|%s|%s|%s|%s|%s\n" "${v}${p:+ $p}" "$SAVED_IP" "$SAVED_COUNTRY" "$SAVED_CITY" "$SAVED_TZ" "$SAVED_LANG"' 2>$null) -join ''
+                            $mp = $meta -split '\|', 6
+                            if ($mp.Count -ge 6) {
+                                $discProjs[$pj].hw = ($mp[0] -replace '\\ ', ' '); $discProjs[$pj].ip = $mp[1]; $discProjs[$pj].cc = $mp[2]
+                                $discProjs[$pj].city = $mp[3]; $discProjs[$pj].tz = $mp[4]; $discProjs[$pj].lang = $mp[5]
+                            }
+                        }
+                    } catch { }
+                } elseif ($svc -eq 'net') {
+                    try {
+                        $ins = (docker inspect $cid 2>$null | ConvertFrom-Json)[0]
+                        $discProjs[$pj].hostname = [string]$ins.Config.Hostname
+                        $p3000 = $ins.NetworkSettings.Ports.'3000/tcp'
+                        if ($p3000 -and $p3000[0].HostPort) { $discProjs[$pj].host_port = [int]$p3000[0].HostPort }
+                        foreach ($m in $ins.Mounts) { if ($m.Destination -eq '/etc/sing-box/config.json' -and $m.Source) { $discProjs[$pj].sb_path = [string]$m.Source } }
+                    } catch { }
+                }
+            }
+        } catch { }
+    }
+
     $runCnt = 0; $stopCnt = 0
     $defPort = if ($prefix -eq 'goldcage-author') { 3317 } else { 3000 }
 
     foreach ($nm in $names) {
+        $proj = if ($nm -eq 'default') { $prefix } else { "$prefix-$nm" }
+        $dinfo = if ($discProjs.ContainsKey($proj)) { $discProjs[$proj] } elseif ($nm -eq 'default' -and $discProjs.ContainsKey('claudebox')) { $discProjs['claudebox'] } else { $null }
+        $seenProjs[$proj] = $true
+        if ($nm -eq 'default' -and $discProjs.ContainsKey('claudebox')) { $seenProjs['claudebox'] = $true }
+
         $ef = if ($nm -eq 'default') { $defEnvPath } else { Join-Path $instDir "$nm\.env" }
         $em = Read-EnvMap $ef
-        $prt = if ($em['DESKTOP_PORT']) { [int]$em['DESKTOP_PORT'] } else { $defPort }
-        $isUp = ($dRun -and (Test-LocalPort $prt))
+        $prt = if ($em['DESKTOP_PORT']) { [int]$em['DESKTOP_PORT'] } elseif ($dinfo -and $dinfo.host_port) { [int]$dinfo.host_port } else { $defPort }
+        $isUp = if ($dinfo -and $dinfo.running) { $true } else { ($dRun -and (Test-LocalPort $prt)) }
         if ($isUp) { $runCnt++ } else { $stopCnt++ }
 
         $sbRel = if ($em['SINGBOX_CONFIG']) { $em['SINGBOX_CONFIG'] } elseif ($nm -eq 'default') { './proxy/sing-box.json' } else { "./instances/$nm/sing-box.json" }
-        $sbAbs = Join-Path $Root (($sbRel -replace '^\./', '') -replace '/', '\')
+        $sbAbs = if ($dinfo -and $dinfo.sb_path -and (Test-Path -LiteralPath $dinfo.sb_path)) { $dinfo.sb_path } else { Join-Path $Root (($sbRel -replace '^\./', '') -replace '/', '\') }
         $obProto = ''; $obEp = ''
         if (Test-Path -LiteralPath $sbAbs) {
             try {
@@ -288,11 +336,16 @@ function Get-LauncherState {
         if ($nurl -match '#(.+)$') {
             try { $nlabel = [Uri]::UnescapeDataString(($Matches[1] -replace '\+', ' ')) } catch { $nlabel = $Matches[1] }
         }
+        $volName = if ($em['DATA_VOLUME']) { $em['DATA_VOLUME'] } elseif ($dinfo -and $dinfo.data_volume) { $dinfo.data_volume } elseif ($nm -eq 'default') { 'desktop_config' } else { "desktop-${nm}_config" }
+        $usedVols[$volName] = $true
 
         $instList.Add([ordered]@{
+            id                    = $nm
             name                  = $nm
             note                  = [string]$em['BOX_NOTE']
-            project               = $(if ($nm -eq 'default') { $prefix } else { "$prefix-$nm" })
+            project               = $(if ($dinfo) { $dinfo.project } else { $proj })
+            is_external           = $false
+            discovered_label      = $(if ($dinfo) { '已匹配本机既有环境' } else { '' })
             status                = $(if ($isUp) { 'running' } else { 'stopped' })
             desktop_port          = $prt
             url                   = "http://127.0.0.1:$prt"
@@ -304,16 +357,29 @@ function Get-LauncherState {
             outlet_proto          = $(if ($obProto) { $obProto } elseif ($pmode -eq 'port') { 'socks5' } else { 'node' })
             outlet_endpoint       = $obEp
             outlet_label          = $nlabel
-            locked_ip             = [string]$em['BOX_LOCKED_IP']
-            country               = $(if ($em['BOX_COUNTRY']) { $em['BOX_COUNTRY'] } else { 'auto' })
-            city                  = [string]$em['BOX_CITY']
-            timezone              = $(if ($em['BOX_TZ']) { $em['BOX_TZ'] } else { 'auto' })
-            lang                  = $(if ($em['BOX_LANG']) { $em['BOX_LANG'] } else { 'auto' })
-            hostname              = [string]$em['BOX_HOSTNAME']
-            data_volume           = $(if ($em['DATA_VOLUME']) { $em['DATA_VOLUME'] } elseif ($nm -eq 'default') { 'desktop_config' } else { "desktop-${nm}_config" })
+            locked_ip             = $(if ($em['BOX_LOCKED_IP']) { $em['BOX_LOCKED_IP'] } elseif ($dinfo) { [string]$dinfo.ip } else { '' })
+            country               = $(if ($em['BOX_COUNTRY'] -and $em['BOX_COUNTRY'] -ne 'auto') { $em['BOX_COUNTRY'] } elseif ($dinfo -and $dinfo.cc) { [string]$dinfo.cc } else { 'auto' })
+            city                  = $(if ($em['BOX_CITY']) { $em['BOX_CITY'] } elseif ($dinfo) { [string]$dinfo.city } else { '' })
+            timezone              = $(if ($em['BOX_TZ'] -and $em['BOX_TZ'] -ne 'auto') { $em['BOX_TZ'] } elseif ($dinfo -and $dinfo.tz) { [string]$dinfo.tz } else { 'auto' })
+            lang                  = $(if ($em['BOX_LANG'] -and $em['BOX_LANG'] -ne 'auto') { $em['BOX_LANG'] } elseif ($dinfo -and $dinfo.lang) { [string]$dinfo.lang } else { 'auto' })
+            hostname              = $(if ($em['BOX_HOSTNAME']) { $em['BOX_HOSTNAME'] } elseif ($dinfo) { [string]$dinfo.hostname } else { '' })
+            hardware_model        = $(if ($dinfo) { [string]$dinfo.hw } else { '' })
+            data_volume           = $volName
             hostrun_enabled       = ($em['HOSTRUN_ENABLED'] -ne '0')
             scale                 = $(if ($em['BOX_SCALE']) { $em['BOX_SCALE'] } else { '2' })
         })
+    }
+
+    $orphans = New-Object System.Collections.Generic.List[object]
+    if ($dRun) {
+        try {
+            foreach ($v in @(docker volume ls --format '{{.Name}}' 2>$null)) {
+                $vt = "$v".Trim()
+                if ($vt -match '^(claudebox-home|desktop_config|goldcage-author-home|desktop-[A-Za-z0-9_\-]+_config|goldcage-author-[A-Za-z0-9_\-]+_config)$' -and -not $usedVols.ContainsKey($vt)) {
+                    $orphans.Add($vt)
+                }
+            }
+        } catch { }
     }
 
     return [ordered]@{
@@ -323,6 +389,7 @@ function Get-LauncherState {
         author_mode    = $author
         docker         = [ordered]@{ running = $dRun; ncpu = $ncpu; mem_gb = $memGb; image_ready = $imgReady }
         summary        = [ordered]@{ total = $instList.Count; running = $runCnt; stopped = $stopCnt }
+        orphan_volumes = ,$orphans
         instances      = ,$instList
     }
 }
@@ -515,6 +582,26 @@ while ($true) {
                     if ($bName) { try { docker rm -f $bName *> $null } catch { } }
                     if ($tmpMix) { Remove-Item -LiteralPath $tmpMix -Force -ErrorAction SilentlyContinue }
                 }
+                $client.Close(); continue
+            }
+
+            if ($path -eq '/api/adopt-volume') {
+                $vol = [string]$jb.volume; $nm = [string]$jb.name
+                if ($nm -eq 'default') {
+                    Write-EnvKey (Join-Path $Root '.env') 'DATA_VOLUME' $vol
+                    Write-EnvKey (Join-Path $Root '.env') 'BOX_NOTE' "认领自历史数据卷 $vol"
+                } else {
+                    $dir = Join-Path $Root "instances\$nm"
+                    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+                    Copy-Item -LiteralPath (Join-Path $Root '.env') -Destination (Join-Path $dir '.env') -Force
+                    $baseSb = if (Test-Path -LiteralPath (Join-Path $Root 'proxy\sing-box.json')) { Join-Path $Root 'proxy\sing-box.json' } else { Join-Path $Root 'proxy\sing-box.json.example' }
+                    Copy-Item -LiteralPath $baseSb -Destination (Join-Path $dir 'sing-box.json') -Force
+                    Write-EnvKey (Join-Path $dir '.env') 'DATA_VOLUME' $vol
+                    Write-EnvKey (Join-Path $dir '.env') 'SINGBOX_CONFIG' "./instances/$nm/sing-box.json"
+                    Write-EnvKey (Join-Path $dir '.env') 'DESKTOP_PORT' "3101"
+                    Write-EnvKey (Join-Path $dir '.env') 'BOX_NOTE' "认领自历史数据卷 $vol"
+                }
+                Send-JsonResponse $stream '200 OK' @{ ok = $true }
                 $client.Close(); continue
             }
 
