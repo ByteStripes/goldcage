@@ -277,48 +277,127 @@ function Stop-AndBlockStartup([string]$Message) {
     Fail $Message
 }
 
-# 出口 IP 安全守卫与初始地区永久锁定：
-# 1) 首次构建/初始化时按代理出口 IP 自动对齐时区与地区（语言保持纯英文），并永久锁定不再变动；
+function Test-ValidCityTz([string]$Tz) {
+    if (-not $Tz) { return $false }
+    $t = $Tz.Trim()
+    if ($t -match '^(UTC|GMT|Universal|Zulu|Factory|localtime|Etc/|SystemV/)') { return $false }
+    return ($t -match '^[A-Za-z_]+/[A-Za-z0-9_/\+\-]+$')
+}
+
+function Get-TzFromSubdivision([string]$Country, [string]$RegionName, [string]$City) {
+    $cc = if ($Country) { $Country.Trim().ToUpperInvariant() } else { '' }
+    $key = ("$City,$RegionName").ToLowerInvariant()
+    switch ($cc) {
+        'US' {
+            if ($key -match 'honolulu|hawaii') { return 'Pacific/Honolulu' }
+            if ($key -match 'anchorage|fairbanks|juneau|alaska') { return 'America/Anchorage' }
+            if ($key -match 'phoenix|tucson|scottsdale|mesa|arizona') { return 'America/Phoenix' }
+            if ($key -match 'denver|boulder|colorado|salt lake|utah|albuquerque|new mexico|boise|idaho|montana|wyoming') { return 'America/Denver' }
+            if ($key -match 'chicago|illinois|dallas|richardson|plano|houston|austin|san antonio|texas|minneapolis|minnesota|st\. louis|kansas city|missouri|new orleans|louisiana|milwaukee|wisconsin|nashville|memphis|tennessee|oklahoma|iowa|arkansas|alabama|mississippi|nebraska') { return 'America/Chicago' }
+            if ($key -match 'indianapolis|indiana') { return 'America/Indiana/Indianapolis' }
+            if ($key -match 'detroit|michigan') { return 'America/Detroit' }
+            if ($key -match 'new york|manhattan|brooklyn|buffalo|new jersey|newark|clifton|secaucus|piscataway|ashburn|reston|virginia|miami|orlando|tampa|jacksonville|florida|atlanta|georgia|boston|massachusetts|philadelphia|pittsburgh|pennsylvania|washington, d|district of columbia|charlotte|raleigh|north carolina|south carolina|columbus|cleveland|ohio|baltimore|maryland|connecticut|delaware|maine|new hampshire|rhode island|vermont|west virginia') { return 'America/New_York' }
+            if ($key -match 'los angeles|san jose|san francisco|fremont|santa clara|sunnyvale|mountain view|palo alto|san diego|sacramento|irvine|california|seattle|spokane|washington|portland|hillsboro|oregon|las vegas|reno|nevada') { return 'America/Los_Angeles' }
+        }
+        'CA' {
+            if ($key -match 'vancouver|victoria|british columbia') { return 'America/Vancouver' }
+            if ($key -match 'calgary|edmonton|alberta') { return 'America/Edmonton' }
+            if ($key -match 'regina|saskatoon|saskatchewan') { return 'America/Regina' }
+            if ($key -match 'winnipeg|manitoba') { return 'America/Winnipeg' }
+            if ($key -match 'halifax|nova scotia|new brunswick|prince edward') { return 'America/Halifax' }
+            if ($key -match 'st\. john|newfoundland') { return 'America/St_Johns' }
+            if ($key -match 'toronto|ottawa|ontario|montreal|quebec') { return 'America/Toronto' }
+        }
+        'AU' {
+            if ($key -match 'perth|western australia') { return 'Australia/Perth' }
+            if ($key -match 'brisbane|gold coast|queensland') { return 'Australia/Brisbane' }
+            if ($key -match 'adelaide|south australia') { return 'Australia/Adelaide' }
+            if ($key -match 'darwin|northern territory') { return 'Australia/Darwin' }
+            if ($key -match 'hobart|tasmania') { return 'Australia/Hobart' }
+            if ($key -match 'melbourne|victoria') { return 'Australia/Melbourne' }
+            if ($key -match 'sydney|new south wales|canberra|capital territory') { return 'Australia/Sydney' }
+        }
+    }
+    return ''
+}
+
+function Format-GeoCityLabel([string]$City, [string]$RegionName) {
+    $c = if ($City) { ($City -replace '[''"`\\\$|;#\r\n]', '').Trim() } else { '' }
+    $r = if ($RegionName) { ($RegionName -replace '[''"`\\\$|;#\r\n]', '').Trim() } else { '' }
+    if ($c -and $r -and ($c -ne $r)) { return "$c, $r" }
+    if ($c) { return $c }
+    return $r
+}
+
+# 出口 IP 安全守卫与初始城市级时区永久锁定：
+# 1) 首次构建/初始化时通过多源 GeoIP 识别代理出口 IP 实际所在的【具体城市】并匹配该城市所属 IANA 时区（语言保持纯英文），绝不按国家一刀切，且永久锁定不再变动；
 # 2) 若出口 IP 属于 Claude 官方不支持地区（CN/HK/MO/RU 等），立即警告并阻断；
 # 3) 后续每次启动/打开时，若检测到出口 IP 与上次锁定的 BOX_LOCKED_IP 不一致，先阻断启动并警告，用户确认接受风险后才打开（容器内部环境保持锁定不变）。
 function Test-AndLockRegionIp {
     $curTz    = Get-EnvValue 'BOX_TZ'
     $curCc    = Get-EnvValue 'BOX_COUNTRY'
+    $curCity  = Get-EnvValue 'BOX_CITY'
     $curLang  = Get-EnvValue 'BOX_LANG'
     $lockedIp = Get-EnvValue 'BOX_LOCKED_IP'
 
     $proxy = Get-ConfiguredProxyAddr
     $curl  = Join-Path $env:SystemRoot 'System32\curl.exe'
-    $ip = ''; $cc = ''; $tz = ''
+    $ip = ''; $cc = ''; $tz = ''; $cityLabel = ''
     if ($proxy -and (Test-Path -LiteralPath $curl)) {
-        try {
-            $raw = (& $curl -fsSL -m 6 --socks5-hostname $proxy 'https://ipinfo.io/json' 2>$null) -join "`n"
-            if ($raw) {
-                $obj = $raw | ConvertFrom-Json
-                if ($obj.ip -and $obj.country -and $obj.timezone) { $ip = [string]$obj.ip; $cc = [string]$obj.country; $tz = [string]$obj.timezone }
-            }
-        } catch { }
-        if (-not $ip -or -not $cc -or -not $tz) {
+        $cands = New-Object System.Collections.Generic.List[object]
+        $sources = @(
+            @{ id = 1; url = 'https://ipinfo.io/json' },
+            @{ id = 2; url = 'https://ipwho.is/' },
+            @{ id = 3; url = 'https://get.geojs.io/v1/ip/geo.json' }
+        )
+        foreach ($src in $sources) {
             try {
-                $raw = (& $curl -fsSL -m 6 --socks5-hostname $proxy 'https://ipwho.is/' 2>$null) -join "`n"
-                if ($raw) {
-                    $obj = $raw | ConvertFrom-Json
-                    if ($obj.success -eq $true -and $obj.ip -and $obj.country_code -and $obj.timezone.id) {
-                        $ip = [string]$obj.ip; $cc = [string]$obj.country_code; $tz = [string]$obj.timezone.id
-                    }
+                $raw = (& $curl -fsSL -m 5 --socks5-hostname $proxy $src.url 2>$null) -join "`n"
+                if (-not $raw) { continue }
+                $obj = $raw | ConvertFrom-Json
+                $sIp = ''; $sCc = ''; $sTz = ''; $sCity = ''; $sReg = ''
+                if ($src.id -eq 1) {
+                    $sIp = [string]$obj.ip; $sCc = [string]$obj.country; $sTz = [string]$obj.timezone; $sCity = [string]$obj.city; $sReg = [string]$obj.region
+                } elseif ($src.id -eq 2) {
+                    if ($obj.success -ne $true) { continue }
+                    $sIp = [string]$obj.ip; $sCc = [string]$obj.country_code; $sTz = [string]$obj.timezone.id; $sCity = [string]$obj.city; $sReg = [string]$obj.region
+                } else {
+                    $sIp = [string]$obj.ip; $sCc = [string]$obj.country_code; $sTz = [string]$obj.timezone; $sCity = [string]$obj.city; $sReg = [string]$obj.region
                 }
+                if (-not $sIp -or -not $sCc) { continue }
+                $sCc = $sCc.Trim().ToUpperInvariant()
+                if ($sCc -eq 'UK') { $sCc = 'GB' }
+                if ($sCc -notmatch '^[A-Z]{2}$') { continue }
+                if (-not (Test-ValidCityTz $sTz)) {
+                    $sTz = Get-TzFromSubdivision $sCc $sReg $sCity
+                }
+                if (-not (Test-ValidCityTz $sTz)) { continue }
+                $cands.Add([pscustomobject]@{
+                    Ip      = $sIp.Trim()
+                    Cc      = $sCc
+                    Tz      = $sTz.Trim()
+                    Loc     = (Format-GeoCityLabel $sCity $sReg)
+                    HasCity = (-not [string]::IsNullOrWhiteSpace($sCity))
+                })
             } catch { }
         }
-        if (-not $ip -or -not $cc -or -not $tz) {
-            try {
-                $raw = (& $curl -fsSL -m 6 --socks5-hostname $proxy 'https://get.geojs.io/v1/ip/geo.json' 2>$null) -join "`n"
-                if ($raw) {
-                    $obj = $raw | ConvertFrom-Json
-                    if ($obj.ip -and $obj.country_code -and $obj.timezone) {
-                        $ip = [string]$obj.ip; $cc = [string]$obj.country_code; $tz = [string]$obj.timezone
-                    }
+
+        if ($cands.Count -gt 0) {
+            # 第一优先级：解析出了具体城市（HasCity=true）的候选里按 (国家+城市时区) 多数投票选出共识结果
+            $best = $null; $bestVotes = 0
+            foreach ($c in ($cands | Where-Object { $_.HasCity })) {
+                $v = @($cands | Where-Object { $_.Cc -eq $c.Cc -and $_.Tz -eq $c.Tz }).Count
+                if ($v -gt $bestVotes) { $bestVotes = $v; $best = $c }
+            }
+            if (-not $best) {
+                foreach ($c in $cands) {
+                    $v = @($cands | Where-Object { $_.Cc -eq $c.Cc -and $_.Tz -eq $c.Tz }).Count
+                    if ($v -gt $bestVotes) { $bestVotes = $v; $best = $c }
                 }
-            } catch { }
+            }
+            if ($best) {
+                $ip = $best.Ip; $cc = $best.Cc; $tz = $best.Tz; $cityLabel = $best.Loc
+            }
         }
     }
 
@@ -335,12 +414,13 @@ function Test-AndLockRegionIp {
 
     $cc = $cc.Trim().ToUpperInvariant()
     if ($cc -eq 'UK') { $cc = 'GB' }
+    $probedPlace = if ($cityLabel) { "$cityLabel, $cc" } else { $cc }
     $unsupported = Test-ClaudeUnsupportedCountry $cc
 
     if ($unsupported) {
         $cnName = Get-CountryCnName $cc
         Write-Host ""
-        Write-Host "  🚨 严重警告：检测到当前代理出口 IP（$ip · $cc $cnName）属于 Claude 官方不受支持的地区！" -ForegroundColor Red
+        Write-Host "  🚨 严重警告：检测到当前代理出口 IP（$ip · $probedPlace $cnName）属于 Claude 官方不受支持的地区！" -ForegroundColor Red
         Write-Host "     （不支持地区含中国大陆 CN、香港 HK、澳门 MO、俄罗斯 RU 等，详见 anthropic.com/supported-countries）" -ForegroundColor Yellow
         Write-Host "     使用该出口极易导致无法登录或触发账号风控封禁（常见原因：选了香港节点，或代理未开全局模式导致分流直连）。" -ForegroundColor Yellow
         if ($Auto) { Stop-AndBlockStartup "检测到不受支持的代理出口地区（$cc），已自动阻断启动。请提醒用户切换至美国、新加坡、英国、日本、欧盟等受支持地区节点并开启全局模式" }
@@ -350,14 +430,15 @@ function Test-AndLockRegionIp {
         }
     }
 
-    # 情况 A：首次构建/初始化（环境尚未锁定）→ 按出口 IP 对齐时区与英文地区并永久锁定
+    # 情况 A：首次构建/初始化（环境尚未锁定）→ 按出口 IP 所在具体城市匹配城市时区与英文地区并永久锁定
     if (-not $curTz -or $curTz -eq 'auto') {
         $lang = Get-EnglishLangForRegion $cc $tz
         Set-EnvValue 'BOX_COUNTRY' $cc
+        Set-EnvValue 'BOX_CITY' $cityLabel
         Set-EnvValue 'BOX_TZ' $tz
         Set-EnvValue 'BOX_LANG' $lang
         if (-not $unsupported) { Set-EnvValue 'BOX_LOCKED_IP' $ip }
-        Write-Host "  ✓ 已按代理出口 IP（$ip · $cc）构建并永久锁定环境：时区 $tz，地区/语言 $lang（纯英文，后续不再变动）" -ForegroundColor Green
+        Write-Host "  ✓ 已按代理出口 IP 所在城市（$ip · $probedPlace）匹配并永久锁定环境：城市时区 $tz，地区/语言 $lang（纯英文，后续不再变动）" -ForegroundColor Green
         return
     }
 
@@ -370,40 +451,50 @@ function Test-AndLockRegionIp {
         $curCc = if ($curLang -match '^en_([A-Z]{2})\.') { $Matches[1] } else { 'US' }
         Set-EnvValue 'BOX_COUNTRY' $curCc
     }
+    $lockedPlace = if ($curCity) { "$curCity, $curCc" } else { $curCc }
 
     if (-not $lockedIp) {
-        if ($cc -ne $curCc) {
+        if (($cc -ne $curCc) -or ($tz -ne $curTz)) {
             Write-Host ""
-            Write-Host "  ⚠ 警告：当前代理出口地区（$ip · $cc / $tz）与本实例锁定的环境（$curCc / $curTz）不一致！" -ForegroundColor Yellow
+            Write-Host "  ⚠ 警告：当前代理出口位置（$ip · $probedPlace / $tz）与本实例锁定的环境（$lockedPlace / $curTz）不一致！" -ForegroundColor Yellow
             Write-Host "    （为保护账号指纹稳定，已构建好的容器内部环境 $curTz 不会被修改）" -ForegroundColor DarkGray
-            if ($Auto) { Stop-AndBlockStartup "出口地区（$cc）与实例锁定环境（$curCc）不一致，已自动阻断" }
+            if ($Auto) { Stop-AndBlockStartup "出口城市时区（$cc / $tz）与实例锁定环境（$curCc / $curTz）不一致，已自动阻断" }
             $ans = Read-Host "  是否接受此次出口风险并继续打开？(y/N，直接回车取消并阻断)"
             if ($ans -notmatch '^[yY]') {
-                Stop-AndBlockStartup "已阻断启动。请切回 $curCc（$curTz）代理节点后再启动"
+                Stop-AndBlockStartup "已阻断启动。请切回 $lockedPlace（$curTz）代理节点后再启动"
             }
+        } elseif (-not $curCity -and $cityLabel -and ($cc -eq $curCc) -and ($tz -eq $curTz)) {
+            $curCity = $cityLabel
+            Set-EnvValue 'BOX_CITY' $curCity
+            $lockedPlace = "$curCity, $curCc"
         }
         if (-not $unsupported) { Set-EnvValue 'BOX_LOCKED_IP' $ip }
-        Write-Host "  ✓ 代理出口校验通过并已锁定基准 IP：$ip（环境保持 $curCc / $curTz / $curLang 不变）" -ForegroundColor Green
+        Write-Host "  ✓ 代理出口校验通过并已锁定基准 IP：$ip（环境保持 $lockedPlace / $curTz / $curLang 不变）" -ForegroundColor Green
         return
     }
 
     if ($ip -ne $lockedIp) {
         Write-Host ""
         Write-Host "  ⚠ 警告：检测到代理出口 IP 已发生变化，已先阻断本次启动以保护账号安全！" -ForegroundColor Yellow
-        Write-Host "    · 原锁定出口 IP：$lockedIp（锁定环境：$curCc · $curTz · $curLang）" -ForegroundColor Cyan
-        Write-Host "    · 当前新出口 IP：$ip（当前位置：$cc · $tz）" -ForegroundColor Yellow
-        Write-Host "    （注：若确认继续，容器内部已构建好的地区与时区 $curTz 仍将保持锁定不变）" -ForegroundColor DarkGray
+        Write-Host "    · 原锁定出口 IP：$lockedIp（锁定环境：$lockedPlace · $curTz · $curLang）" -ForegroundColor Cyan
+        Write-Host "    · 当前新出口 IP：$ip（当前城市位置：$probedPlace · $tz）" -ForegroundColor Yellow
+        Write-Host "    （注：若确认继续，容器内部已构建好的地区与城市时区 $curTz 仍将保持锁定不变）" -ForegroundColor DarkGray
         if ($Auto) { Stop-AndBlockStartup "代理出口 IP 已变化（$lockedIp → $ip），已自动阻断；请在终端交互确认或切回原节点" }
         $ans = Read-Host "  是否接受本次 IP 变更风险并继续打开？(y/N，直接回车取消并阻断)"
         if ($ans -notmatch '^[yY]') {
             Stop-AndBlockStartup "已阻断启动。请切回原代理节点（$lockedIp）后再重新启动"
         }
         if (-not $unsupported) { Set-EnvValue 'BOX_LOCKED_IP' $ip }
-        Write-Host "  ✓ 已确认接受新出口 IP（$ip），容器环境保持 $curCc / $curTz / $curLang 不变" -ForegroundColor Green
+        Write-Host "  ✓ 已确认接受新出口 IP（$ip），容器环境保持 $lockedPlace / $curTz / $curLang 不变" -ForegroundColor Green
         return
     }
 
-    Write-Host "  ✓ 代理出口 IP 校验一致：$ip（$curCc · $curTz）" -ForegroundColor Green
+    if (-not $curCity -and $cityLabel -and ($cc -eq $curCc) -and ($tz -eq $curTz)) {
+        $curCity = $cityLabel
+        Set-EnvValue 'BOX_CITY' $curCity
+        $lockedPlace = "$curCity, $curCc"
+    }
+    Write-Host "  ✓ 代理出口 IP 校验一致：$ip（$lockedPlace · $curTz）" -ForegroundColor Green
 }
 
 function Test-PortLocal([int]$Port) {

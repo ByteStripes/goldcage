@@ -71,7 +71,7 @@
 <tr>
 <td width="33%" valign="top"><b>开箱即用</b><br>Claude 桌面版、Claude Code、Chrome 和 Claude in Chrome 插件全部预装，桌面上一键升级。</td>
 <td width="33%" valign="top"><b>只走代理</b><br>sing-box TUN 接管全部流量和 DNS，没有直连出口；代理断开就断网，不会退回直连暴露真实 IP。</td>
-<td width="33%" valign="top"><b>环境随 IP 构建锁定</b><br>首次构建按代理 IP 自动同步时区与英文地区并永久锁定；不支持地区自动告警，后续 IP 变动自动阻断确认。</td>
+<td width="33%" valign="top"><b>城市级时区随 IP 锁定</b><br>首次构建通过多源 GeoIP 识别出口 IP 所在具体城市并匹配该城市时区（不按国家一刀切），界面锁定纯英文；不支持地区自动告警，后续 IP 变动自动阻断确认。</td>
 </tr>
 <tr>
 <td valign="top"><b>每台身份随机</b><br>主机名、硬件身份、machine-id 首次启动时随机生成，像真实的商用电脑，之后不再变化。</td>
@@ -92,7 +92,7 @@
 | **空间与内存占用** | 动辄占用 30–60 GB 磁盘，且常驻切走大块内存 | 镜像仅 ~5.7 GB，CPU/内存按需动态占用，空闲极低，数据卷 `external: true` 防误删 |
 | **算力与硬件性能** | 受限于虚拟化层，编译、渲染、本地工具严重缩水 | 通过内置 `hostrun` + 目录映射（`/workspace/*`、`/skills`），重活直接交给物理机 100% 满血跑 |
 | **网络与 DNS 防泄漏** | 依赖手工设代理，易遗漏裸 TCP/UDP/DNS 或分流直连 | 独立 `sing-box` TUN 透明网关接管全流量与远端 DoH，无明文代理变量，**宿主机断代理自动硬断流（Kill-Switch）** |
-| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、时区与出口 IP 错位 | 按代理出口 IP 自动对齐时区与地区（`en_US` / `en_GB` / `en_SG` 等，界面始终纯英文）、无输入法进程、Chrome 策略锁英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
+| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、时区与出口 IP 错位 | 多源 GeoIP 定位出口 IP 所在**具体城市**并精确对齐该城市的时区与英文地区（如美西 `America/Los_Angeles` / 美中 `America/Chicago` / 美东 `America/New_York` / 新加坡 `Asia/Singapore` / 维也纳 `Europe/Vienna`，界面始终纯英文）、无输入法进程、Chrome 策略锁英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
 | **开箱即用与维护** | 手工装桌面版、CLI、插件，升级繁琐 | 预装 Claude Desktop + Claude Code + Claude Duet + Chrome 官方插件，一键 `Update Claude` 全家桶同步升级 |
 
 ## 特性一览
@@ -434,8 +434,8 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
   - Windows 10（如 22H2）/ 11 笔记本与显示器常开启 **125% / 150% / 175%** 分数缩放。新版脚本已通过 `gdi32` 真实物理像素检测为所有 125%+ 缩放及 2K/4K 屏幕默认启用 `BOX_SCALE=2`（2x HiDPI 渲染 + 浏览器平滑超采样，彻底规避旧版误判为 `1x` 后放大拉伸发糊，以及最近邻采样导致的笔画锯齿）；若你使用的是早期生成的 `.env` 且里面仍是 `BOX_SCALE=1`，改成 `BOX_SCALE=2` 后重启容器（`docker compose up -d`）并强刷浏览器（`Ctrl+F5`）即可立刻变清晰。反之老旧低配电脑在 4K 屏上若觉得吃力，可改为 `BOX_SCALE=1`，并确保 Docker Desktop 分配了 **6 核+ CPU / 8 GB+ 内存**。
   - 默认 `BOX_FULLCOLOR=false` + `CRF 18` 让动态画面走宿主机浏览器 GPU 硬解（静止瞬间自动补发 `CRF 10` 极清静止帧）；高配机器若偏好滚动过程全程 4:4:4 色度，可在 `.env` 设 `BOX_FULLCOLOR=true` 或在左侧边栏视频设置中实时开启。若曾手动改过网页侧边栏分辨率导致异常，可在侧边栏「屏幕设置」点击「重置为窗口大小」。
 - **多块显示器**：浏览器窗口在 Retina 屏和普通屏之间拖动时，桌面的分辨率和界面大小保持不变。网页客户端把像素密度固定为 `BOX_SCALE`，普通屏上的画面是按 2 倍分辨率渲染后缩小显示，更清晰。
-- **时区、地区永久锁定与出口 IP 变动拦截**：
-  - 首次构建/启动（或 `mac/new-instance.command` 新建多开实例）时，自动经代理探测出口 IP 的实际位置并同步全套时区与地区（如美国 → `America/Los_Angeles` + `en_US.UTF-8`；新加坡 → `Asia/Singapore` + `en_SG.UTF-8`；英国 → `Europe/London` + `en_GB.UTF-8`；奥地利等欧洲国家 → `Europe/Vienna` + `en_GB.UTF-8`），**界面与 Chrome 策略始终保持纯英文**。
+- **城市级时区、地区永久锁定与出口 IP 变动拦截**：
+  - 首次构建/启动（或 `mac/new-instance.command` 新建多开实例）时，并发查询 3 个独立 GeoIP 库（城市级优先 + 多源多数投票）识别出口 IP 实际所在的**具体城市**，并精确同步该城市所属的 IANA 时区（**绝不按国家笼统一刀切**：如美国洛杉矶/硅谷 → `America/Los_Angeles`、达拉斯/芝加哥 → `America/Chicago`、纽约/迈阿密 → `America/New_York`；澳洲悉尼 → `Australia/Sydney`、布里斯班 → `Australia/Brisbane`、珀斯 → `Australia/Perth`；新加坡 → `Asia/Singapore`；英国伦敦 → `Europe/London`；奥地利维也纳 → `Europe/Vienna`），**界面与 Chrome 策略始终保持纯英文**。
   - **构建后环境锁定不动**：实例初始化完成后，地区与时区永久写入 `.env` 与数据卷 `/config/.region` 锁定，后续绝不自动跳变（如需使用另一国家节点，请新建独立多开实例）。
   - **不支持地区告警 & IP 变化先阻断**：检测到香港（`HK`）、中国大陆（`CN`）、俄罗斯（`RU`）等 Claude 不支持地区时立即告警拦截；后续每次启动若检测到代理出口 IP 与锁定的 `BOX_LOCKED_IP` 不同，会先阻断启动并暂停后台桌面容器，只有你明确输入确认接受 IP 变动风险后才会打开。
 - **容器限制**：

@@ -56,6 +56,7 @@ services:
       # 时区与地区语言：默认首次启动按代理出口 IP 自动匹配（界面语言保持纯英文），由 05-locale-proxy 全链路同步到系统、s6 会话与 Chrome 策略；
       # startwm.sh 会在进入桌面会话前清理 BOX_* 变量，仅对应用保留标准 TZ / LANG / LC_ALL / LANGUAGE
       BOX_COUNTRY: ${BOX_COUNTRY:-auto}
+      BOX_CITY: ${BOX_CITY:-}
       BOX_TZ: ${BOX_TZ:-auto}
       BOX_LANG: ${BOX_LANG:-auto}
       BOX_LOCKED_IP: ${BOX_LOCKED_IP:-}

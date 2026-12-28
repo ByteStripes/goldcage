@@ -35,46 +35,182 @@ region_country_cn_name() {
   esac
 }
 
-# 通过当前网络出口（容器内自动经 sing-box tun0 走代理）探测 GeoIP，输出：IP|COUNTRY|TZ|CITY
-region_detect_geoip() {
-  local raw ip cc tz city
-  # 1) ipinfo.io
-  raw="$(curl -fsSL -m 6 https://ipinfo.io/json 2>/dev/null || true)"
-  if [ -n "$raw" ]; then
-    ip="$(printf '%s' "$raw" | jq -r '.ip // empty' 2>/dev/null || true)"
-    cc="$(printf '%s' "$raw" | jq -r '.country // empty' 2>/dev/null || true)"
-    tz="$(printf '%s' "$raw" | jq -r '.timezone // empty' 2>/dev/null || true)"
-    city="$(printf '%s' "$raw" | jq -r '.city // empty' 2>/dev/null || true)"
-    if [[ "$cc" =~ ^[A-Z]{2}$ ]] && [ -n "$tz" ]; then
-      printf '%s|%s|%s|%s\n' "$ip" "$cc" "$tz" "$city"
-      return 0
-    fi
+# 判断时区是否为合法的「具体城市级」IANA 时区（Continent/City），排除 UTC / GMT / Etc/* 等笼统值
+region_is_valid_city_tz() {
+  local tz="${1:-}"
+  [ -n "$tz" ] || return 1
+  case "$tz" in
+    UTC|GMT*|Universal|Zulu|Factory|localtime|Etc/*|SystemV/*) return 1 ;;
+    */*) ;;
+    *) return 1 ;;
+  esac
+  if [ -d /usr/share/zoneinfo ] && [ ! -f "/usr/share/zoneinfo/$tz" ]; then
+    return 1
   fi
-  # 2) ipwho.is
-  raw="$(curl -fsSL -m 6 https://ipwho.is/ 2>/dev/null || true)"
-  if [ -n "$raw" ]; then
-    ip="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .ip // empty' 2>/dev/null || true)"
-    cc="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .country_code // empty' 2>/dev/null || true)"
-    tz="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .timezone.id // empty' 2>/dev/null || true)"
-    city="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .city // empty' 2>/dev/null || true)"
-    if [[ "$cc" =~ ^[A-Z]{2}$ ]] && [ -n "$tz" ]; then
-      printf '%s|%s|%s|%s\n' "$ip" "$cc" "$tz" "$city"
-      return 0
-    fi
-  fi
-  # 3) geojs.io
-  raw="$(curl -fsSL -m 6 https://get.geojs.io/v1/ip/geo.json 2>/dev/null || true)"
-  if [ -n "$raw" ]; then
-    ip="$(printf '%s' "$raw" | jq -r '.ip // empty' 2>/dev/null || true)"
-    cc="$(printf '%s' "$raw" | jq -r '.country_code // empty' 2>/dev/null || true)"
-    tz="$(printf '%s' "$raw" | jq -r '.timezone // empty' 2>/dev/null || true)"
-    city="$(printf '%s' "$raw" | jq -r '.city // empty' 2>/dev/null || true)"
-    if [[ "$cc" =~ ^[A-Z]{2}$ ]] && [ -n "$tz" ]; then
-      printf '%s|%s|%s|%s\n' "$ip" "$cc" "$tz" "$city"
-      return 0
-    fi
-  fi
+  return 0
+}
+
+# 针对跨时区大国（美/加/澳/巴/墨等），当接口返回了州/省或城市但时区缺失/笼统时，按州省与城市反推精确城市时区
+region_tz_from_subdivision() {
+  local cc reg city key
+  cc="$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')"
+  reg="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
+  city="$(printf '%s' "${3:-}" | tr '[:upper:]' '[:lower:]')"
+  key="${city},${reg}"
+  case "$cc" in
+    US)
+      case "$key" in
+        *honolulu*|*hawaii*) printf 'Pacific/Honolulu'; return 0 ;;
+        *anchorage*|*fairbanks*|*juneau*|*alaska*) printf 'America/Anchorage'; return 0 ;;
+        *phoenix*|*tucson*|*scottsdale*|*mesa*|*arizona*) printf 'America/Phoenix'; return 0 ;;
+        *denver*|*boulder*|*colorado*|*salt\ lake*|*utah*|*albuquerque*|*new\ mexico*|*boise*|*idaho*|*montana*|*wyoming*) printf 'America/Denver'; return 0 ;;
+        *chicago*|*illinois*|*dallas*|*richardson*|*plano*|*houston*|*austin*|*san\ antonio*|*texas*|*minneapolis*|*minnesota*|*st.\ louis*|*kansas\ city*|*missouri*|*new\ orleans*|*louisiana*|*milwaukee*|*wisconsin*|*nashville*|*memphis*|*tennessee*|*oklahoma*|*iowa*|*arkansas*|*alabama*|*mississippi*|*nebraska*) printf 'America/Chicago'; return 0 ;;
+        *indianapolis*|*indiana*) printf 'America/Indiana/Indianapolis'; return 0 ;;
+        *detroit*|*michigan*) printf 'America/Detroit'; return 0 ;;
+        *new\ york*|*manhattan*|*brooklyn*|*buffalo*|*new\ jersey*|*newark*|*clifton*|*secaucus*|*piscataway*|*ashburn*|*reston*|*virginia*|*miami*|*orlando*|*tampa*|*jacksonville*|*florida*|*atlanta*|*georgia*|*boston*|*massachusetts*|*philadelphia*|*pittsburgh*|*pennsylvania*|*washington,\ d*|*district\ of\ columbia*|*charlotte*|*raleigh*|*north\ carolina*|*south\ carolina*|*columbus*|*cleveland*|*ohio*|*baltimore*|*maryland*|*connecticut*|*delaware*|*maine*|*new\ hampshire*|*rhode\ island*|*vermont*|*west\ virginia*) printf 'America/New_York'; return 0 ;;
+        *los\ angeles*|*san\ jose*|*san\ francisco*|*fremont*|*santa\ clara*|*sunnyvale*|*mountain\ view*|*palo\ alto*|*san\ diego*|*sacramento*|*irvine*|*california*|*seattle*|*spokane*|*washington*|*portland*|*hillsboro*|*oregon*|*las\ vegas*|*reno*|*nevada*) printf 'America/Los_Angeles'; return 0 ;;
+      esac ;;
+    CA)
+      case "$key" in
+        *vancouver*|*victoria*|*british\ columbia*) printf 'America/Vancouver'; return 0 ;;
+        *calgary*|*edmonton*|*alberta*) printf 'America/Edmonton'; return 0 ;;
+        *regina*|*saskatoon*|*saskatchewan*) printf 'America/Regina'; return 0 ;;
+        *winnipeg*|*manitoba*) printf 'America/Winnipeg'; return 0 ;;
+        *halifax*|*nova\ scotia*|*new\ brunswick*|*prince\ edward*) printf 'America/Halifax'; return 0 ;;
+        *st.\ john*|*newfoundland*) printf 'America/St_Johns'; return 0 ;;
+        *toronto*|*ottawa*|*ontario*|*montreal*|*quebec*) printf 'America/Toronto'; return 0 ;;
+      esac ;;
+    AU)
+      case "$key" in
+        *perth*|*western\ australia*) printf 'Australia/Perth'; return 0 ;;
+        *brisbane*|*gold\ coast*|*queensland*) printf 'Australia/Brisbane'; return 0 ;;
+        *adelaide*|*south\ australia*) printf 'Australia/Adelaide'; return 0 ;;
+        *darwin*|*northern\ territory*) printf 'Australia/Darwin'; return 0 ;;
+        *hobart*|*tasmania*) printf 'Australia/Hobart'; return 0 ;;
+        *melbourne*|*victoria*) printf 'Australia/Melbourne'; return 0 ;;
+        *sydney*|*new\ south\ wales*|*canberra*|*capital\ territory*) printf 'Australia/Sydney'; return 0 ;;
+      esac ;;
+  esac
   return 1
+}
+
+region_clean_label() {
+  printf '%s' "${1:-}" | tr -d '"'\''`\\$|;#\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'
+}
+
+region_format_city_label() {
+  local city reg
+  city="$(region_clean_label "${1:-}")"
+  reg="$(region_clean_label "${2:-}")"
+  if [ -n "$city" ] && [ -n "$reg" ] && [ "$city" != "$reg" ]; then
+    printf '%s, %s' "$city" "$reg"
+  elif [ -n "$city" ]; then
+    printf '%s' "$city"
+  else
+    printf '%s' "$reg"
+  fi
+}
+
+# 通过当前网络出口并发查询 3 个独立 GeoIP 源，做「城市级优先 + 多源多数投票」匹配，
+# 确保精确落到 IP 实际所在的【具体城市 -> 该城市所属 IANA 时区】，绝不按国家笼统一刀切。
+# 输出：IP|COUNTRY|TZ|CITY_LABEL
+region_detect_geoip() {
+  local tmpdir f1 f2 f3 i raw ip cc tz city reg loc has_city best_idx=0 best_votes=0 votes j
+  tmpdir="$(mktemp -d 2>/dev/null || echo "/tmp/gc-geo-$$")"
+  mkdir -p "$tmpdir"
+  f1="$tmpdir/1"; f2="$tmpdir/2"; f3="$tmpdir/3"
+
+  ( curl -fsSL -m 5 https://ipinfo.io/json >"$f1" 2>/dev/null || true ) &
+  ( curl -fsSL -m 5 https://ipwho.is/ >"$f2" 2>/dev/null || true ) &
+  ( curl -fsSL -m 5 https://get.geojs.io/v1/ip/geo.json >"$f3" 2>/dev/null || true ) &
+  wait
+
+  local -a c_ip c_cc c_tz c_loc c_city
+  local n=0
+
+  for i in 1 2 3; do
+    ip=""; cc=""; tz=""; city=""; reg=""
+    raw="$(cat "$tmpdir/$i" 2>/dev/null || true)"
+    [ -n "$raw" ] || continue
+    case "$i" in
+      1)
+        ip="$(printf '%s' "$raw" | jq -r '.ip // empty' 2>/dev/null || true)"
+        cc="$(printf '%s' "$raw" | jq -r '.country // empty' 2>/dev/null || true)"
+        tz="$(printf '%s' "$raw" | jq -r '.timezone // empty' 2>/dev/null || true)"
+        city="$(printf '%s' "$raw" | jq -r '.city // empty' 2>/dev/null || true)"
+        reg="$(printf '%s' "$raw" | jq -r '.region // empty' 2>/dev/null || true)" ;;
+      2)
+        ip="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .ip // empty' 2>/dev/null || true)"
+        cc="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .country_code // empty' 2>/dev/null || true)"
+        tz="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .timezone.id // empty' 2>/dev/null || true)"
+        city="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .city // empty' 2>/dev/null || true)"
+        reg="$(printf '%s' "$raw" | jq -r 'select(.success == true) | .region // empty' 2>/dev/null || true)" ;;
+      3)
+        ip="$(printf '%s' "$raw" | jq -r '.ip // empty' 2>/dev/null || true)"
+        cc="$(printf '%s' "$raw" | jq -r '.country_code // empty' 2>/dev/null || true)"
+        tz="$(printf '%s' "$raw" | jq -r '.timezone // empty' 2>/dev/null || true)"
+        city="$(printf '%s' "$raw" | jq -r '.city // empty' 2>/dev/null || true)"
+        reg="$(printf '%s' "$raw" | jq -r '.region // empty' 2>/dev/null || true)" ;;
+    esac
+    cc="$(printf '%s' "$cc" | tr '[:lower:]' '[:upper:]')"
+    [ "$cc" = "UK" ] && cc="GB"
+    [[ "$cc" =~ ^[A-Z]{2}$ ]] || continue
+    [ -n "$ip" ] || continue
+
+    if ! region_is_valid_city_tz "$tz"; then
+      tz="$(region_tz_from_subdivision "$cc" "$reg" "$city" || true)"
+    fi
+    region_is_valid_city_tz "$tz" || continue
+
+    loc="$(region_format_city_label "$city" "$reg")"
+    has_city=0
+    [ -n "$city" ] && has_city=1
+
+    n=$((n + 1))
+    c_ip[$n]="$ip"
+    c_cc[$n]="$cc"
+    c_tz[$n]="$tz"
+    c_loc[$n]="$loc"
+    c_city[$n]="$has_city"
+  done
+  rm -rf "$tmpdir"
+
+  [ "$n" -gt 0 ] || return 1
+
+  # 第一优先级：解析出了具体城市（has_city=1）的候选里，按 (国家+城市时区) 多数投票选出共识结果（若票数相同取优先级最高的源）
+  for ((i = 1; i <= n; i++)); do
+    [ "${c_city[$i]}" = "1" ] || continue
+    votes=0
+    for ((j = 1; j <= n; j++)); do
+      if [ "${c_cc[$j]}" = "${c_cc[$i]}" ] && [ "${c_tz[$j]}" = "${c_tz[$i]}" ]; then
+        votes=$((votes + 1))
+      fi
+    done
+    if [ "$votes" -gt "$best_votes" ]; then
+      best_votes="$votes"
+      best_idx="$i"
+    fi
+  done
+
+  # 第二优先级：极端情况下 3 个库均未返回城市名时，在合法城市级 IANA 时区里按多数投票选择
+  if [ "$best_idx" -eq 0 ]; then
+    for ((i = 1; i <= n; i++)); do
+      votes=0
+      for ((j = 1; j <= n; j++)); do
+        if [ "${c_cc[$j]}" = "${c_cc[$i]}" ] && [ "${c_tz[$j]}" = "${c_tz[$i]}" ]; then
+          votes=$((votes + 1))
+        fi
+      done
+      if [ "$votes" -gt "$best_votes" ]; then
+        best_votes="$votes"
+        best_idx="$i"
+      fi
+    done
+  fi
+
+  [ "$best_idx" -gt 0 ] || return 1
+  printf '%s|%s|%s|%s\n' "${c_ip[$best_idx]}" "${c_cc[$best_idx]}" "${c_tz[$best_idx]}" "${c_loc[$best_idx]}"
+  return 0
 }
 
 region_country_from_tz() {
@@ -248,6 +384,7 @@ EOF
 
   cat > /etc/default/locale-region <<EOF
 REG_COUNTRY="${REG_COUNTRY}"
+REG_CITY="$(region_clean_label "${REG_CITY:-}")"
 REG_TZ="${REG_TZ}"
 REG_LANG="${REG_LANG}"
 REG_LANGUAGE="${REG_LANGUAGE}"

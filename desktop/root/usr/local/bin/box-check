@@ -55,9 +55,10 @@ hdr "6. 时间 / 地区 / 语言"
 cur_tz="$(cat /etc/timezone 2>/dev/null || echo '')"
 [ -r /etc/default/locale ] && . /etc/default/locale
 [ -r /etc/default/locale-region ] && . /etc/default/locale-region
+[ -r /config/.region ] && . /config/.region
 export TZ="${cur_tz:-${TZ:-}}"
-echo "  国家 / 地区      ${REG_COUNTRY:-（未记录）}"
-echo "  TZ               ${TZ:-（未设置）}"
+echo "  定位城市 / 地区  ${REG_CITY:-${SAVED_CITY:-（按时区匹配）}} (${REG_COUNTRY:-（未记录）})"
+echo "  城市时区 (TZ)    ${TZ:-（未设置）}"
 echo "  /etc/timezone    ${cur_tz:-（无）}"
 echo "  date             $(date)"
 echo "  LANG / LC_ALL    ${LANG:-（未设置）} / ${LC_ALL:-（未设置）}"

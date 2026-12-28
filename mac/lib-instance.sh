@@ -150,8 +150,9 @@ new_instance() {
   set_env DATA_VOLUME "desktop-${name}_config"
   set_env SINGBOX_CONFIG "./$dir/sing-box.json"
   set_env DATA_DIR ""      # 数据放在这套自己的 Docker 数据卷里
-  # 新实例按它自己选用的代理出口 IP 重新自动匹配时区与地区（语言仍保持纯英文）
+  # 新实例按它自己选用的代理出口 IP 所在具体城市重新自动匹配城市时区与地区（语言仍保持纯英文）
   set_env BOX_COUNTRY auto
+  set_env BOX_CITY ""
   set_env BOX_TZ auto
   set_env BOX_LANG auto
   set_env BOX_LOCKED_IP ""
@@ -360,40 +361,193 @@ country_cn_name() {
   esac
 }
 
-# 经当前实例的 SOCKS5 代理探测出口 IP、国家代码与时区（结果写入 PROBED_IP / PROBED_CC / PROBED_TZ）
+# 判断是否为合法的「具体城市级」IANA 时区（Continent/City），排除 UTC / GMT / Etc/* 等笼统值
+is_valid_city_tz() {
+  local tz="${1:-}"
+  [ -n "$tz" ] || return 1
+  case "$tz" in
+    UTC|GMT*|Universal|Zulu|Factory|localtime|Etc/*|SystemV/*) return 1 ;;
+    */*) ;;
+    *) return 1 ;;
+  esac
+  if [ -d /usr/share/zoneinfo ] && [ ! -f "/usr/share/zoneinfo/$tz" ]; then
+    return 1
+  fi
+  return 0
+}
+
+# 跨时区大国（美/加/澳等）按具体城市与州/省反推精确城市时区
+tz_from_subdivision() {
+  local cc reg city key
+  cc="$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')"
+  reg="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
+  city="$(printf '%s' "${3:-}" | tr '[:upper:]' '[:lower:]')"
+  key="${city},${reg}"
+  case "$cc" in
+    US)
+      case "$key" in
+        *honolulu*|*hawaii*) printf 'Pacific/Honolulu'; return 0 ;;
+        *anchorage*|*fairbanks*|*juneau*|*alaska*) printf 'America/Anchorage'; return 0 ;;
+        *phoenix*|*tucson*|*scottsdale*|*mesa*|*arizona*) printf 'America/Phoenix'; return 0 ;;
+        *denver*|*boulder*|*colorado*|*salt\ lake*|*utah*|*albuquerque*|*new\ mexico*|*boise*|*idaho*|*montana*|*wyoming*) printf 'America/Denver'; return 0 ;;
+        *chicago*|*illinois*|*dallas*|*richardson*|*plano*|*houston*|*austin*|*san\ antonio*|*texas*|*minneapolis*|*minnesota*|*st.\ louis*|*kansas\ city*|*missouri*|*new\ orleans*|*louisiana*|*milwaukee*|*wisconsin*|*nashville*|*memphis*|*tennessee*|*oklahoma*|*iowa*|*arkansas*|*alabama*|*mississippi*|*nebraska*) printf 'America/Chicago'; return 0 ;;
+        *indianapolis*|*indiana*) printf 'America/Indiana/Indianapolis'; return 0 ;;
+        *detroit*|*michigan*) printf 'America/Detroit'; return 0 ;;
+        *new\ york*|*manhattan*|*brooklyn*|*buffalo*|*new\ jersey*|*newark*|*clifton*|*secaucus*|*piscataway*|*ashburn*|*reston*|*virginia*|*miami*|*orlando*|*tampa*|*jacksonville*|*florida*|*atlanta*|*georgia*|*boston*|*massachusetts*|*philadelphia*|*pittsburgh*|*pennsylvania*|*washington,\ d*|*district\ of\ columbia*|*charlotte*|*raleigh*|*north\ carolina*|*south\ carolina*|*columbus*|*cleveland*|*ohio*|*baltimore*|*maryland*|*connecticut*|*delaware*|*maine*|*new\ hampshire*|*rhode\ island*|*vermont*|*west\ virginia*) printf 'America/New_York'; return 0 ;;
+        *los\ angeles*|*san\ jose*|*san\ francisco*|*fremont*|*santa\ clara*|*sunnyvale*|*mountain\ view*|*palo\ alto*|*san\ diego*|*sacramento*|*irvine*|*california*|*seattle*|*spokane*|*washington*|*portland*|*hillsboro*|*oregon*|*las\ vegas*|*reno*|*nevada*) printf 'America/Los_Angeles'; return 0 ;;
+      esac ;;
+    CA)
+      case "$key" in
+        *vancouver*|*victoria*|*british\ columbia*) printf 'America/Vancouver'; return 0 ;;
+        *calgary*|*edmonton*|*alberta*) printf 'America/Edmonton'; return 0 ;;
+        *regina*|*saskatoon*|*saskatchewan*) printf 'America/Regina'; return 0 ;;
+        *winnipeg*|*manitoba*) printf 'America/Winnipeg'; return 0 ;;
+        *halifax*|*nova\ scotia*|*new\ brunswick*|*prince\ edward*) printf 'America/Halifax'; return 0 ;;
+        *st.\ john*|*newfoundland*) printf 'America/St_Johns'; return 0 ;;
+        *toronto*|*ottawa*|*ontario*|*montreal*|*quebec*) printf 'America/Toronto'; return 0 ;;
+      esac ;;
+    AU)
+      case "$key" in
+        *perth*|*western\ australia*) printf 'Australia/Perth'; return 0 ;;
+        *brisbane*|*gold\ coast*|*queensland*) printf 'Australia/Brisbane'; return 0 ;;
+        *adelaide*|*south\ australia*) printf 'Australia/Adelaide'; return 0 ;;
+        *darwin*|*northern\ territory*) printf 'Australia/Darwin'; return 0 ;;
+        *hobart*|*tasmania*) printf 'Australia/Hobart'; return 0 ;;
+        *melbourne*|*victoria*) printf 'Australia/Melbourne'; return 0 ;;
+        *sydney*|*new\ south\ wales*|*canberra*|*capital\ territory*) printf 'Australia/Sydney'; return 0 ;;
+      esac ;;
+  esac
+  return 1
+}
+
+clean_geo_label() {
+  printf '%s' "${1:-}" | tr -d '"'\''`\\$|;#\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'
+}
+
+format_city_label() {
+  local city reg
+  city="$(clean_geo_label "${1:-}")"
+  reg="$(clean_geo_label "${2:-}")"
+  if [ -n "$city" ] && [ -n "$reg" ] && [ "$city" != "$reg" ]; then
+    printf '%s, %s' "$city" "$reg"
+  elif [ -n "$city" ]; then
+    printf '%s' "$city"
+  else
+    printf '%s' "$reg"
+  fi
+}
+
+json_str_field() {
+  printf '%s\n' "$1" | tr '{},' '\n\n\n' | sed -nE "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"([^\"]*)\".*/\1/p" | head -n1 | sed 's#\\/#/#g'
+}
+
+# 经当前实例的 SOCKS5 代理并发查询 3 个独立 GeoIP 源，做「城市级优先 + 多源多数投票」匹配，
+# 确保精确识别出口 IP 实际所在的【具体城市 -> 该城市所属 IANA 时区】，绝不按国家一刀切。
+# 结果写入 PROBED_IP / PROBED_CC / PROBED_TZ / PROBED_CITY
 probe_proxy_geoip() {
-  local proxy raw
-  PROBED_IP=""; PROBED_CC=""; PROBED_TZ=""
+  local proxy tmpdir f1 f2 f3 i j raw ip cc tz city reg loc has_city n=0 best_idx=0 best_votes=0 votes
+  PROBED_IP=""; PROBED_CC=""; PROBED_TZ=""; PROBED_CITY=""
   proxy="$(instance_proxy_addr || true)"
   [ -n "$proxy" ] || return 1
 
-  # 1) ipinfo.io
-  raw="$(curl -fsSL -m 6 --socks5-hostname "$proxy" https://ipinfo.io/json 2>/dev/null || true)"
-  if [ -n "$raw" ]; then
-    PROBED_IP="$(printf '%s\n' "$raw" | sed -nE 's/.*"ip"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
-    PROBED_CC="$(printf '%s\n' "$raw" | sed -nE 's/.*"country"[[:space:]]*:[[:space:]]*"([A-Z]{2})".*/\1/p' | head -n1)"
-    PROBED_TZ="$(printf '%s\n' "$raw" | sed -nE 's/.*"timezone"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1 | sed 's#\\/#/#g')"
-  fi
-  # 2) ipwho.is
-  if [ -z "$PROBED_IP" ] || [ -z "$PROBED_CC" ] || [ -z "$PROBED_TZ" ]; then
-    raw="$(curl -fsSL -m 6 --socks5-hostname "$proxy" https://ipwho.is/ 2>/dev/null || true)"
-    if printf '%s' "$raw" | grep -qE '"success"[[:space:]]*:[[:space:]]*true'; then
-      PROBED_IP="$(printf '%s\n' "$raw" | sed -nE 's/.*"ip"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
-      PROBED_CC="$(printf '%s\n' "$raw" | sed -nE 's/.*"country_code"[[:space:]]*:[[:space:]]*"([A-Z]{2})".*/\1/p' | head -n1)"
-      PROBED_TZ="$(printf '%s\n' "$raw" | sed -nE '/"timezone"/,/\}/ s/.*"id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1 | sed 's#\\/#/#g')"
+  tmpdir="$(mktemp -d 2>/dev/null || echo "/tmp/gc-geo-$$")"
+  mkdir -p "$tmpdir"
+  f1="$tmpdir/1"; f2="$tmpdir/2"; f3="$tmpdir/3"
+
+  ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://ipinfo.io/json >"$f1" 2>/dev/null || true ) &
+  ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://ipwho.is/ >"$f2" 2>/dev/null || true ) &
+  ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://get.geojs.io/v1/ip/geo.json >"$f3" 2>/dev/null || true ) &
+  wait
+
+  local -a c_ip c_cc c_tz c_loc c_city
+
+  for i in 1 2 3; do
+    ip=""; cc=""; tz=""; city=""; reg=""
+    raw="$(cat "$tmpdir/$i" 2>/dev/null || true)"
+    [ -n "$raw" ] || continue
+    case "$i" in
+      1)
+        ip="$(json_str_field "$raw" ip)"
+        cc="$(json_str_field "$raw" country)"
+        tz="$(json_str_field "$raw" timezone)"
+        city="$(json_str_field "$raw" city)"
+        reg="$(json_str_field "$raw" region)" ;;
+      2)
+        printf '%s' "$raw" | grep -qE '"success"[[:space:]]*:[[:space:]]*true' || continue
+        ip="$(json_str_field "$raw" ip)"
+        cc="$(json_str_field "$raw" country_code)"
+        tz="$(printf '%s\n' "$raw" | tr '{},' '\n\n\n' | sed -nE 's/.*"id"[[:space:]]*:[[:space:]]*"([A-Za-z_]+\/[A-Za-z0-9_\/+-]+)".*/\1/p' | head -n1 | sed 's#\\/#/#g')"
+        city="$(json_str_field "$raw" city)"
+        reg="$(json_str_field "$raw" region)" ;;
+      3)
+        ip="$(json_str_field "$raw" ip)"
+        cc="$(json_str_field "$raw" country_code)"
+        tz="$(json_str_field "$raw" timezone)"
+        city="$(json_str_field "$raw" city)"
+        reg="$(json_str_field "$raw" region)" ;;
+    esac
+
+    cc="$(printf '%s' "$cc" | tr '[:lower:]' '[:upper:]')"
+    [ "$cc" = "UK" ] && cc="GB"
+    [[ "$cc" =~ ^[A-Z]{2}$ ]] || continue
+    [ -n "$ip" ] || continue
+
+    if ! is_valid_city_tz "$tz"; then
+      tz="$(tz_from_subdivision "$cc" "$reg" "$city" || true)"
     fi
-  fi
-  # 3) geojs.io
-  if [ -z "$PROBED_IP" ] || [ -z "$PROBED_CC" ] || [ -z "$PROBED_TZ" ]; then
-    raw="$(curl -fsSL -m 6 --socks5-hostname "$proxy" https://get.geojs.io/v1/ip/geo.json 2>/dev/null || true)"
-    if [ -n "$raw" ]; then
-      PROBED_IP="$(printf '%s\n' "$raw" | sed -nE 's/.*"ip"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
-      PROBED_CC="$(printf '%s\n' "$raw" | sed -nE 's/.*"country_code"[[:space:]]*:[[:space:]]*"([A-Z]{2})".*/\1/p' | head -n1)"
-      PROBED_TZ="$(printf '%s\n' "$raw" | sed -nE 's/.*"timezone"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1 | sed 's#\\/#/#g')"
+    is_valid_city_tz "$tz" || continue
+
+    loc="$(format_city_label "$city" "$reg")"
+    has_city=0
+    [ -n "$city" ] && has_city=1
+
+    n=$((n + 1))
+    c_ip[$n]="$ip"
+    c_cc[$n]="$cc"
+    c_tz[$n]="$tz"
+    c_loc[$n]="$loc"
+    c_city[$n]="$has_city"
+  done
+  rm -rf "$tmpdir"
+
+  [ "$n" -gt 0 ] || return 1
+
+  # 第一优先级：解析出了具体城市（has_city=1）的候选里，按 (国家+城市时区) 多数投票选出共识结果
+  for ((i = 1; i <= n; i++)); do
+    [ "${c_city[$i]}" = "1" ] || continue
+    votes=0
+    for ((j = 1; j <= n; j++)); do
+      if [ "${c_cc[$j]}" = "${c_cc[$i]}" ] && [ "${c_tz[$j]}" = "${c_tz[$i]}" ]; then
+        votes=$((votes + 1))
+      fi
+    done
+    if [ "$votes" -gt "$best_votes" ]; then
+      best_votes="$votes"
+      best_idx="$i"
     fi
+  done
+
+  # 第二优先级：3 个库均未返回城市名时，在合法城市级 IANA 时区里按多数投票选择
+  if [ "$best_idx" -eq 0 ]; then
+    for ((i = 1; i <= n; i++)); do
+      votes=0
+      for ((j = 1; j <= n; j++)); do
+        if [ "${c_cc[$j]}" = "${c_cc[$i]}" ] && [ "${c_tz[$j]}" = "${c_tz[$i]}" ]; then
+          votes=$((votes + 1))
+        fi
+      done
+      if [ "$votes" -gt "$best_votes" ]; then
+        best_votes="$votes"
+        best_idx="$i"
+      fi
+    done
   fi
 
-  [ "$PROBED_CC" = "UK" ] && PROBED_CC="GB"
+  [ "$best_idx" -gt 0 ] || return 1
+  PROBED_IP="${c_ip[$best_idx]}"
+  PROBED_CC="${c_cc[$best_idx]}"
+  PROBED_TZ="${c_tz[$best_idx]}"
+  PROBED_CITY="${c_loc[$best_idx]}"
   [ -n "$PROBED_IP" ] && [ -n "$PROBED_CC" ] && [ -n "$PROBED_TZ" ]
 }
 
@@ -413,9 +567,10 @@ block_and_stop_if_running() {
 # 用法：check_and_lock_region_ip [--check-only]
 # shellcheck disable=SC2120
 check_and_lock_region_ip() {
-  local mode="${1:-}" cur_tz cur_cc cur_lang locked_ip lang ans unsupported=0
+  local mode="${1:-}" cur_tz cur_cc cur_city cur_lang locked_ip lang ans unsupported=0 probed_place locked_place
   cur_tz="$(get_env BOX_TZ)"
   cur_cc="$(get_env BOX_COUNTRY)"
+  cur_city="$(get_env BOX_CITY)"
   cur_lang="$(get_env BOX_LANG)"
   locked_ip="$(get_env BOX_LOCKED_IP)"
 
@@ -454,14 +609,17 @@ check_and_lock_region_ip() {
     fi
   fi
 
-  # 情况 A：首次构建/初始化（环境尚未锁定）→ 按出口 IP 对齐时区与英文地区并永久锁定
+  probed_place="${PROBED_CITY:+${PROBED_CITY}, }${PROBED_CC}"
+
+  # 情况 A：首次构建/初始化（环境尚未锁定）→ 按出口 IP 所在具体城市匹配城市时区与英文地区并永久锁定
   if [ -z "$cur_tz" ] || [ "$cur_tz" = "auto" ]; then
     lang="$(compute_english_lang "$PROBED_CC" "$PROBED_TZ")"
     set_env BOX_COUNTRY "$PROBED_CC"
+    set_env BOX_CITY "$PROBED_CITY"
     set_env BOX_TZ "$PROBED_TZ"
     set_env BOX_LANG "$lang"
     [ "$unsupported" = 0 ] && set_env BOX_LOCKED_IP "$PROBED_IP"
-    echo "  ✓ 已按代理出口 IP（${PROBED_IP} · ${PROBED_CC}）构建并永久锁定环境：时区 ${PROBED_TZ}，地区/语言 ${lang}（纯英文，后续不再变动）"
+    echo "  ✓ 已按代理出口 IP 所在城市（${PROBED_IP} · ${probed_place}）匹配并永久锁定环境：城市时区 ${PROBED_TZ}，地区/语言 ${lang}（纯英文，后续不再变动）"
     return 0
   fi
 
@@ -474,37 +632,42 @@ check_and_lock_region_ip() {
     cur_lang="$(compute_english_lang "$cur_cc" "$cur_tz")"
     set_env BOX_LANG "$cur_lang"
   fi
+  locked_place="${cur_city:+${cur_city}, }${cur_cc}"
 
   if [ -z "$locked_ip" ]; then
-    # 旧实例升级首次记录基准 IP：若当前出口国家与原有锁定环境不一致，也先告警确认
-    if [ "$PROBED_CC" != "$cur_cc" ] && [ "$mode" != "--check-only" ]; then
+    # 旧实例升级首次记录基准 IP：若当前出口国家或城市时区与原有锁定环境不一致，也先告警确认
+    if { [ "$PROBED_CC" != "$cur_cc" ] || [ "$PROBED_TZ" != "$cur_tz" ]; } && [ "$mode" != "--check-only" ]; then
       echo
-      echo "  ⚠ 警告：当前代理出口地区（${PROBED_IP} · ${PROBED_CC} / ${PROBED_TZ}）与本实例锁定的环境（${cur_cc} / ${cur_tz}）不一致！"
+      echo "  ⚠ 警告：当前代理出口位置（${PROBED_IP} · ${probed_place} / ${PROBED_TZ}）与本实例锁定的环境（${locked_place} / ${cur_tz}）不一致！"
       echo "    （为保护账号指纹稳定，已构建好的容器内部环境 ${cur_tz} 不会被修改）"
       if [ ! -t 0 ] || [ "${AUTO_DEPLOY:-0}" = "1" ]; then
-        block_and_stop_if_running "出口地区（${PROBED_CC}）与实例锁定环境（${cur_cc}）不一致，已自动阻断"
+        block_and_stop_if_running "出口城市时区（${PROBED_CC} / ${PROBED_TZ}）与实例锁定环境（${cur_cc} / ${cur_tz}）不一致，已自动阻断"
       fi
       read -r -p "  是否接受此次出口风险并继续打开？(y/N，直接回车取消并阻断)：" ans
       case "$ans" in
         [yY]*) ;;
-        *) block_and_stop_if_running "已阻断启动。请切回 ${cur_cc}（${cur_tz}）代理节点后再启动" ;;
+        *) block_and_stop_if_running "已阻断启动。请切回 ${locked_place}（${cur_tz}）代理节点后再启动" ;;
       esac
+    elif [ -z "$cur_city" ] && [ -n "$PROBED_CITY" ] && [ "$PROBED_CC" = "$cur_cc" ] && [ "$PROBED_TZ" = "$cur_tz" ]; then
+      cur_city="$PROBED_CITY"
+      set_env BOX_CITY "$cur_city"
+      locked_place="${cur_city}, ${cur_cc}"
     fi
     [ "$unsupported" = 0 ] && set_env BOX_LOCKED_IP "$PROBED_IP"
-    echo "  ✓ 代理出口校验通过并已锁定基准 IP：${PROBED_IP}（环境保持 ${cur_cc} / ${cur_tz} / ${cur_lang} 不变）"
+    echo "  ✓ 代理出口校验通过并已锁定基准 IP：${PROBED_IP}（环境保持 ${locked_place} / ${cur_tz} / ${cur_lang} 不变）"
     return 0
   fi
 
   if [ "$PROBED_IP" != "$locked_ip" ]; then
     if [ "$mode" = "--check-only" ]; then
-      echo "  ⚠ 提示：当前代理出口 IP（${PROBED_IP} · ${PROBED_CC}）与锁定记录（${locked_ip}）不同（--check 模式仅检查构建）"
+      echo "  ⚠ 提示：当前代理出口 IP（${PROBED_IP} · ${probed_place}）与锁定记录（${locked_ip}）不同（--check 模式仅检查构建）"
       return 0
     fi
     echo
     echo "  ⚠ 警告：检测到代理出口 IP 已发生变化，已先阻断本次启动以保护账号安全！"
-    echo "    · 原锁定出口 IP：${locked_ip}（锁定环境：${cur_cc} · ${cur_tz} · ${cur_lang}）"
-    echo "    · 当前新出口 IP：${PROBED_IP}（当前位置：${PROBED_CC} · ${PROBED_TZ}）"
-    echo "    （注：若确认继续，容器内部已构建好的地区与时区 ${cur_tz} 仍将保持锁定不变）"
+    echo "    · 原锁定出口 IP：${locked_ip}（锁定环境：${locked_place} · ${cur_tz} · ${cur_lang}）"
+    echo "    · 当前新出口 IP：${PROBED_IP}（当前城市位置：${probed_place} · ${PROBED_TZ}）"
+    echo "    （注：若确认继续，容器内部已构建好的地区与城市时区 ${cur_tz} 仍将保持锁定不变）"
     if [ ! -t 0 ] || [ "${AUTO_DEPLOY:-0}" = "1" ]; then
       block_and_stop_if_running "代理出口 IP 已变化（${locked_ip} → ${PROBED_IP}），已自动阻断；请在终端交互确认或切回原节点"
     fi
@@ -512,14 +675,19 @@ check_and_lock_region_ip() {
     case "$ans" in
       [yY]*)
         [ "$unsupported" = 0 ] && set_env BOX_LOCKED_IP "$PROBED_IP"
-        echo "  ✓ 已确认接受新出口 IP（${PROBED_IP}），容器环境保持 ${cur_cc} / ${cur_tz} / ${cur_lang} 不变"
+        echo "  ✓ 已确认接受新出口 IP（${PROBED_IP}），容器环境保持 ${locked_place} / ${cur_tz} / ${cur_lang} 不变"
         return 0 ;;
       *)
         block_and_stop_if_running "已阻断启动。请切回原代理节点（${locked_ip}）后再重新启动" ;;
     esac
   fi
 
-  echo "  ✓ 代理出口 IP 校验一致：${PROBED_IP}（${cur_cc} · ${cur_tz}）"
+  if [ -z "$cur_city" ] && [ -n "$PROBED_CITY" ] && [ "$PROBED_CC" = "$cur_cc" ] && [ "$PROBED_TZ" = "$cur_tz" ]; then
+    cur_city="$PROBED_CITY"
+    set_env BOX_CITY "$cur_city"
+    locked_place="${cur_city}, ${cur_cc}"
+  fi
+  echo "  ✓ 代理出口 IP 校验一致：${PROBED_IP}（${locked_place} · ${cur_tz}）"
   return 0
 }
 

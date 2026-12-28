@@ -283,7 +283,7 @@ document.getElementById("apps").innerHTML=apps.map(([t,d])=>`<div class="app"><h
 
 const layers=[
  ["网络",["全部流量走 sing-box TUN，再经宿主机 SOCKS5 代理出去","DNS 被劫持到经代理的 DoH，只查 IPv4","没有直连出口，代理一断就断网","Chrome 的 WebRTC 只走代理"]],
- ["环境",["首次构建按代理出口 IP 对齐时区与地区并永久锁定","不支持地区自动告警，后续 IP 变动自动阻断确认","界面与 Chrome 托管策略始终锁定纯英文","每台随机生成主机名、硬件身份和 machine-id，像真实商用电脑","看不到 Wi‑Fi、蓝牙、真机 DMI 和容器配置变量"]],
+ ["环境",["首次构建按代理出口 IP 所在具体城市匹配城市时区并永久锁定（不按国家一刀切）","不支持地区自动告警，后续 IP 变动自动阻断确认","界面与 Chrome 托管策略始终锁定纯英文","每台随机生成主机名、硬件身份和 machine-id，像真实商用电脑","看不到 Wi‑Fi、蓝牙、真机 DMI 和容器配置变量"]],
  ["权限",["不是特权容器，不挂 docker.sock","容器里 sudo 成 root 也只有 Docker 默认的 14 项能力","改不了路由、系统时钟，卸不掉伪造的硬件信息"]],
  ["数据",["登录状态、Chrome 资料、Claude Code 存在 external 数据卷","docker compose down -v 也删不掉","rebuild 脚本重建前自动备份，失败自动回滚"]]
 ];
