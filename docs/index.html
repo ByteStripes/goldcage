@@ -277,12 +277,12 @@ const apps=[
  ["Claude Duet","桌面上的独立网页应用入口。"],
  ["一键升级","桌面图标 Update Claude 或终端里的 box-update，同时检查桌面版、命令行版、Chrome 和插件；后台每天自动检查一次。"],
  ["中文输入","中文用你电脑上的输入法打；内置 keysync 模块，减少远程桌面的错字和丢字。"],
- ["一机多开","双击 new-instance 新建一套：独立的端口、数据卷和身份，可以各登录一个账号，各走各的代理端口。"]
+ ["一机多开 · 独立 IP","双击 new-instance 新建一套：独立端口、数据卷与硬件身份，可分别导入不同 VPN 节点链接实现多环境 IP 100% 物理隔离。"]
 ];
 document.getElementById("apps").innerHTML=apps.map(([t,d])=>`<div class="app"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 
 const layers=[
- ["网络",["全部流量走 sing-box TUN，再经宿主机 SOCKS5 代理出去","DNS 被劫持到经代理的 DoH，只查 IPv4","没有直连出口，代理一断就断网","Chrome 的 WebRTC 只走代理"]],
+ ["网络",["支持本机代理端口（默认）或直接导入独立 VPN 节点/订阅链接（零本机 VPN 依赖）","全部流量走 sing-box TUN 100% 全局隧道 + 远端加密 DoH","内置 nftables 内核级硬件断流防火墙：即使节点断线或网关崩溃也 0 直连漏真实 IP","后期随时双击 config 或编辑 .env 换节点、切回端口模式"]],
  ["环境",["首次构建按代理出口 IP 所在具体城市匹配城市时区并永久锁定（不按国家一刀切）","不支持地区自动告警，后续 IP 变动自动阻断确认","界面与 Chrome 托管策略始终锁定纯英文","每台随机生成主机名、硬件身份和 machine-id，像真实商用电脑","看不到 Wi‑Fi、蓝牙、真机 DMI 和容器配置变量"]],
  ["权限",["不是特权容器，不挂 docker.sock","容器里 sudo 成 root 也只有 Docker 默认的 14 项能力","改不了路由、系统时钟，卸不掉伪造的硬件信息"]],
  ["数据",["登录状态、Chrome 资料、Claude Code 存在 external 数据卷","docker compose down -v 也删不掉","rebuild 脚本重建前自动备份，失败自动回滚"]]
@@ -291,7 +291,7 @@ document.getElementById("layers").innerHTML=layers.map(([t,l])=>`<div><h3>${esc(
 
 const steps=[
  ["复制配置模板","在项目目录里生成本机配置。这两个文件已被 .gitignore 排除，不会被提交。","cp .env.example .env\ncp proxy/sing-box.json.example proxy/sing-box.json"],
- ["填上代理端口","把 proxy/sing-box.json 里 outbounds 的 server_port，和 .env 里 PROXY_URL 的端口，都改成你本机代理的 SOCKS5 端口。",'"server": "host.docker.internal",\n"server_port": 7890'],
+ ["双击启动并选择出口方式","首次双击 mac/start.command（或 windows\\start.bat），默认选 [1] 填本机代理端口（如 7890），或选 [2] 直接粘贴自建 VPN 节点/订阅链接（vless / hy2 / trojan / vmess / ss / 订阅 URL，容器直连不依赖本机 VPN）。","mac/start.command\n# 或在 .env 中随时修改 PROXY_MODE=node / port 与 PROXY_NODE_URL"],
  ["建数据卷，构建并启动","先在 .env 里给 BOX_HOSTNAME 填一个像真实电脑的名字（双击 start.command 会自动生成）。数据卷名与 .env 的 DATA_VOLUME 一致，只需建一次。","docker volume create desktop_config\ndocker compose build\ndocker compose up -d"],
  ["打开桌面","用 Chrome 或 Edge 打开，登录 Claude 桌面版、Claude Code 和 Chrome 即可。在桌面终端里运行 box-check 做一次自检。","http://127.0.0.1:3000"]
 ];
@@ -303,7 +303,7 @@ const lim=[
  ["浏览器沙箱是关着的","Chrome 和 Claude 桌面版带 --no-sandbox 运行，网页漏洞可以直接在容器里执行代码。"],
  ["中文偶尔会丢字","应用主线程卡顿时，Chrome 偶尔会吞掉远程桌面送来的汉字。keysync 消除了错字，丢字只是减少，没有根除。"],
  ["底座镜像没有固定版本","每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。"],
- ["Windows 版为测试版（Beta）","macOS（Apple 芯片）为主力测试平台；Windows 脚本与 OpenSSH/hostrun 宿主机互通目前为测试版，且图形脚本暂只管理默认实例（多开需用命令行）。"]
+ ["Windows 版为测试版（Beta）","macOS（Apple 芯片）为主力测试平台；Windows 脚本（含 new-instance 多开与 OpenSSH/hostrun 宿主机互通）目前为测试版。"]
 ];
 document.getElementById("lim").innerHTML=lim.map(([t,d])=>`<div><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 

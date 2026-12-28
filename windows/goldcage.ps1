@@ -1,15 +1,21 @@
-﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat / rebuild.bat / hostrun.bat / claude.bat 调用）
-#   -Action start  ：已在运行就直接检查宿主机互通并打开窗口；否则启动（首次自动配置共享目录并打通宿主机 SSH / hostrun）
-#   -Action claude ：直接在本机原生终端启动容器内的官方 Claude Code CLI（无需打开网页远程桌面）
-#   -Action shell  ：直接在本机原生终端进入容器内清洗过环境变量的交互式 bash
-#   -Action config ：重新设置数据目录与宿主机共享目录 / hostrun 开关，然后重启
-#   -Action rebuild：拉取最新的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
-#   -Action hostrun：一键开启/修复 Windows OpenSSH Server、授权容器公钥并刷新 hostrun（由 hostrun.bat 调用）
+﻿# GoldCage Windows 控制脚本（由 start.bat / new-instance.bat / config.bat / rebuild.bat / hostrun.bat / claude.bat / stop.bat / check.bat 调用）
+#   -Action start       ：已在运行就直接检查出口与宿主机互通并打开窗口；否则启动（支持多实例选择）
+#   -Action new-instance：新建一套独立隔离实例（独立端口、独立数据卷、独立 VPN 节点/出口 IP、独立硬件身份）
+#   -Action claude      ：直接在本机原生终端启动容器内的官方 Claude Code CLI（无需打开网页远程桌面）
+#   -Action shell       ：直接在本机原生终端进入容器内清洗过环境变量的交互式 bash
+#   -Action config      ：修改网络出口（切换 VPN 节点/订阅链接，或切回本机代理端口）及共享目录 / hostrun 配置
+#   -Action rebuild     ：拉取最新的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
+#   -Action hostrun     ：一键开启/修复 Windows OpenSSH Server、授权容器公钥并刷新 hostrun（由 hostrun.bat 调用）
+#   -Action stop        ：停止指定（或全部）实例
+#   -Action check       ：运行容器内 box-check 自检与真机信息对比
 #   修订：qGfMmHo-LjKCFXmV22SXjxnX
 param(
-    [ValidateSet('start', 'config', 'rebuild', 'hostrun', 'claude', 'shell')][string]$Action = 'start',
+    [ValidateSet('start', 'new-instance', 'config', 'rebuild', 'hostrun', 'claude', 'shell', 'stop', 'check')][string]$Action = 'start',
+    [string]$Instance = '',
     [switch]$Auto,
     [string]$Proxy = '',
+    [string]$Node = '',
+    [string]$SubNode = '',
     [switch]$PureIsolation,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$PassArgs = @()
 )
@@ -19,10 +25,70 @@ $ErrorActionPreference = 'Continue'
 $CallerPwd = (Get-Location).Path
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
+$script:CurrentInstance = 'default'
+$script:ProjectName = 'goldcage'
 $EnvFile = Join-Path $Root '.env'
+$InstancesDir = Join-Path $Root 'instances'
+$RenderScript = Join-Path $Root 'proxy\render-singbox.ps1'
+$script:BridgeContainer = ''
+$script:BridgeJson = ''
+$script:BridgePort = 0
+
+function Get-InstanceList {
+    $list = New-Object System.Collections.Generic.List[string]
+    $list.Add('default')
+    if (Test-Path -LiteralPath $InstancesDir -PathType Container) {
+        foreach ($d in (Get-ChildItem -LiteralPath $InstancesDir -Directory | Sort-Object Name)) {
+            if (Test-Path -LiteralPath (Join-Path $d.FullName '.env')) { $list.Add($d.Name) }
+        }
+    }
+    return $list
+}
+
+function Use-Instance([string]$Name) {
+    $n = if ($Name) { $Name.Trim() } else { 'default' }
+    $script:CurrentInstance = $n
+    if ($n -eq 'default') {
+        $script:EnvFile = Join-Path $Root '.env'
+        $script:ProjectName = 'goldcage'
+    } else {
+        $script:EnvFile = Join-Path $InstancesDir "$n\.env"
+        $script:ProjectName = "goldcage-$n"
+    }
+    if (-not (Test-Path -LiteralPath $script:EnvFile)) {
+        Fail "找不到实例 $n 的配置文件：$($script:EnvFile)"
+    }
+}
+
+function Select-Instance([string]$Given, [bool]$AllowAll = $false) {
+    if ($Given) { return $Given }
+    $all = Get-InstanceList
+    if ($all.Count -le 1 -or $Auto) { return 'default' }
+    Write-Host ""
+    Write-Host "已有实例：" -ForegroundColor Cyan
+    for ($i = 0; $i -lt $all.Count; $i++) {
+        $nm = $all[$i]
+        $ef = if ($nm -eq 'default') { Join-Path $Root '.env' } else { Join-Path $InstancesDir "$nm\.env" }
+        $prt = '3000'
+        if (Test-Path -LiteralPath $ef) {
+            $pl = Get-Content -LiteralPath $ef -Encoding UTF8 | Where-Object { $_ -match '^DESKTOP_PORT=' } | Select-Object -Last 1
+            if ($pl) { $pv = $pl.Substring(13).Trim(); if ($pv) { $prt = $pv } }
+        }
+        $st = if (Test-PortLocal ([int]$prt)) { '运行中' } else { '已停止' }
+        Write-Host ("  {0}) {1,-14} http://127.0.0.1:{2}  ({3})" -f ($i + 1), $nm, $prt, $st)
+    }
+    if ($AllowAll) { Write-Host ("  a) 全部实例") }
+    $sel = (Read-Host "请选择编号（直接回车选 1）").Trim()
+    if (-not $sel) { return $all[0] }
+    if ($AllowAll -and $sel -match '^[aA]$') { return 'all' }
+    $idx = 0
+    if ([int]::TryParse($sel, [ref]$idx) -and $idx -ge 1 -and $idx -le $all.Count) { return $all[$idx - 1] }
+    if ($all.Contains($sel)) { return $sel }
+    Fail "没有这个选项：$sel"
+}
 
 function Invoke-Compose {
-    $files = @('-f', 'compose.yaml')
+    $files = @('-p', $script:ProjectName, '--env-file', $script:EnvFile, '-f', 'compose.yaml')
     if (Test-Path -LiteralPath (Join-Path $Root 'compose.override.yaml')) { $files += @('-f', 'compose.override.yaml') }
     if (Test-Path -LiteralPath (Join-Path $Root 'compose.custom.yaml'))   { $files += @('-f', 'compose.custom.yaml') }
     & docker compose @files @args
@@ -253,13 +319,83 @@ function Get-CountryCnName([string]$Country) {
     return $cc
 }
 
+function Get-InstanceSingBoxPath {
+    $rel = Get-EnvValue 'SINGBOX_CONFIG'
+    if (-not $rel) { $rel = './proxy/sing-box.json' }
+    $cleanRel = ($rel -replace '^\./', '') -replace '/', '\'
+    return (Join-Path $Root $cleanRel)
+}
+
+function Get-ProxyAppliedFile {
+    $sb = Get-InstanceSingBoxPath
+    return (Join-Path (Split-Path -Parent $sb) '.proxy-applied')
+}
+
+function Get-CurrentProxyEnvSpec {
+    return "{0}|{1}|{2}|{3}" -f (Get-EnvValue 'PROXY_MODE'), (Get-EnvValue 'PROXY_PORT'), (Get-EnvValue 'PROXY_NODE_URL'), (Get-EnvValue 'PROXY_SUB_NODE')
+}
+
+function Save-ProxyAppliedSpec {
+    $f = Get-ProxyAppliedFile
+    $dir = Split-Path -Parent $f
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    [IO.File]::WriteAllText($f, ((Get-CurrentProxyEnvSpec) + "`n"), (New-Object Text.UTF8Encoding($false)))
+}
+
+function Stop-SingBoxBridge {
+    if ($script:BridgeContainer) {
+        try { docker rm -f $script:BridgeContainer *> $null } catch { }
+        $script:BridgeContainer = ''
+    }
+    if ($script:BridgeJson -and (Test-Path -LiteralPath $script:BridgeJson)) {
+        Remove-Item -LiteralPath $script:BridgeJson -Force -ErrorAction SilentlyContinue
+        $script:BridgeJson = ''
+    }
+    $script:BridgePort = 0
+}
+
+function Start-SingBoxBridge([string]$SbPath) {
+    Stop-SingBoxBridge
+    if (-not (Test-Path -LiteralPath $SbPath)) { return $false }
+    $p = 18910
+    while ($p -lt 18999 -and (Test-PortLocal $p)) { $p++ }
+    $tmpJson = Join-Path ([IO.Path]::GetTempPath()) ("gc-sb-bridge-" + [guid]::NewGuid().ToString('N') + ".json")
+    try {
+        $cfg = Get-Content -LiteralPath $SbPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $mixedList = New-Object System.Collections.Generic.List[object]
+        $mixedList.Add([ordered]@{ type = 'mixed'; tag = 'mixed-in'; listen = '0.0.0.0'; listen_port = 1080 })
+        $cfg.inbounds = $mixedList
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText($tmpJson, (($cfg | ConvertTo-Json -Depth 16) + "`n"), $utf8NoBom)
+    } catch {
+        Remove-Item -LiteralPath $tmpJson -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    $cname = "goldcage-bridge-$PID-" + (Get-Random -Minimum 1000 -Maximum 9999)
+    $mountSrc = ($tmpJson -replace '\\', '/')
+    docker run -d --rm --name $cname --add-host "host.docker.internal:host-gateway" -p "127.0.0.1:${p}:1080" -v "${mountSrc}:/etc/sing-box/config.json:ro" ghcr.io/sagernet/sing-box:latest run -c /etc/sing-box/config.json *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -LiteralPath $tmpJson -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    $script:BridgeContainer = $cname
+    $script:BridgeJson = $tmpJson
+    $script:BridgePort = $p
+    for ($i = 0; $i -lt 25; $i++) {
+        if (Test-PortLocal $p) { return $true }
+        Start-Sleep -Milliseconds 200
+    }
+    Stop-SingBoxBridge
+    return $false
+}
+
 function Get-ConfiguredProxyAddr {
-    $sb = Join-Path $Root 'proxy/sing-box.json'
+    $sb = Get-InstanceSingBoxPath
     if (-not (Test-Path -LiteralPath $sb)) { return $null }
     try {
         $cfg = Get-Content -LiteralPath $sb -Raw -Encoding UTF8 | ConvertFrom-Json
         $out = $cfg.outbounds | Select-Object -First 1
-        if (-not $out -or -not $out.server_port) { return $null }
+        if (-not $out -or $out.type -ne 'socks' -or -not $out.server_port -or $out.username) { return $null }
         $h = [string]$out.server
         if (-not $h -or $h -eq 'host.docker.internal') { $h = '127.0.0.1' }
         return "${h}:$($out.server_port)"
@@ -343,7 +479,24 @@ function Test-AndLockRegionIp {
     $proxy = Get-ConfiguredProxyAddr
     $curl  = Join-Path $env:SystemRoot 'System32\curl.exe'
     $ip = ''; $cc = ''; $tz = ''; $cityLabel = ''
-    if ($proxy -and (Test-Path -LiteralPath $curl)) {
+    $startedBridge = $false
+    $desktopRunning = $false
+    try {
+        $dcid = (Invoke-Compose ps -q desktop 2>$null)
+        if ($dcid -and ((docker inspect -f '{{.State.Running}}' $dcid 2>$null) -eq 'true')) {
+            $desktopRunning = $true
+        }
+    } catch { }
+
+    if (-not $desktopRunning -and -not $proxy) {
+        $sbPath = Get-InstanceSingBoxPath
+        if (Start-SingBoxBridge $sbPath) {
+            $proxy = "127.0.0.1:$($script:BridgePort)"
+            $startedBridge = $true
+        }
+    }
+
+    if ($desktopRunning -or ($proxy -and (Test-Path -LiteralPath $curl))) {
         $cands = New-Object System.Collections.Generic.List[object]
         $sources = @(
             @{ id = 1; url = 'https://ipinfo.io/json' },
@@ -352,7 +505,11 @@ function Test-AndLockRegionIp {
         )
         foreach ($src in $sources) {
             try {
-                $raw = (& $curl -fsSL -m 5 --socks5-hostname $proxy $src.url 2>$null) -join "`n"
+                $raw = if ($desktopRunning) {
+                    (Invoke-Compose exec -T desktop curl -fsSL -m 5 $src.url 2>$null) -join "`n"
+                } else {
+                    (& $curl -fsSL -m 5 --socks5-hostname $proxy $src.url 2>$null) -join "`n"
+                }
                 if (-not $raw) { continue }
                 $obj = $raw | ConvertFrom-Json
                 $sIp = ''; $sCc = ''; $sTz = ''; $sCity = ''; $sReg = ''
@@ -400,6 +557,7 @@ function Test-AndLockRegionIp {
             }
         }
     }
+    if ($startedBridge) { Stop-SingBoxBridge }
 
     if (-not $ip -or -not $cc -or -not $tz) {
         Write-Host ""
@@ -884,18 +1042,460 @@ function Ensure-Identity {
     }
     $vol = Get-EnvValue 'DATA_VOLUME'
     if (-not $vol) {
-        docker volume inspect claudebox-home *> $null
-        if ($LASTEXITCODE -eq 0) { $vol = 'claudebox-home' } else { $vol = 'desktop_config' }
+        if ($script:CurrentInstance -eq 'default') {
+            docker volume inspect claudebox-home *> $null
+            if ($LASTEXITCODE -eq 0) { $vol = 'claudebox-home' } else { $vol = 'desktop_config' }
+        } else {
+            $vol = "desktop-$($script:CurrentInstance)_config"
+        }
         Set-EnvValue 'DATA_VOLUME' $vol
     }
     docker volume create $vol *> $null
 }
 
+function Test-SubscriptionHttpUrl([string]$Url) {
+    if ($Url -notmatch '^(?i)https?://(.+)$') { return $false }
+    $rest = $Matches[1]
+    if ($rest.Contains('/') -or $rest.Contains('?')) { return $true }
+    if ($rest.Contains('@')) { return $false }
+    return $true
+}
+
+function Save-SubscriptionToFile([string]$Url, [string]$DestFile) {
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $ua = 'sing-box/1.14 ClashMetaForAndroid/2.10'
+    if (Test-Path -LiteralPath $curl) {
+        & $curl -fsSL -m 12 -A $ua $Url -o $DestFile 2>$null
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $DestFile) -and ((Get-Item -LiteralPath $DestFile).Length -gt 0)) { return $true }
+        foreach ($p in @(7890, 7897, 7891, 10808, 10809, 20170, 1080, 3066)) {
+            if (-not (Test-PortLocal $p)) { continue }
+            & $curl -fsSL -m 12 -A $ua --socks5-hostname "127.0.0.1:$p" $Url -o $DestFile 2>$null
+            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $DestFile) -and ((Get-Item -LiteralPath $DestFile).Length -gt 0)) { return $true }
+        }
+    }
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 12 -UserAgent $ua -Uri $Url -OutFile $DestFile
+        return ((Test-Path -LiteralPath $DestFile) -and ((Get-Item -LiteralPath $DestFile).Length -gt 0))
+    } catch { return $false }
+}
+
+function Convert-NodeUrlToSingBox([string]$Url, [string]$SelectNode, [string]$OutSb, [bool]$Interactive) {
+    $script:SelectedSubNode = ''
+    $script:RenderedNodeSummary = ''
+    if (Test-SubscriptionHttpUrl $Url) {
+        $subTmp = Join-Path ([IO.Path]::GetTempPath()) ("gc-sub-" + [guid]::NewGuid().ToString('N') + ".txt")
+        Write-Host "  正在拉取订阅链接..."
+        if (-not (Save-SubscriptionToFile $Url $subTmp)) {
+            Remove-Item -LiteralPath $subTmp -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+        try {
+            $listLines = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $RenderScript -Mode node -SubFile $subTmp -List 2>$null | Where-Object { $_ })
+            if ($LASTEXITCODE -ne 0 -or $listLines.Count -eq 0) {
+                Remove-Item -LiteralPath $subTmp -Force -ErrorAction SilentlyContinue
+                return $false
+            }
+            $sel = $SelectNode
+            if ($listLines.Count -gt 1 -and $Interactive -and -not $sel) {
+                Write-Host "  已从订阅解析出 $($listLines.Count) 个节点：" -ForegroundColor Cyan
+                foreach ($ln in $listLines) {
+                    $parts = $ln -split "`t", 4
+                    Write-Host ("    [{0}] {1,-10} {2,-26} {3}" -f $parts[0], $parts[1], $parts[2], $parts[3])
+                }
+                $pick = (Read-Host "  请输入本套环境要绑定的节点序号或关键字（直接回车默认选 1）").Trim()
+                $sel = if ($pick) { $pick } else { '1' }
+            }
+            if (-not $sel) { $sel = '1' }
+            $summary = (& powershell -NoProfile -ExecutionPolicy Bypass -File $RenderScript -Mode node -SubFile $subTmp -Select $sel -Out $OutSb 2>$null) -join ''
+            Remove-Item -LiteralPath $subTmp -Force -ErrorAction SilentlyContinue
+            if ($LASTEXITCODE -ne 0 -or -not $summary) { return $false }
+            $script:SelectedSubNode = $sel
+            $sp = $summary -split "`t", 3
+            $script:RenderedNodeSummary = "$($sp[2]) ($($sp[0]) · $($sp[1]))"
+            return $true
+        } catch {
+            Remove-Item -LiteralPath $subTmp -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+    } else {
+        try {
+            $summary = (& powershell -NoProfile -ExecutionPolicy Bypass -File $RenderScript -Mode node -Uri $Url -Out $OutSb 2>$null) -join ''
+            if ($LASTEXITCODE -ne 0 -or -not $summary) { return $false }
+            $sp = $summary -split "`t", 3
+            $script:RenderedNodeSummary = "$($sp[2]) ($($sp[0]) · $($sp[1]))"
+            return $true
+        } catch { return $false }
+    }
+}
+
+function Test-SingBoxJsonSyntax([string]$SbPath) {
+    $mountSrc = ($SbPath -replace '\\', '/')
+    docker run --rm -v "${mountSrc}:/etc/sing-box/config.json:ro" ghcr.io/sagernet/sing-box:latest check -c /etc/sing-box/config.json *> $null
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Test-NetKillSwitch {
+    for ($i = 0; $i -lt 5; $i++) {
+        Invoke-Compose exec -T net nft list table inet goldcage_killswitch *> $null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "  ✓ 内核级断网防漏防火墙（nftables Kill-Switch）自检通过：即使网关崩溃也 0 直连泄露" -ForegroundColor Green
+            return
+        }
+        Start-Sleep -Milliseconds 400
+    }
+    Write-Host "  ⚠ 未能确认网关 nftables 状态，请运行 windows\check.bat 进一步自检" -ForegroundColor Yellow
+}
+
+function Invoke-ComposeBuildWithOutlet([string[]]$ExtraArgs = @()) {
+    $mode = Get-EnvValue 'PROXY_MODE'
+    $pUrl = Get-EnvValue 'PROXY_URL'
+    $sb   = Get-InstanceSingBoxPath
+    if ($mode -notin @('node', 'custom') -and $pUrl) {
+        $bArgs = @('build') + $ExtraArgs
+        Invoke-Compose @bArgs
+        return $LASTEXITCODE
+    }
+    Write-Host "  正在通过已配置的独立节点启动临时构建加速桥（不依赖、不改动本机网络）..." -ForegroundColor Cyan
+    if (Start-SingBoxBridge $sb) {
+        $bUrl = "http://host.docker.internal:$($script:BridgePort)"
+        $bArgs = @(
+            'build',
+            '--build-arg', "HTTP_PROXY=$bUrl",
+            '--build-arg', "HTTPS_PROXY=$bUrl",
+            '--build-arg', "http_proxy=$bUrl",
+            '--build-arg', "https_proxy=$bUrl"
+        ) + $ExtraArgs
+        Invoke-Compose @bArgs
+        $rc = $LASTEXITCODE
+        Stop-SingBoxBridge
+        return $rc
+    } else {
+        Write-Host "  ⚠ 临时构建桥启动失败，尝试直接构建..." -ForegroundColor Yellow
+        $bArgs = @('build') + $ExtraArgs
+        Invoke-Compose @bArgs
+        return $LASTEXITCODE
+    }
+}
+
+function Set-OutletPortInteractive([string]$SbPath, [string]$DefaultPort = '7890') {
+    Write-Host "  · 代理软件装在这台电脑上：只填端口，例如 7890（请确保代理软件已开启「全局 Global 模式」）"
+    Write-Host "  · 代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（需开启「允许局域网连接」）"
+    $proxyHost = ''; $port = 0
+    while ($true) {
+        $raw = Read-Host "  请输入代理端口（直接回车默认 $DefaultPort）"
+        if ($null -eq $raw) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
+        $ans = $raw.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
+        if ($ans -eq '') { $ans = $DefaultPort }
+        if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
+        elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
+        else { Write-Host "  ✗ 格式不对：只填端口（7890），或者填 IP:端口（192.168.1.10:7890）" -ForegroundColor Yellow; continue }
+        if ($port -lt 1 -or $port -gt 65535) { Write-Host "  ✗ 端口要在 1 到 65535 之间" -ForegroundColor Yellow; continue }
+        if ($proxyHost -in @('localhost', '127.0.0.1')) { $proxyHost = 'host.docker.internal' }
+        Write-Host "  正在测试端口连通性..." -NoNewline
+        if (Test-Proxy $proxyHost $port) { Write-Host " 可以连通 ✓" -ForegroundColor Green; break }
+        Write-Host " 连不通" -ForegroundColor Yellow
+        $yn = Read-Host "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址"
+        if ($null -eq $yn) { Fail "没有读到输入" }
+        if ($yn -match '^[yY]') { break }
+    }
+    $dir = Split-Path -Parent $SbPath
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $RenderScript -Mode port -Port "${proxyHost}:$port" -Out $SbPath *> $null
+    if ($LASTEXITCODE -ne 0) { Fail "生成 sing-box 配置失败" }
+    Set-EnvValue 'PROXY_MODE' 'port'
+    if ($proxyHost -eq 'host.docker.internal') {
+        Set-EnvValue 'PROXY_PORT' "$port"
+        $script:ProxyShown = "本机端口 $port"
+    } else {
+        Set-EnvValue 'PROXY_PORT' "${proxyHost}:$port"
+        $script:ProxyShown = "${proxyHost}:$port"
+    }
+    Set-EnvValue 'PROXY_NODE_URL' ''
+    Set-EnvValue 'PROXY_SUB_NODE' ''
+    Set-EnvValue 'PROXY_URL' "http://${proxyHost}:$port"
+}
+
+function Set-OutletNodeInteractive([string]$SbPath, [string]$PresetLink = '') {
+    Write-Host "  支持直接粘贴自建 VPN 节点分享链接或订阅链接："
+    Write-Host "  · 单节点链接：vless://  hy2://  hysteria2://  trojan://  vmess://  ss://  tuic://  socks5://"
+    Write-Host "  · 订阅链接：  https://...（支持 Base64 / Clash YAML / sing-box JSON 订阅；多节点可选择）"
+    Write-Host "  （导入后由本容器内置 sing-box 100% 全局直连该节点，对本机 VPN 零依赖、零改动）" -ForegroundColor DarkGray
+    $link = ''
+    while ($true) {
+        if ($PresetLink) { $link = $PresetLink; $PresetLink = '' }
+        else {
+            $raw = Read-Host "  请粘贴节点链接或订阅链接"
+            if ($null -eq $raw) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
+            $link = $raw.Trim()
+        }
+        if (-not $link) { Write-Host "  ✗ 链接不能为空" -ForegroundColor Yellow; continue }
+        $tmpSb = Join-Path ([IO.Path]::GetTempPath()) ("gc-sb-cand-" + [guid]::NewGuid().ToString('N') + ".json")
+        if (-not (Convert-NodeUrlToSingBox $link '' $tmpSb $true)) {
+            Remove-Item -LiteralPath $tmpSb -Force -ErrorAction SilentlyContinue
+            Write-Host "  ✗ 无法解析该节点或订阅链接，请检查链接是否完整" -ForegroundColor Yellow
+            continue
+        }
+        if (-not (Test-SingBoxJsonSyntax $tmpSb)) {
+            Remove-Item -LiteralPath $tmpSb -Force -ErrorAction SilentlyContinue
+            Write-Host "  ✗ 生成的节点参数未通过 sing-box 校验，请检查链接参数是否正确" -ForegroundColor Yellow
+            continue
+        }
+        Write-Host "  正在通过容器独立测试节点 $($script:RenderedNodeSummary) 连通性..." -NoNewline
+        $ok = $false
+        if (Start-SingBoxBridge $tmpSb) {
+            $ok = Test-Proxy '127.0.0.1' $script:BridgePort
+            Stop-SingBoxBridge
+        }
+        $dir = Split-Path -Parent $SbPath
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        if ($ok) {
+            Write-Host " 可以连通 ✓（100% 容器内全局隧道）" -ForegroundColor Green
+            Move-Item -LiteralPath $tmpSb -Destination $SbPath -Force
+            break
+        }
+        Write-Host " 暂未连通" -ForegroundColor Yellow
+        $yn = Read-Host "  节点连接超时或被阻断。直接回车重新粘贴其他链接，输入 y 仍然保存此节点"
+        if ($yn -match '^[yY]') {
+            Move-Item -LiteralPath $tmpSb -Destination $SbPath -Force
+            break
+        }
+        Remove-Item -LiteralPath $tmpSb -Force -ErrorAction SilentlyContinue
+    }
+    Set-EnvValue 'PROXY_MODE' 'node'
+    Set-EnvValue 'PROXY_NODE_URL' $link
+    Set-EnvValue 'PROXY_SUB_NODE' $script:SelectedSubNode
+    Set-EnvValue 'PROXY_URL' ''
+    $script:ProxyShown = "独立节点直连 · $($script:RenderedNodeSummary)"
+}
+
+function Set-OutletInteractive([string]$SbPath, [string]$DefaultPort = '') {
+    $curP = Get-EnvValue 'PROXY_PORT'
+    if (-not $DefaultPort) { $DefaultPort = if ($curP) { $curP } else { '7890' } }
+    Write-Host "  请选择这套环境的网络出口方式（后期随时可双击 windows\config.bat 或改 .env 切换）：" -ForegroundColor Cyan
+    Write-Host "    [1] 使用本机 / 局域网代理软件的全局端口（默认，直接回车）"
+    Write-Host "    [2] 导入独立 VPN 节点链接 / 订阅链接（容器直连，不依赖本机 VPN；多开每套可导不同节点实现 IP 完全隔离）"
+    while ($true) {
+        $ans = Read-Host "  请选择 1 或 2（也可直接粘贴节点/订阅链接）"
+        if ($null -eq $ans) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
+        $ans = $ans.Trim()
+        if ($ans -eq '' -or $ans -eq '1') { Set-OutletPortInteractive $SbPath $DefaultPort; break }
+        elseif ($ans -eq '2') { Set-OutletNodeInteractive $SbPath ''; break }
+        elseif ($ans -match '^(?i)(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5|socks|https?)://') { Set-OutletNodeInteractive $SbPath $ans; break }
+        elseif ($ans -match '^([A-Za-z0-9.\-]+:)?[0-9]{2,5}$') { Set-OutletPortInteractive $SbPath $ans; break }
+        else { Write-Host "  ✗ 请输入 1、2，或直接粘贴节点链接 / 端口号" -ForegroundColor Yellow }
+    }
+    Save-ProxyAppliedSpec
+    Write-Host "  ✓ 已配置网络出口：$($script:ProxyShown)" -ForegroundColor Green
+}
+
+function Set-OutletAuto([string]$SbPath) {
+    $nodeIn = $Node
+    if (-not $nodeIn -and $Proxy -match '^(?i)(vless|vmess|trojan|ss|hysteria2|hy2|tuic|https?)://') { $nodeIn = $Proxy }
+    if ($nodeIn) {
+        Ensure-Docker
+        $tmpSb = Join-Path ([IO.Path]::GetTempPath()) ("gc-sb-auto-" + [guid]::NewGuid().ToString('N') + ".json")
+        if (-not (Convert-NodeUrlToSingBox $nodeIn $SubNode $tmpSb $false)) {
+            Remove-Item -LiteralPath $tmpSb -Force -ErrorAction SilentlyContinue
+            Fail "无法解析 -Node 指定的节点或订阅链接"
+        }
+        if (-not (Test-SingBoxJsonSyntax $tmpSb)) {
+            Remove-Item -LiteralPath $tmpSb -Force -ErrorAction SilentlyContinue
+            Fail "节点配置未通过 sing-box 校验"
+        }
+        $ok = $false
+        if (Start-SingBoxBridge $tmpSb) {
+            $ok = Test-Proxy '127.0.0.1' $script:BridgePort
+            Stop-SingBoxBridge
+        }
+        if (-not $ok) {
+            Remove-Item -LiteralPath $tmpSb -Force -ErrorAction SilentlyContinue
+            Fail "指定的独立 VPN 节点无法连通外网（$($script:RenderedNodeSummary)）"
+        }
+        $dir = Split-Path -Parent $SbPath
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        Move-Item -LiteralPath $tmpSb -Destination $SbPath -Force
+        Set-EnvValue 'PROXY_MODE' 'node'
+        Set-EnvValue 'PROXY_NODE_URL' $nodeIn
+        Set-EnvValue 'PROXY_SUB_NODE' $script:SelectedSubNode
+        Set-EnvValue 'PROXY_URL' ''
+        Save-ProxyAppliedSpec
+        Write-Host "  ✓ 已自动导入并验证独立 VPN 节点：$($script:RenderedNodeSummary)" -ForegroundColor Green
+        return
+    }
+
+    $proxyHost = ''; $port = 0
+    if ($Proxy) {
+        $ans = $Proxy.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
+        if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
+        elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
+        else { Fail "-Proxy 参数格式无效（应为端口如 7890，或 IP:端口如 192.168.1.10:7890；节点链接请用 -Node）：$Proxy" }
+        if ($proxyHost -in @('localhost', '127.0.0.1')) { $proxyHost = 'host.docker.internal' }
+        if (-not (Test-Proxy $proxyHost $port)) { Fail "指定的代理 ${proxyHost}:$port 无法连通" }
+    } else {
+        $cands = [System.Collections.Generic.List[int]]::new()
+        try {
+            $ie = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+            if ($ie -and $ie.ProxyServer) {
+                foreach ($m in [regex]::Matches([string]$ie.ProxyServer, ':([0-9]{2,5})')) {
+                    $p = [int]$m.Groups[1].Value
+                    if ($p -ge 1 -and $p -le 65535 -and -not $cands.Contains($p)) { $cands.Add($p) }
+                }
+            }
+        } catch { }
+        foreach ($p in @(7890, 7897, 7891, 10808, 10809, 20170, 1080, 3066)) {
+            if (-not $cands.Contains($p)) { $cands.Add($p) }
+        }
+        foreach ($p in $cands) {
+            if ((Test-PortLocal $p) -and (Test-Proxy 'host.docker.internal' $p)) {
+                $proxyHost = 'host.docker.internal'; $port = $p; break
+            }
+        }
+        if ($port -le 0) {
+            Fail "自动探测未找到可用的本机代理端口。请开启代理软件，或传入独立节点链接重跑：powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\goldcage.ps1 -Action start -Auto -Node `"<节点或订阅链接>`""
+        }
+    }
+    $dir = Split-Path -Parent $SbPath
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $RenderScript -Mode port -Port "${proxyHost}:$port" -Out $SbPath *> $null
+    Set-EnvValue 'PROXY_MODE' 'port'
+    if ($proxyHost -eq 'host.docker.internal') { Set-EnvValue 'PROXY_PORT' "$port"; $shown = "本机端口 $port" }
+    else { Set-EnvValue 'PROXY_PORT' "${proxyHost}:$port"; $shown = "${proxyHost}:$port" }
+    Set-EnvValue 'PROXY_NODE_URL' ''
+    Set-EnvValue 'PROXY_SUB_NODE' ''
+    Set-EnvValue 'PROXY_URL' "http://${proxyHost}:$port"
+    Save-ProxyAppliedSpec
+    Write-Host "  ✓ 已自动探测并配置上游代理：$shown" -ForegroundColor Green
+}
+
+function Sync-OutletFromEnv {
+    $sb = Get-InstanceSingBoxPath
+    $mode = Get-EnvValue 'PROXY_MODE'
+    if (-not $mode) { return }
+    if ($mode -eq 'custom') {
+        if (-not (Test-Path -LiteralPath $sb)) { Fail "PROXY_MODE=custom 但找不到自定义配置文件：$sb" }
+        Set-EnvValue 'PROXY_URL' ''
+        return
+    }
+    $af = Get-ProxyAppliedFile
+    $curSpec = Get-CurrentProxyEnvSpec
+    $oldSpec = if (Test-Path -LiteralPath $af) { (Get-Content -LiteralPath $af -Raw -Encoding UTF8).Trim() } else { '' }
+    if ((Test-Path -LiteralPath $sb) -and (Test-Path -LiteralPath $af) -and ($curSpec -eq $oldSpec)) { return }
+
+    if ((Test-Path -LiteralPath $sb) -and -not (Test-Path -LiteralPath $af) -and $mode -eq 'port' -and -not (Get-EnvValue 'PROXY_NODE_URL')) {
+        try {
+            $cfg = Get-Content -LiteralPath $sb -Raw -Encoding UTF8 | ConvertFrom-Json
+            $existPort = [string]($cfg.outbounds[0].server_port)
+            $portVal = Get-EnvValue 'PROXY_PORT'
+            if (-not $portVal -or $portVal -eq $existPort -or $portVal -eq '7890') {
+                if ($existPort) { Set-EnvValue 'PROXY_PORT' $existPort }
+                Save-ProxyAppliedSpec
+                return
+            }
+        } catch { }
+    }
+
+    $dir = Split-Path -Parent $sb
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    if ($mode -eq 'node') {
+        Ensure-Docker
+        $nodeVal = Get-EnvValue 'PROXY_NODE_URL'
+        $subVal  = Get-EnvValue 'PROXY_SUB_NODE'
+        if (-not $nodeVal) { Fail ".env 中设置了 PROXY_MODE=node，但 PROXY_NODE_URL 为空；请填入节点/订阅链接或运行 windows\config.bat" }
+        $tmpSb = Join-Path ([IO.Path]::GetTempPath()) ("gc-sb-sync-" + [guid]::NewGuid().ToString('N') + ".json")
+        if (-not (Convert-NodeUrlToSingBox $nodeVal $subVal $tmpSb $false) -or -not (Test-SingBoxJsonSyntax $tmpSb)) {
+            Remove-Item -LiteralPath $tmpSb -Force -ErrorAction SilentlyContinue
+            Fail "无法解析或校验 .env 中的 PROXY_NODE_URL，请检查链接格式"
+        }
+        Move-Item -LiteralPath $tmpSb -Destination $sb -Force
+        Set-EnvValue 'PROXY_URL' ''
+        Save-ProxyAppliedSpec
+        Write-Host "  ↻ 已根据 .env 中的 PROXY_NODE_URL 自动更新 sing-box 节点配置：$($script:RenderedNodeSummary)" -ForegroundColor Cyan
+    } elseif ($mode -eq 'port') {
+        $portVal = Get-EnvValue 'PROXY_PORT'; if (-not $portVal) { $portVal = '7890' }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $RenderScript -Mode port -Port $portVal -Out $sb *> $null
+        if ($LASTEXITCODE -ne 0) { Fail ".env 中 PROXY_PORT 格式无效：$portVal" }
+        $h = 'host.docker.internal'; $p = $portVal
+        if ($portVal -match '^([^:]+):(\d+)$') {
+            $h = $Matches[1]; $p = $Matches[2]
+            if ($h -in @('127.0.0.1', 'localhost')) { $h = 'host.docker.internal' }
+        }
+        Set-EnvValue 'PROXY_URL' "http://${h}:$p"
+        Save-ProxyAppliedSpec
+        Write-Host "  ↻ 已根据 .env 中的 PROXY_PORT 自动更新代理端口配置：$portVal" -ForegroundColor Cyan
+    }
+
+    if (Invoke-Compose ps -q net 2>$null) {
+        Invoke-Compose up -d --force-recreate net *> $null
+        Test-NetKillSwitch
+    }
+}
+
+function Get-FreeDesktopPort {
+    $used = New-Object System.Collections.Generic.List[int]
+    foreach ($nm in (Get-InstanceList)) {
+        $ef = if ($nm -eq 'default') { Join-Path $Root '.env' } else { Join-Path $InstancesDir "$nm\.env" }
+        if (Test-Path -LiteralPath $ef) {
+            $pl = Get-Content -LiteralPath $ef -Encoding UTF8 | Where-Object { $_ -match '^DESKTOP_PORT=' } | Select-Object -Last 1
+            if ($pl) { $pv = 0; if ([int]::TryParse($pl.Substring(13).Trim(), [ref]$pv)) { $used.Add($pv) } }
+        }
+    }
+    $p = 3001
+    while ($used.Contains($p) -or (Test-PortLocal $p)) { $p++ }
+    return $p
+}
+
+function New-GoldCageInstance([string]$Name) {
+    if (-not $Name) {
+        Write-Host "【新建隔离实例】" -ForegroundColor Cyan
+        Write-Host ("  已有实例：" + ((Get-InstanceList) -join ' '))
+        $Name = (Read-Host "  给新实例起个名字（小写字母、数字、连字符，例如 work）").Trim()
+    }
+    if (-not $Name) { Fail "未输入实例名字" }
+    if ($Name -in @('default', 'all')) { Fail "$Name 是保留字，请换一个名字" }
+    if ($Name -notmatch '^[a-z0-9][a-z0-9\-]*$') { Fail "实例名只能用小写字母、数字和连字符（且不能以连字符开头）：$Name" }
+    $dir = Join-Path $InstancesDir $Name
+    if (Test-Path -LiteralPath $dir) { Fail "实例 $Name 已经存在：$dir" }
+
+    $baseEnv = if (Test-Path -LiteralPath (Join-Path $Root '.env')) { Join-Path $Root '.env' } else { Join-Path $Root '.env.example' }
+    $baseSb  = if (Test-Path -LiteralPath (Join-Path $Root 'proxy\sing-box.json')) { Join-Path $Root 'proxy\sing-box.json' } else { Join-Path $Root 'proxy\sing-box.json.example' }
+    $port = Get-FreeDesktopPort
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Copy-Item -LiteralPath $baseEnv -Destination (Join-Path $dir '.env')
+    Copy-Item -LiteralPath $baseSb  -Destination (Join-Path $dir 'sing-box.json')
+
+    Use-Instance $Name
+    Set-EnvValue 'DESKTOP_PORT' "$port"
+    Set-EnvValue 'BOX_HOSTNAME' ''
+    Set-EnvValue 'DATA_VOLUME' "desktop-${Name}_config"
+    Set-EnvValue 'SINGBOX_CONFIG' "./instances/$Name/sing-box.json"
+    Set-EnvValue 'DATA_DIR' ''
+    Set-EnvValue 'BOX_COUNTRY' 'auto'
+    Set-EnvValue 'BOX_CITY' ''
+    Set-EnvValue 'BOX_TZ' 'auto'
+    Set-EnvValue 'BOX_LANG' 'auto'
+    Set-EnvValue 'BOX_LOCKED_IP' ''
+
+    Ensure-Docker
+    Ensure-Identity
+    Write-Host ""
+    Write-Host "【实例 $Name 的网络出口】" -ForegroundColor Cyan
+    Write-Host "  提示：多开时建议选 [2] 为每套实例分别导入不同的独立 VPN 节点链接，实现两套环境的出口 IP 100% 物理隔离。" -ForegroundColor Yellow
+    if ($Auto) {
+        Set-OutletAuto (Join-Path $dir 'sing-box.json')
+    } else {
+        Set-OutletInteractive (Join-Path $dir 'sing-box.json') '7890'
+    }
+    Write-Host "  ✓ 已创建实例 $Name：端口 $port，数据卷 $(Get-EnvValue 'DATA_VOLUME')" -ForegroundColor Green
+    return $Name
+}
+
 # ---------- 启动 ----------
 function Start-Box([bool]$OpenBrowser = $true) {
+    Sync-OutletFromEnv
     Setup-Dirs $false
     $d = Get-EnvValue 'DATA_DIR'
     Write-Host ""
+    Write-Host "======== 实例 $($script:CurrentInstance) ========" -ForegroundColor Cyan
     if ($d) { Write-Host "数据目录：$d" } else { Write-Host "数据目录：（Docker 内部存储）" }
 
     Ensure-Docker
@@ -909,8 +1509,8 @@ function Start-Box([bool]$OpenBrowser = $true) {
     docker image inspect $img *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
-        Invoke-Compose build
-        if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
+        $brc = Invoke-ComposeBuildWithOutlet
+        if ($brc -ne 0) { Fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     }
 
     # Docker 虚拟机里有 DMI 硬件信息时，启用伪造覆盖层
@@ -919,11 +1519,14 @@ function Start-Box([bool]$OpenBrowser = $true) {
     if ($LASTEXITCODE -eq 0) { Copy-Item (Join-Path $Root 'compose.dmi.yaml') (Join-Path $Root 'compose.override.yaml') -Force }
 
     # 项目改名前（ClaudeBox）的旧容器属于 compose 项目 claudebox：先移除，否则会抢同一个端口（数据卷保留）
-    $legacy = docker ps -aq --filter label=com.docker.compose.project=claudebox
-    if ($legacy) { docker compose -p claudebox down *> $null }
+    if ($script:CurrentInstance -eq 'default') {
+        $legacy = docker ps -aq --filter label=com.docker.compose.project=claudebox
+        if ($legacy) { docker compose -p claudebox down *> $null }
+    }
 
     Invoke-Compose up -d
     if ($LASTEXITCODE -ne 0) { Fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
+    Test-NetKillSwitch
 
     $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
     $url = "http://127.0.0.1:$port"
@@ -965,82 +1568,74 @@ function Test-Proxy([string]$ProxyHost, [int]$Port) {
     try { return ($c.ConnectAsync($h, $Port).Wait(3000) -and $c.Connected) } catch { return $false } finally { $c.Close() }
 }
 
-# 首次使用（例如刚克隆开源仓库）：从 .example 模板生成本机配置，并询问上游代理
+# 首次使用（例如刚克隆开源仓库）：从 .example 模板生成默认实例配置，并让用户选择本机代理端口或导入独立 VPN 节点链接
 $Example = Join-Path $Root '.env.example'
-if (-not (Test-Path -LiteralPath $EnvFile) -and (Test-Path -LiteralPath $Example)) {
-    Copy-Item -LiteralPath $Example -Destination $EnvFile
+$DefaultEnv = Join-Path $Root '.env'
+if (-not (Test-Path -LiteralPath $DefaultEnv) -and (Test-Path -LiteralPath $Example)) {
+    Copy-Item -LiteralPath $Example -Destination $DefaultEnv
+    Use-Instance 'default'
     Set-EnvValue 'BOX_SCALE' (Get-RecommendedBoxScale)
 }
-$SingBox = Join-Path $Root 'proxy/sing-box.json'
-$SingBoxExample = Join-Path $Root 'proxy/sing-box.json.example'
-if ((-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBoxExample)) -or ($Auto -and $Proxy)) {
-    $proxyHost = ''; $port = 0
-    if ($Auto) {
-        if ($Proxy) {
-            $ans = $Proxy.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
-            if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
-            elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
-            else { Fail "-Proxy 参数格式无效（应为端口如 7890，或 IP:端口如 192.168.1.10:7890）：$Proxy" }
-            if ($proxyHost -in 'localhost', '127.0.0.1') { $proxyHost = 'host.docker.internal' }
-            if (-not (Test-Proxy $proxyHost $port)) { Fail "指定的代理 ${proxyHost}:$port 无法连通（需同时支持 SOCKS5 与 HTTP 的混合端口）" }
-        } else {
-            $cands = [System.Collections.Generic.List[int]]::new()
-            try {
-                $ie = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
-                if ($ie -and $ie.ProxyServer) {
-                    foreach ($m in [regex]::Matches([string]$ie.ProxyServer, ':([0-9]{2,5})')) {
-                        $p = [int]$m.Groups[1].Value
-                        if ($p -ge 1 -and $p -le 65535 -and -not $cands.Contains($p)) { $cands.Add($p) }
-                    }
-                }
-            } catch { }
-            foreach ($p in @(7890, 7897, 7891, 10808, 10809, 20170, 1080, 3066)) {
-                if (-not $cands.Contains($p)) { $cands.Add($p) }
-            }
-            foreach ($p in $cands) {
-                if ((Test-PortLocal $p) -and (Test-Proxy 'host.docker.internal' $p)) {
-                    $proxyHost = 'host.docker.internal'; $port = $p; break
-                }
-            }
-            if ($port -le 0) {
-                Fail "自动探测未找到可用的本机 SOCKS5 混合代理端口。请确认代理软件已开启，或向用户询问端口后重跑：powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\goldcage.ps1 -Action start -Auto -Proxy <端口或IP:端口>"
-            }
-        }
+$SingBox = Join-Path $Root 'proxy\sing-box.json'
+$SingBoxExample = Join-Path $Root 'proxy\sing-box.json.example'
+if (-not (Test-Path -LiteralPath $SingBox) -and (Test-Path -LiteralPath $SingBoxExample)) {
+    Use-Instance 'default'
+    if ((Get-EnvValue 'PROXY_MODE') -eq 'node' -and (Get-EnvValue 'PROXY_NODE_URL')) {
+        Ensure-Docker
+        Sync-OutletFromEnv
+    } elseif ($Auto) {
+        Set-OutletAuto $SingBox
     } else {
+        Ensure-Docker
         Write-Host ""
-        Write-Host "【首次配置：上游代理】" -ForegroundColor Cyan
-        Write-Host "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
-        Write-Host "  代理软件装在这台电脑上：只填端口，例如 7890"
-        Write-Host "  代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（那台电脑的代理要开启「允许局域网连接」）"
-        while ($true) {
-            $raw = Read-Host "  请输入代理（直接回车默认 7890）"
-            if ($null -eq $raw) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
-            $ans = $raw.Trim() -replace '^[A-Za-z0-9]+://', '' -replace '/+$', ''
-            if ($ans -eq '') { $ans = '7890' }
-            if ($ans -match '^([0-9]{1,5})$') { $proxyHost = 'host.docker.internal'; $port = [int]$Matches[1] }
-            elseif ($ans -match '^([A-Za-z0-9.\-]+):([0-9]{1,5})$') { $proxyHost = $Matches[1]; $port = [int]$Matches[2] }
-            else { Write-Host "  ✗ 格式不对：只填端口（7890），或者填 IP:端口（192.168.1.10:7890）" -ForegroundColor Yellow; continue }
-            if ($port -lt 1 -or $port -gt 65535) { Write-Host "  ✗ 端口要在 1 到 65535 之间" -ForegroundColor Yellow; continue }
-            # 容器里的 127.0.0.1 是容器自己，本机代理要经 host.docker.internal 访问
-            if ($proxyHost -in 'localhost', '127.0.0.1') { $proxyHost = 'host.docker.internal' }
-            Write-Host "  正在测试代理..." -NoNewline
-            if (Test-Proxy $proxyHost $port) { Write-Host " 可以连通" -ForegroundColor Green; break }
-            Write-Host " 连不通" -ForegroundColor Yellow
-            $yn = Read-Host "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址"
-            if ($null -eq $yn) { Fail "没有读到输入，请双击 windows\start.bat 运行" }
-            if ($yn -match '^[yY]') { break }
-        }
+        Write-Host "【首次配置：网络出口方式】" -ForegroundColor Cyan
+        Write-Host "  容器的全部流量会经内置 sing-box 透明网关 + 内核断流开关 100% 全局转发（断线即断网，绝不漏真实 IP）。"
+        Set-OutletInteractive $SingBox '7890'
     }
-    $srcSb = if (Test-Path -LiteralPath $SingBox) { $SingBox } else { $SingBoxExample }
-    $json = [IO.File]::ReadAllText($srcSb)
-    $json = [regex]::Replace($json, '("outbounds"[\s\S]*?"server":\s*")[^"]*(")', "`${1}$proxyHost`${2}")
-    $json = [regex]::Replace($json, '("outbounds"[\s\S]*?"server_port":\s*)[0-9]+', "`${1}$port")
-    [IO.File]::WriteAllText($SingBox, $json, (New-Object Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $EnvFile) { Set-EnvValue 'PROXY_URL' "http://${proxyHost}:$port" }
-    if ($proxyHost -eq 'host.docker.internal') { $shown = "本机端口 $port" } else { $shown = "${proxyHost}:$port" }
-    Write-Host "  ✓ 已配置上游代理：$shown" -ForegroundColor Green
+} elseif ($Auto -and ($Proxy -or $Node) -and (-not $Instance -or $Instance -eq 'default') -and $Action -ne 'new-instance') {
+    Use-Instance 'default'
+    Set-OutletAuto $SingBox
 }
-if (-not (Test-Path -LiteralPath $EnvFile)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
+if (-not (Test-Path -LiteralPath $DefaultEnv)) { Fail "找不到 .env 配置文件，也没有 .env.example 模板，请确认项目文件完整" }
+
+if ($Action -eq 'new-instance') {
+    $created = New-GoldCageInstance $Instance
+    Start-Box (-not $Auto)
+    if (-not $Auto) {
+        Write-Host "以后双击 start.bat 时会出现实例列表，可以选择启动哪一套。" -ForegroundColor Cyan
+        Read-Host "按回车关闭" | Out-Null
+    }
+    exit 0
+}
+
+if ($Action -eq 'stop') {
+    $pick = Select-Instance $Instance $true
+    $targets = if ($pick -eq 'all') { Get-InstanceList } else { @($pick) }
+    foreach ($t in $targets) {
+        Use-Instance $t
+        Invoke-Compose stop
+        Write-Host "实例 $t 已停止（登录状态和设置会保留）。" -ForegroundColor Green
+    }
+    exit 0
+}
+
+if ($Action -eq 'check') {
+    $pick = Select-Instance $Instance $false
+    Use-Instance $pick
+    Write-Host "############ 实例 $pick 容器内看到的信息 ############" -ForegroundColor Cyan
+    Invoke-Compose exec -u root desktop /usr/local/bin/box-check
+    exit $LASTEXITCODE
+}
+
+$pickedInst = Select-Instance $Instance ($Action -eq 'start')
+if ($pickedInst -eq 'all' -and $Action -eq 'start') {
+    foreach ($nm in (Get-InstanceList)) {
+        Use-Instance $nm
+        Start-Box (-not $Auto)
+    }
+    exit 0
+}
+Use-Instance $pickedInst
 
 if ($Action -in @('claude', 'shell')) {
     Ensure-Docker
@@ -1161,25 +1756,27 @@ if ($Action -eq 'hostrun') {
     exit 0
 }
 
-# 容器常驻后台：已经在运行也先校验出口 IP 是否变动或落入不支持地区，通过后再打开窗口
+# 容器常驻后台：已经在运行也先同步 .env 出口配置并校验出口 IP 是否变动或落入不支持地区，通过后再打开窗口
 if ($Action -eq 'start') {
+    Sync-OutletFromEnv
     $port = Get-EnvValue 'DESKTOP_PORT'; if (-not $port) { $port = '3000' }
     $url = "http://127.0.0.1:$port"
     $up = $false
     try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 $url | Out-Null; $up = $true } catch { }
     if ($up) {
         Test-AndLockRegionIp
-        Write-Host "GoldCage 已在运行：$url" -ForegroundColor Green
+        Write-Host "实例 $($script:CurrentInstance) 已在运行：$url" -ForegroundColor Green
         Ensure-Hostrun $false
         if (-not $Auto) {
             Open-Desktop $url
-            Update-DesktopShortcut $url
+            if ($script:CurrentInstance -eq 'default') { Update-DesktopShortcut $url }
         }
         exit 0
     }
 }
 if ($Action -eq 'rebuild') {
     Ensure-Docker
+    Sync-OutletFromEnv
     Ensure-Identity
     if ((Get-EnvValue 'BOX_SCALE') -eq '1' -and (Get-RecommendedBoxScale) -eq '2') {
         Write-Host "  💡 检测到当前 Windows 屏幕开启了高分屏/分数缩放（125%+），若觉得桌面字体发糊，可将 .env 中 BOX_SCALE=1 改为 BOX_SCALE=2 后重启容器。" -ForegroundColor Cyan
@@ -1187,17 +1784,56 @@ if ($Action -eq 'rebuild') {
     Test-AndLockRegionIp
     Write-Host "正在更新镜像：下载最新的基础镜像并重新构建，通常需要几分钟，请不要关闭这个窗口。" -ForegroundColor Yellow
     Invoke-Compose pull --ignore-buildable
-    Invoke-Compose build --pull
-    if ($LASTEXITCODE -ne 0) { Fail "镜像构建失败，原来的容器没有动。请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
+    $brc = Invoke-ComposeBuildWithOutlet @('--pull')
+    if ($brc -ne 0) { Fail "镜像构建失败，原来的容器没有动。请根据上面的报错排查，或附上这段输出到项目 Issue 反馈" }
     Write-Host "镜像已更新，正在用新镜像重启（登录状态在数据卷里，不会丢）..." -ForegroundColor Green
 }
 if ($Action -eq 'config') {
-    Setup-Dirs $true
+    Ensure-Docker
+    $sb = Get-InstanceSingBoxPath
+    $curMode = Get-EnvValue 'PROXY_MODE'; if (-not $curMode) { $curMode = 'port' }
+    $curPort = Get-EnvValue 'PROXY_PORT'
     Write-Host ""
-    Write-Host "提示：如果改动了「用户数据目录（DATA_DIR）」，之前的登录状态不会自动搬过去；仅修改共享目录不影响登录状态。"
-    $yn = Read-Host "现在重启 GoldCage 让新配置生效？(Y/n)"
-    if ($yn -match '^[nN]') { exit 0 }
-    Invoke-Compose down *> $null
+    Write-Host "======== 修改实例 $($script:CurrentInstance) 的配置 ========" -ForegroundColor Cyan
+    Write-Host "  当前网络出口模式：$curMode $(if ($curMode -eq 'node') { '（独立节点/订阅直连）' } elseif ($curPort) { ""（端口 $curPort）"" })"
+    Write-Host ""
+    Write-Host "  [1] 修改网络出口（更换 VPN 节点/订阅链接，或切回本机代理端口模式）"
+    Write-Host "  [2] 修改数据目录与宿主机互通（共享目录 / hostrun）"
+    Write-Host "  [3] 两项都修改"
+    $choice = (Read-Host "  请选择 (1/2/3，直接回车默认 1)").Trim()
+    if (-not $choice) { $choice = '1' }
+
+    if ($choice -eq '1') {
+        Set-OutletInteractive $sb ''
+        if (Invoke-Compose ps -q net 2>$null) {
+            Write-Host ""
+            Write-Host "正在热切换实例 $($script:CurrentInstance) 的透明网关并做断流防漏校验..." -ForegroundColor Cyan
+            Invoke-Compose up -d --force-recreate net
+            if ($LASTEXITCODE -ne 0) { Fail "网关重启失败" }
+            Test-NetKillSwitch
+            Test-AndLockRegionIp
+            Write-Host "✓ 网络出口已切换生效（桌面容器内已打开的页面无需重启即可走新出口）。" -ForegroundColor Green
+            Read-Host "按回车关闭" | Out-Null
+            exit 0
+        }
+        $yn = Read-Host "现在启动实例 $($script:CurrentInstance) 吗？(Y/n)"
+        if ($yn -match '^[nN]') { exit 0 }
+    } elseif ($choice -eq '2') {
+        Setup-Dirs $true
+        Write-Host ""
+        Write-Host "提示：如果改动了「用户数据目录（DATA_DIR）」，之前的登录状态不会自动搬过去；仅修改共享目录不影响登录状态。"
+        $yn = Read-Host "现在重启实例 $($script:CurrentInstance) 让目录配置生效？(Y/n)"
+        if ($yn -match '^[nN]') { exit 0 }
+        Invoke-Compose down *> $null
+    } elseif ($choice -eq '3') {
+        Set-OutletInteractive $sb ''
+        Setup-Dirs $true
+        $yn = Read-Host "现在重启实例 $($script:CurrentInstance) 让全部新配置生效？(Y/n)"
+        if ($yn -match '^[nN]') { exit 0 }
+        Invoke-Compose down *> $null
+    } else {
+        Fail "无效选项：$choice"
+    }
 }
 Start-Box (-not $Auto)
 if ($Auto) {

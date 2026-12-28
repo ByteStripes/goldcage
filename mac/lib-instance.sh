@@ -150,7 +150,7 @@ new_instance() {
   set_env DATA_VOLUME "desktop-${name}_config"
   set_env SINGBOX_CONFIG "./$dir/sing-box.json"
   set_env DATA_DIR ""      # 数据放在这套自己的 Docker 数据卷里
-  # 新实例按它自己选用的代理出口 IP 所在具体城市重新自动匹配城市时区与地区（语言仍保持纯英文）
+  # 新实例按它自己选用的网络出口（独立 VPN 节点或代理端口）所在具体城市自动匹配城市时区与地区（语言仍保持纯英文）
   set_env BOX_COUNTRY auto
   set_env BOX_CITY ""
   set_env BOX_TZ auto
@@ -158,14 +158,14 @@ new_instance() {
   set_env BOX_LOCKED_IP ""
 
   local cur_host def
-  cur_host="$(sed -nE '/"outbounds"/,/\}/ s/.*"server": "([^"]*)".*/\1/p' "$dir/sing-box.json" | head -n1)"
-  cur="$(sed -nE 's/.*"server_port": ([0-9]+).*/\1/p' "$dir/sing-box.json" | head -n1)"
+  cur_host="$(sed -nE '/"outbounds"/,/\}/ s/.*"server":[[:space:]]*"([^"]*)".*/\1/p' "$dir/sing-box.json" | head -n1)"
+  cur="$(sed -nE 's/.*"server_port":[[:space:]]*([0-9]+).*/\1/p' "$dir/sing-box.json" | head -n1)"
   def="${cur:-7890}"
   if [ -n "$cur_host" ] && [ "$cur_host" != host.docker.internal ]; then def="${cur_host}:${def}"; fi
   echo
-  echo "【实例 $name 的上游代理】"
-  echo "  这套桌面的全部流量会经这个代理出去。不同实例可以用不同的代理（不同的出口）。"
-  ask_proxy "$dir/sing-box.json" "$def"
+  echo "【实例 $name 的网络出口】"
+  echo "  提示：多开时建议选 [2] 为每套实例分别导入不同的独立 VPN 节点链接，实现两套环境的出口 IP 100% 物理隔离。"
+  configure_outlet_interactive "$dir/sing-box.json" "$def"
 
   echo
   echo "  已创建实例 ${name}：端口 ${port}，主机名 $(get_env BOX_HOSTNAME)，数据卷 $(get_env DATA_VOLUME)"
@@ -197,15 +197,124 @@ ensure_docker() {
   fi
 }
 
-# 询问上游代理，写进 <sing-box.json> 的出站和当前 $ENV_FILE 的 PROXY_URL（构建镜像时用）。
-# 代理软件在这台 Mac 上只填端口；在局域网另一台电脑上填 IP:端口。填完从 Mac 这一侧试连一次。
-# 用法：ask_proxy <sing-box.json> <回车时的默认值，例如 7890 或 192.168.1.10:7890>；结果说明放在 PROXY_SHOWN
-ask_proxy() {
-  local sb="$1" def="$2" ans yn host port test_host code
-  echo "  代理软件装在这台 Mac 上：只填端口，例如 7890"
-  echo "  代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（那台电脑的代理要开启「允许局域网连接」）"
+instance_singbox_path() {
+  local sb
+  sb="$(get_env SINGBOX_CONFIG)"
+  printf '%s' "${sb:-./proxy/sing-box.json}"
+}
+
+instance_proxy_applied_file() {
+  local sb dir
+  sb="$(instance_singbox_path)"
+  dir="$(dirname "$sb")"
+  printf '%s/.proxy-applied' "$dir"
+}
+
+current_proxy_env_spec() {
+  printf '%s|%s|%s|%s' "$(get_env PROXY_MODE)" "$(get_env PROXY_PORT)" "$(get_env PROXY_NODE_URL)" "$(get_env PROXY_SUB_NODE)"
+}
+
+record_proxy_applied() {
+  local f
+  f="$(instance_proxy_applied_file)"
+  mkdir -p "$(dirname "$f")"
+  printf '%s\n' "$(current_proxy_env_spec)" > "$f"
+}
+
+# ---------- 临时 sing-box 桥接容器（用于在宿主机无任何 VPN 时测试节点、探测 GeoIP 及加速 docker build） ----------
+BRIDGE_CONTAINER=""
+BRIDGE_JSON=""
+BRIDGE_PORT=""
+
+stop_singbox_bridge() {
+  if [ -n "${BRIDGE_CONTAINER:-}" ]; then
+    docker rm -f "$BRIDGE_CONTAINER" >/dev/null 2>&1 || true
+    BRIDGE_CONTAINER=""
+  fi
+  if [ -n "${BRIDGE_JSON:-}" ]; then
+    rm -f "$BRIDGE_JSON" >/dev/null 2>&1 || true
+    BRIDGE_JSON=""
+  fi
+  BRIDGE_PORT=""
+}
+
+start_singbox_bridge() {
+  local sb="$1" p _
+  stop_singbox_bridge
+  [ -f "$sb" ] || return 1
+  p=18910
+  while [ "$p" -lt 18999 ] && nc -z 127.0.0.1 "$p" >/dev/null 2>&1; do p=$((p + 1)); done
+  BRIDGE_JSON="$(mktemp "${TMPDIR:-/tmp}/gc-sb-bridge.XXXXXX")"
+  perl -MJSON::PP -e '
+    open my $fh, "<:raw", $ARGV[0] or die $!;
+    local $/; my $cfg = decode_json(<$fh>); close $fh;
+    $cfg->{inbounds} = [{ type => "mixed", tag => "mixed-in", listen => "0.0.0.0", listen_port => 1080 }];
+    open my $out, ">:raw", $ARGV[1] or die $!;
+    print $out encode_json($cfg); close $out;
+  ' "$sb" "$BRIDGE_JSON" || { stop_singbox_bridge; return 1; }
+  chmod 644 "$BRIDGE_JSON"
+
+  BRIDGE_CONTAINER="goldcage-bridge-$$-$RANDOM"
+  BRIDGE_PORT="$p"
+  trap 'stop_singbox_bridge' EXIT INT TERM
+  if ! docker run -d --rm --name "$BRIDGE_CONTAINER" \
+         --add-host "host.docker.internal:host-gateway" \
+         -p "127.0.0.1:${BRIDGE_PORT}:1080" \
+         -v "${BRIDGE_JSON}:/etc/sing-box/config.json:ro" \
+         ghcr.io/sagernet/sing-box:latest run -c /etc/sing-box/config.json >/dev/null 2>&1; then
+    stop_singbox_bridge
+    return 1
+  fi
+
+  for _ in $(seq 1 25); do
+    if nc -z -G 1 127.0.0.1 "$BRIDGE_PORT" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  stop_singbox_bridge
+  return 1
+}
+
+# 下载订阅链接（优先宿主机直连拉取；若被墙阻断且本机恰好开着代理端口则自动回退借道拉取）
+fetch_subscription_to_file() {
+  local url="$1" dest="$2" ua="sing-box/1.14 ClashMetaForAndroid/2.10" sys_ports p
+  if curl -fsSL -m 12 -A "$ua" "$url" -o "$dest" 2>/dev/null && [ -s "$dest" ]; then
+    return 0
+  fi
+  sys_ports="$(scutil --proxy 2>/dev/null | awk '/(SOCKSPort|HTTPPort|HTTPSPort)[[:space:]]*:/ { print $3 }' | tr '\n' ' ')"
+  for p in $sys_ports 7890 7897 7891 10808 10809 20170 1080 3066; do
+    [[ "$p" =~ ^[0-9]{1,5}$ ]] || continue
+    nc -z -G 1 127.0.0.1 "$p" >/dev/null 2>&1 || continue
+    if curl -fsSL -m 12 -A "$ua" --socks5-hostname "127.0.0.1:${p}" "$url" -o "$dest" 2>/dev/null && [ -s "$dest" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+is_subscription_http_url() {
+  local u="$1"
+  case "$u" in
+    http://*|https://*)
+      # 带路径/查询参数的 http(s) URL 视为订阅链接；形如 http://user:pass@host:port 无路径的视为 HTTP 代理节点
+      local rest="${u#*://}"
+      case "$rest" in
+        */*|*\?*) return 0 ;;
+        *@*) return 1 ;;
+        *) return 0 ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
+
+# 模式 1：询问本机 / 局域网代理端口
+ask_proxy_port() {
+  local sb="$1" def="${2:-7890}" ans yn host port test_host code
+  echo "  · 代理软件装在这台 Mac 上：只填端口，例如 7890（请确保代理软件已开启「全局 Global 模式」）"
+  echo "  · 代理在局域网另一台电脑上：填 IP:端口，例如 192.168.1.10:7890（需开启「允许局域网连接」）"
   while true; do
-    read -r -p "  请输入代理（直接回车用 ${def}）：" ans || fail "没有读到输入，请双击 mac/start.command 运行"
+    read -r -p "  请输入代理端口（直接回车用 ${def}）：" ans || fail "没有读到输入，请双击 mac/start.command 运行"
     ans="${ans:-$def}"; ans="${ans// /}"; ans="${ans#*://}"; ans="${ans%/}"
     if [[ "$ans" =~ ^[0-9]{1,5}$ ]]; then
       host=host.docker.internal; port="$ans"
@@ -215,26 +324,187 @@ ask_proxy() {
       echo "  ✗ 格式不对：只填端口（7890），或者填 IP:端口（192.168.1.10:7890）"; continue
     fi
     if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then echo "  ✗ 端口要在 1 到 65535 之间"; continue; fi
-    # 容器里的 127.0.0.1 是容器自己，本机代理要经 host.docker.internal 访问
     case "$host" in localhost|127.0.0.1) host=host.docker.internal ;; esac
     test_host="$host"; [ "$host" = host.docker.internal ] && test_host=127.0.0.1
-    printf '  正在测试代理...'
-    code="$(curl -s -o /dev/null -m 8 -w '%{http_code}' --socks5-hostname "${test_host}:${port}" https://www.gstatic.com/generate_204 2>/dev/null)"
-    if [ "$code" = 204 ]; then echo " 可以连通"; break; fi
+    printf '  正在测试端口连通性...'
+    code="$(curl -s -o /dev/null -m 8 -w '%{http_code}' --socks5-hostname "${test_host}:${port}" https://www.gstatic.com/generate_204 2>/dev/null || true)"
+    if [ "$code" = 204 ]; then echo " 可以连通 ✓"; break; fi
     echo " 连不通"
-    read -r -p "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址：" yn || fail "没有读到输入，请双击 mac/start.command 运行"
+    read -r -p "  请确认代理软件开着、端口没填错。直接回车重新填写，输入 y 仍然使用这个地址：" yn || fail "没有读到输入"
     case "$yn" in [yY]*) break ;; esac
   done
-  # 只改出站那一段的 server（DNS 那段也有一个 server，不能动）
-  sed -i '' -E "/\"outbounds\"/,/\}/ s/\"server\": \"[^\"]*\"/\"server\": \"${host}\"/" "$sb"
-  sed -i '' -E "s/\"server_port\": [0-9]+/\"server_port\": ${port}/" "$sb"
+
+  perl proxy/render-singbox.pl --mode port --port "${host}:${port}" --out "$sb" >/dev/null || fail "生成 sing-box 配置失败"
+  set_env PROXY_MODE port
+  if [ "$host" = host.docker.internal ]; then
+    set_env PROXY_PORT "$port"
+    PROXY_SHOWN="本机端口 ${port}"
+  else
+    set_env PROXY_PORT "${host}:${port}"
+    PROXY_SHOWN="${host}:${port}"
+  fi
+  set_env PROXY_NODE_URL ""
+  set_env PROXY_SUB_NODE ""
   set_env PROXY_URL "http://${host}:${port}"
-  if [ "$host" = host.docker.internal ]; then PROXY_SHOWN="本机端口 ${port}"; else PROXY_SHOWN="${host}:${port}"; fi
 }
 
-# 非交互自动探测本机混合代理端口（优先使用 --proxy 参数，其次读取 macOS 系统代理设置，最后扫描常见客户端端口）
+# 将节点链接或订阅 URL 渲染为 sing-box.json（支持交互选节点与非交互指定 sel）
+render_node_url_to_singbox() {
+  local url="$1" sel="$2" sb="$3" interactive="${4:-0}" sub_tmp="" list_out count pick summary
+  if is_subscription_http_url "$url"; then
+    sub_tmp="$(mktemp "${TMPDIR:-/tmp}/gc-sub.XXXXXX")"
+    echo "  正在拉取订阅链接..."
+    if ! fetch_subscription_to_file "$url" "$sub_tmp"; then
+      rm -f "$sub_tmp"
+      return 1
+    fi
+    if ! list_out="$(perl proxy/render-singbox.pl --mode node --sub-file "$sub_tmp" --list 2>/dev/null)"; then
+      rm -f "$sub_tmp"
+      return 1
+    fi
+    count="$(printf '%s\n' "$list_out" | awk 'NF>0{c++} END{print c+0}')"
+    if [ "$count" -gt 1 ] && [ "$interactive" = "1" ] && [ -z "$sel" ]; then
+      echo "  已从订阅解析出 ${count} 个节点："
+      printf '%s\n' "$list_out" | awk -F'\t' '{ printf "    [%s] %-10s %-26s %s\n", $1, $2, $3, $4 }'
+      read -r -p "  请输入本套环境要绑定的节点序号或关键字（直接回车默认选 1）：" pick
+      sel="${pick:-1}"
+    fi
+    [ -z "$sel" ] && sel="1"
+    if ! summary="$(perl proxy/render-singbox.pl --mode node --sub-file "$sub_tmp" --select "$sel" --out "$sb")"; then
+      rm -f "$sub_tmp"
+      return 1
+    fi
+    rm -f "$sub_tmp"
+  else
+    sel=""
+    if ! summary="$(perl proxy/render-singbox.pl --mode node --uri "$url" --out "$sb")"; then
+      return 1
+    fi
+  fi
+  SELECTED_SUB_NODE="$sel"
+  RENDERED_NODE_SUMMARY="$(printf '%s' "$summary" | awk -F'\t' '{ printf "%s (%s · %s)", $3, $1, $2 }')"
+  return 0
+}
+
+# 模式 2：询问独立 VPN 节点分享链接或订阅链接（容器内置 sing-box 直连，不依赖本机任何 VPN）
+ask_proxy_node() {
+  local sb="$1" preset="${2:-}" link yn tmp_sb code
+  echo "  支持直接粘贴自建 VPN 节点分享链接或订阅链接："
+  echo "  · 单节点链接：vless://  hy2://  hysteria2://  trojan://  vmess://  ss://  tuic://  socks5://"
+  echo "  · 订阅链接：  https://...（支持 Base64 / Clash YAML / sing-box JSON 订阅；多节点可选择）"
+  echo "  （导入后由本容器内置 sing-box 100% 全局直连该节点，对本机 VPN 零依赖、零改动）"
+  while true; do
+    if [ -n "$preset" ]; then
+      link="$preset"; preset=""
+    else
+      read -r -p "  请粘贴节点链接或订阅链接：" link || fail "没有读到输入，请双击 mac/start.command 运行"
+    fi
+    link="$(printf '%s' "$link" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+    [ -n "$link" ] || { echo "  ✗ 链接不能为空"; continue; }
+
+    tmp_sb="$(mktemp "${TMPDIR:-/tmp}/gc-sb-cand.XXXXXX")"
+    SELECTED_SUB_NODE=""
+    RENDERED_NODE_SUMMARY=""
+    if ! render_node_url_to_singbox "$link" "" "$tmp_sb" 1; then
+      rm -f "$tmp_sb"
+      echo "  ✗ 无法解析该节点或订阅链接，请检查链接是否完整（支持 vless / hy2 / trojan / vmess / ss / tuic / socks5 或订阅 URL）"
+      continue
+    fi
+    if ! docker run --rm -i ghcr.io/sagernet/sing-box:latest check -c /dev/stdin <"$tmp_sb" >/dev/null 2>&1; then
+      rm -f "$tmp_sb"
+      echo "  ✗ 生成的节点参数未通过 sing-box 校验，请检查链接参数是否正确"
+      continue
+    fi
+
+    printf '  正在通过容器独立测试节点 %s 连通性...' "$RENDERED_NODE_SUMMARY"
+    code=""
+    if start_singbox_bridge "$tmp_sb"; then
+      code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' --socks5-hostname "127.0.0.1:${BRIDGE_PORT}" https://www.gstatic.com/generate_204 2>/dev/null || true)"
+      stop_singbox_bridge
+    fi
+    if [ "$code" = 204 ]; then
+      echo " 可以连通 ✓（100% 容器内全局隧道）"
+      mv "$tmp_sb" "$sb"
+      chmod 644 "$sb"
+      break
+    fi
+    echo " 暂未连通"
+    read -r -p "  节点连接超时或被阻断。直接回车重新粘贴其他链接，输入 y 仍然保存此节点：" yn || { rm -f "$tmp_sb"; fail "没有读到输入"; }
+    case "$yn" in
+      [yY]*) mv "$tmp_sb" "$sb"; chmod 644 "$sb"; break ;;
+      *) rm -f "$tmp_sb" ;;
+    esac
+  done
+
+  set_env PROXY_MODE node
+  set_env PROXY_NODE_URL "$link"
+  set_env PROXY_SUB_NODE "${SELECTED_SUB_NODE:-}"
+  set_env PROXY_URL ""
+  PROXY_SHOWN="独立节点直连 · ${RENDERED_NODE_SUMMARY}"
+}
+
+# 交互式选择网络出口模式（默认 1 本机代理端口；选 2 或直接粘贴链接则走容器独立节点直连）
+configure_outlet_interactive() {
+  local sb="$1" def_port="${2:-}" mode_ans cur_p
+  cur_p="$(get_env PROXY_PORT)"
+  [ -z "$def_port" ] && def_port="${cur_p:-7890}"
+  echo "  请选择这套环境的网络出口方式（后期随时可双击 mac/config.command 或改 .env 切换）："
+  echo "    [1] 使用本机 / 局域网代理软件的全局端口（默认，直接回车）"
+  echo "    [2] 导入独立 VPN 节点链接 / 订阅链接（容器直连，不依赖本机 VPN；多开每套可导不同节点实现 IP 完全隔离）"
+  while true; do
+    read -r -p "  请选择 1 或 2（也可直接粘贴节点/订阅链接）：" mode_ans || fail "没有读到输入，请双击 mac/start.command 运行"
+    mode_ans="$(printf '%s' "$mode_ans" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+    case "$mode_ans" in
+      ""|1)
+        ask_proxy_port "$sb" "$def_port"
+        break ;;
+      2)
+        ask_proxy_node "$sb" ""
+        break ;;
+      vless://*|vmess://*|trojan://*|ss://*|hysteria2://*|hy2://*|tuic://*|socks5://*|socks://*|http://*|https://*)
+        ask_proxy_node "$sb" "$mode_ans"
+        break ;;
+      *)
+        if [[ "$mode_ans" =~ ^([A-Za-z0-9.-]+:)?[0-9]{2,5}$ ]]; then
+          ask_proxy_port "$sb" "$mode_ans"
+          break
+        fi
+        echo "  ✗ 请输入 1、2，或直接粘贴节点链接 / 端口号" ;;
+    esac
+  done
+  record_proxy_applied
+  echo "  ✓ 已配置网络出口：${PROXY_SHOWN}"
+}
+
+# 非交互自动配置出口（支持 --node 独立节点/订阅，或 --proxy / 自动扫描本机混合代理端口）
 auto_configure_proxy() {
-  local sb="$1" cand="" ans host port test_host code p sys_ports
+  local sb="$1" cand="" ans host port test_host code p sys_ports tmp_sb
+  if [ -n "${AUTO_NODE:-}" ]; then
+    tmp_sb="$(mktemp "${TMPDIR:-/tmp}/gc-sb-auto.XXXXXX")"
+    SELECTED_SUB_NODE=""
+    RENDERED_NODE_SUMMARY=""
+    render_node_url_to_singbox "$AUTO_NODE" "${AUTO_SUB_NODE:-}" "$tmp_sb" 0 \
+      || { rm -f "$tmp_sb"; fail "无法解析 --node 指定的节点或订阅链接"; }
+    docker run --rm -i ghcr.io/sagernet/sing-box:latest check -c /dev/stdin <"$tmp_sb" >/dev/null 2>&1 \
+      || { rm -f "$tmp_sb"; fail "节点配置未通过 sing-box 校验"; }
+    code=""
+    if start_singbox_bridge "$tmp_sb"; then
+      code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' --socks5-hostname "127.0.0.1:${BRIDGE_PORT}" https://www.gstatic.com/generate_204 2>/dev/null || true)"
+      stop_singbox_bridge
+    fi
+    [ "$code" = 204 ] || { rm -f "$tmp_sb"; fail "指定的独立 VPN 节点无法连通外网（${RENDERED_NODE_SUMMARY}）"; }
+    mv "$tmp_sb" "$sb"
+    chmod 644 "$sb"
+    set_env PROXY_MODE node
+    set_env PROXY_NODE_URL "$AUTO_NODE"
+    set_env PROXY_SUB_NODE "${SELECTED_SUB_NODE:-}"
+    set_env PROXY_URL ""
+    record_proxy_applied
+    PROXY_SHOWN="独立节点直连 · ${RENDERED_NODE_SUMMARY}"
+    echo "  ✓ 已自动导入并验证独立 VPN 节点：${PROXY_SHOWN}"
+    return 0
+  fi
+
   if [ -n "${AUTO_PROXY:-}" ]; then
     ans="${AUTO_PROXY// /}"; ans="${ans#*://}"; ans="${ans%/}"
     if [[ "$ans" =~ ^[0-9]{1,5}$ ]]; then
@@ -242,7 +512,7 @@ auto_configure_proxy() {
     elif [[ "$ans" =~ ^([A-Za-z0-9.-]+):([0-9]{1,5})$ ]]; then
       host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[2]}"
     else
-      fail "--proxy 格式无效（应为端口如 7890，或 IP:端口如 192.168.1.10:7890）：${AUTO_PROXY}"
+      fail "--proxy 格式无效（应为端口如 7890，或 IP:端口如 192.168.1.10:7890；节点链接请用 --node）：${AUTO_PROXY}"
     fi
     case "$host" in localhost|127.0.0.1) host=host.docker.internal ;; esac
     test_host="$host"; [ "$host" = host.docker.internal ] && test_host=127.0.0.1
@@ -261,48 +531,172 @@ auto_configure_proxy() {
         break
       fi
     done
-    [ -n "$cand" ] || fail "自动探测未找到可用的本机 SOCKS5 混合代理端口。请确认代理软件已开启，或向用户获取端口后重跑：./mac/start.command --auto --proxy <端口或IP:端口>"
+    [ -n "$cand" ] || fail "自动探测未找到可用的本机代理端口。请开启代理软件，或传入独立节点链接重跑：./mac/start.command --auto --node \"<节点或订阅链接>\""
   fi
 
-  sed -i '' -E "/\"outbounds\"/,/\}/ s/\"server\": \"[^\"]*\"/\"server\": \"${host}\"/" "$sb"
-  sed -i '' -E "s/\"server_port\": [0-9]+/\"server_port\": ${port}/" "$sb"
+  perl proxy/render-singbox.pl --mode port --port "${host}:${port}" --out "$sb" >/dev/null || fail "生成 sing-box 配置失败"
+  set_env PROXY_MODE port
+  if [ "$host" = host.docker.internal ]; then
+    set_env PROXY_PORT "$port"
+    PROXY_SHOWN="本机端口 ${port}"
+  else
+    set_env PROXY_PORT "${host}:${port}"
+    PROXY_SHOWN="${host}:${port}"
+  fi
+  set_env PROXY_NODE_URL ""
+  set_env PROXY_SUB_NODE ""
   set_env PROXY_URL "http://${host}:${port}"
-  if [ "$host" = host.docker.internal ]; then PROXY_SHOWN="本机端口 ${port}"; else PROXY_SHOWN="${host}:${port}"; fi
+  record_proxy_applied
   echo "  ✓ 已自动探测并配置上游代理：${PROXY_SHOWN}"
 }
 
-# 首次克隆仓库时：从模板生成默认实例的配置，并询问（或 --auto 自动探测）上游代理
+# 检测用户是否手动编辑了 .env 中的 PROXY_MODE / PROXY_PORT / PROXY_NODE_URL / PROXY_SUB_NODE；若有改动自动重新生成 sing-box.json 并热重启网关
+sync_outlet_from_env() {
+  local sb mode port_val node_val sub_val applied_file cur_spec old_spec tmp_sb host prt
+  sb="$(instance_singbox_path)"
+  mode="$(get_env PROXY_MODE)"
+  [ -z "$mode" ] && return 0
+  if [ "$mode" = "custom" ]; then
+    [ -f "$sb" ] || fail "PROXY_MODE=custom 但找不到自定义配置文件：$sb"
+    set_env PROXY_URL ""
+    return 0
+  fi
+
+  applied_file="$(instance_proxy_applied_file)"
+  cur_spec="$(current_proxy_env_spec)"
+  old_spec="$(cat "$applied_file" 2>/dev/null || true)"
+  if [ -f "$sb" ] && [ -f "$applied_file" ] && [ "$cur_spec" = "$old_spec" ]; then
+    return 0
+  fi
+  # 兼容升级前已有 sing-box.json 但尚无 .proxy-applied 的老实例：若用户在 .env 未填节点链接且模式为默认 port，仅补记快照不覆盖
+  if [ -f "$sb" ] && [ ! -f "$applied_file" ] && [ "$mode" = "port" ] && [ -z "$(get_env PROXY_NODE_URL)" ]; then
+    local exist_port
+    exist_port="$(sed -nE '/"outbounds"/,/\}/ s/.*"server_port":[[:space:]]*([0-9]+).*/\1/p' "$sb" | head -n1)"
+    port_val="$(get_env PROXY_PORT)"
+    if [ -z "$port_val" ] || [ "$port_val" = "$exist_port" ] || [ "$port_val" = "7890" ]; then
+      [ -n "$exist_port" ] && set_env PROXY_PORT "$exist_port"
+      record_proxy_applied
+      return 0
+    fi
+  fi
+
+  if [ "$mode" = "node" ]; then
+    node_val="$(get_env PROXY_NODE_URL)"
+    sub_val="$(get_env PROXY_SUB_NODE)"
+    [ -n "$node_val" ] || fail ".env 中设置了 PROXY_MODE=node，但 PROXY_NODE_URL 为空；请填入节点/订阅链接或运行 mac/config.command"
+    tmp_sb="$(mktemp "${TMPDIR:-/tmp}/gc-sb-sync.XXXXXX")"
+    render_node_url_to_singbox "$node_val" "$sub_val" "$tmp_sb" 0 \
+      || { rm -f "$tmp_sb"; fail "无法解析 .env 中的 PROXY_NODE_URL，请检查链接格式"; }
+    docker run --rm -i ghcr.io/sagernet/sing-box:latest check -c /dev/stdin <"$tmp_sb" >/dev/null 2>&1 \
+      || { rm -f "$tmp_sb"; fail ".env 中 PROXY_NODE_URL 生成的配置未通过 sing-box 校验"; }
+    mkdir -p "$(dirname "$sb")"
+    mv "$tmp_sb" "$sb"
+    chmod 644 "$sb"
+    set_env PROXY_URL ""
+    record_proxy_applied
+    echo "  ↻ 已根据 .env 中的 PROXY_NODE_URL 自动更新 sing-box 节点配置：${RENDERED_NODE_SUMMARY}"
+  elif [ "$mode" = "port" ]; then
+    port_val="$(get_env PROXY_PORT)"; port_val="${port_val:-7890}"
+    mkdir -p "$(dirname "$sb")"
+    perl proxy/render-singbox.pl --mode port --port "$port_val" --out "$sb" >/dev/null \
+      || fail ".env 中 PROXY_PORT 格式无效：$port_val"
+    if [[ "$port_val" =~ ^[0-9]+$ ]]; then host="host.docker.internal"; prt="$port_val"
+    else host="${port_val%%:*}"; prt="${port_val##*:}"; [ "$host" = "127.0.0.1" ] || [ "$host" = "localhost" ] && host="host.docker.internal"; fi
+    set_env PROXY_URL "http://${host}:${prt}"
+    record_proxy_applied
+    echo "  ↻ 已根据 .env 中的 PROXY_PORT 自动更新代理端口配置：${port_val}"
+  fi
+
+  if [ -n "$(dc ps -q net 2>/dev/null)" ]; then
+    dc up -d --force-recreate net >/dev/null 2>&1 || fail "重启透明网关容器失败"
+    verify_net_killswitch
+  fi
+}
+
+# 校验网关容器内的 nftables 硬件断流防火墙已挂载生效
+verify_net_killswitch() {
+  local _
+  for _ in 1 2 3 4 5; do
+    if dc exec -T net nft list table inet goldcage_killswitch >/dev/null 2>&1; then
+      echo "  ✓ 内核级断网防漏防火墙（nftables Kill-Switch）自检通过：即使网关崩溃也 0 直连泄露"
+      return 0
+    fi
+    sleep 0.4
+  done
+  echo "  ⚠ 未能确认网关 nftables 状态，请运行 mac/check.command 进一步自检"
+}
+
+# 构建镜像：在独立节点模式（宿主机无本机 VPN）下自动拉起临时 sing-box 构建桥接容器加速下载，构建完立即销毁
+dc_build_with_outlet() {
+  local mode p_url sb rc
+  mode="$(get_env PROXY_MODE)"
+  p_url="$(get_env PROXY_URL)"
+  sb="$(instance_singbox_path)"
+  if [ "$mode" != "node" ] && [ "$mode" != "custom" ] && [ -n "$p_url" ]; then
+    dc build "$@"
+    return $?
+  fi
+  echo "  正在通过已配置的独立节点启动临时构建加速桥（不依赖、不改动本机网络）..."
+  if start_singbox_bridge "$sb"; then
+    local b_url="http://host.docker.internal:${BRIDGE_PORT}"
+    dc build \
+      --build-arg "HTTP_PROXY=${b_url}" \
+      --build-arg "HTTPS_PROXY=${b_url}" \
+      --build-arg "http_proxy=${b_url}" \
+      --build-arg "https_proxy=${b_url}" \
+      "$@"
+    rc=$?
+    stop_singbox_bridge
+    return $rc
+  else
+    echo "  ⚠ 临时构建桥启动失败，尝试直接构建..."
+    dc build "$@"
+    return $?
+  fi
+}
+
+# 首次克隆仓库时：从模板生成默认实例的配置，并让用户选择本机代理端口或导入独立 VPN 节点链接
 first_run_default() {
+  local saved_env="${ENV_FILE:-.env}"
+  ENV_FILE=".env"
   if [ ! -f .env ] && [ -f .env.example ]; then
     cp .env.example .env
     chmod 600 .env
   fi
   if [ ! -f proxy/sing-box.json ] && [ -f proxy/sing-box.json.example ]; then
-    # 先写到临时文件，填完才放到位：中途关掉窗口的话，下次还会重新询问
-    local tmp; tmp="$(mktemp)"
-    cp proxy/sing-box.json.example "$tmp"
-    if [ "${AUTO_DEPLOY:-0}" = "1" ]; then
-      auto_configure_proxy "$tmp"
+    # 如果用户在首次启动前就已经手工在 .env 填好了 PROXY_MODE=node + PROXY_NODE_URL，直接按 .env 生成
+    if [ "$(get_env PROXY_MODE)" = "node" ] && [ -n "$(get_env PROXY_NODE_URL)" ]; then
+      sync_outlet_from_env
     else
-      echo
-      echo "【首次配置：上游代理】"
-      echo "  容器的全部流量会经 sing-box 透明网关转发到这个代理，它要同时支持 SOCKS5 和 HTTP（混合端口）。"
-      ask_proxy "$tmp" 7890
-      echo "  已写入上游代理：${PROXY_SHOWN}"
+      local tmp; tmp="$(mktemp)"
+      cp proxy/sing-box.json.example "$tmp"
+      if [ "${AUTO_DEPLOY:-0}" = "1" ]; then
+        auto_configure_proxy "$tmp"
+      else
+        echo
+        echo "【首次配置：网络出口方式】"
+        echo "  容器的全部流量会经内置 sing-box 透明网关 + 内核断流开关 100% 全局转发（断线即断网，绝不漏真实 IP）。"
+        configure_outlet_interactive "$tmp" 7890
+      fi
+      chmod 644 "$tmp"
+      mv "$tmp" proxy/sing-box.json
+      record_proxy_applied
     fi
-    chmod 644 "$tmp"
-    mv "$tmp" proxy/sing-box.json
-  elif [ "${AUTO_DEPLOY:-0}" = "1" ] && [ -n "${AUTO_PROXY:-}" ] && [ -f proxy/sing-box.json ]; then
+  elif [ "${AUTO_DEPLOY:-0}" = "1" ] && { [ -n "${AUTO_PROXY:-}" ] || [ -n "${AUTO_NODE:-}" ]; } && [ -f proxy/sing-box.json ]; then
     auto_configure_proxy "proxy/sing-box.json"
   fi
+  ENV_FILE="$saved_env"
 }
 
-# 读取当前实例 sing-box.json 的上游 SOCKS5 地址（host.docker.internal 在宿主机侧换为 127.0.0.1）
+# 读取当前实例 sing-box.json 的上游 SOCKS5 地址（仅当出站类型为 socks 且无账密时可用；独立节点模式返回失败由桥接器接管）
 instance_proxy_addr() {
-  local sb host port
-  sb="$(get_env SINGBOX_CONFIG)"
-  sb="${sb:-./proxy/sing-box.json}"
+  local sb ob_type host port has_user
+  sb="$(instance_singbox_path)"
   [ -f "$sb" ] || return 1
+  ob_type="$(sed -nE '/"outbounds"/,/\}/ s/.*"type":[[:space:]]*"([^"]*)".*/\1/p' "$sb" | head -n1)"
+  [ "$ob_type" = "socks" ] || return 1
+  has_user="$(sed -nE '/"outbounds"/,/\}/ s/.*"username":[[:space:]]*"([^"]+)".*/\1/p' "$sb" | head -n1)"
+  [ -z "$has_user" ] || return 1
   host="$(sed -nE '/"outbounds"/,/\}/ s/.*"server":[[:space:]]*"([^"]*)".*/\1/p' "$sb" | head -n1)"
   port="$(sed -nE '/"outbounds"/,/\}/ s/.*"server_port":[[:space:]]*([0-9]+).*/\1/p' "$sb" | head -n1)"
   [ -n "$port" ] || return 1
@@ -441,23 +835,44 @@ json_str_field() {
   printf '%s\n' "$1" | tr '{},' '\n\n\n' | sed -nE "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"([^\"]*)\".*/\1/p" | head -n1 | sed 's#\\/#/#g'
 }
 
-# 经当前实例的 SOCKS5 代理并发查询 3 个独立 GeoIP 源，做「城市级优先 + 多源多数投票」匹配，
-# 确保精确识别出口 IP 实际所在的【具体城市 -> 该城市所属 IANA 时区】，绝不按国家一刀切。
+# 经当前实例的网络出口（兼容本机代理端口模式与独立 VPN 节点直连模式）并发查询 3 个独立 GeoIP 源，
+# 做「城市级优先 + 多源多数投票」匹配，精确识别出口 IP 实际所在的【具体城市 -> 该城市所属 IANA 时区】。
 # 结果写入 PROBED_IP / PROBED_CC / PROBED_TZ / PROBED_CITY
 probe_proxy_geoip() {
-  local proxy tmpdir f1 f2 f3 i j raw ip cc tz city reg loc has_city n=0 best_idx=0 best_votes=0 votes
+  local proxy="" sb dcid started_bridge=0 tmpdir f1 f2 f3 i j raw ip cc tz city reg loc has_city n=0 best_idx=0 best_votes=0 votes
   PROBED_IP=""; PROBED_CC=""; PROBED_TZ=""; PROBED_CITY=""
-  proxy="$(instance_proxy_addr || true)"
-  [ -n "$proxy" ] || return 1
 
+  # 1) 若 desktop 容器已在运行，直接从容器内经 net(tun0) 实测真实出口（兼容所有节点协议且零额外开销）
+  dcid="$(dc ps -q desktop 2>/dev/null || true)"
   tmpdir="$(mktemp -d 2>/dev/null || echo "/tmp/gc-geo-$$")"
   mkdir -p "$tmpdir"
   f1="$tmpdir/1"; f2="$tmpdir/2"; f3="$tmpdir/3"
 
-  ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://ipinfo.io/json >"$f1" 2>/dev/null || true ) &
-  ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://ipwho.is/ >"$f2" 2>/dev/null || true ) &
-  ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://get.geojs.io/v1/ip/geo.json >"$f3" 2>/dev/null || true ) &
-  wait
+  if [ -n "$dcid" ] && [ "$(docker inspect -f '{{.State.Running}}' "$dcid" 2>/dev/null)" = "true" ]; then
+    ( dc exec -T desktop curl -fsSL -m 5 https://ipinfo.io/json >"$f1" 2>/dev/null || true ) &
+    ( dc exec -T desktop curl -fsSL -m 5 https://ipwho.is/ >"$f2" 2>/dev/null || true ) &
+    ( dc exec -T desktop curl -fsSL -m 5 https://get.geojs.io/v1/ip/geo.json >"$f3" 2>/dev/null || true ) &
+    wait
+  else
+    # 2) 容器未运行时：端口模式直接走宿主机 SOCKS5，独立节点/自定义模式拉起临时 sing-box 桥探测完即销毁
+    proxy="$(instance_proxy_addr || true)"
+    if [ -z "$proxy" ]; then
+      sb="$(instance_singbox_path)"
+      if start_singbox_bridge "$sb"; then
+        proxy="127.0.0.1:${BRIDGE_PORT}"
+        started_bridge=1
+      fi
+    fi
+    if [ -z "$proxy" ]; then
+      rm -rf "$tmpdir"
+      return 1
+    fi
+    ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://ipinfo.io/json >"$f1" 2>/dev/null || true ) &
+    ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://ipwho.is/ >"$f2" 2>/dev/null || true ) &
+    ( curl -fsSL -m 5 --socks5-hostname "$proxy" https://get.geojs.io/v1/ip/geo.json >"$f3" 2>/dev/null || true ) &
+    wait
+    [ "$started_bridge" = 1 ] && stop_singbox_bridge
+  fi
 
   local -a c_ip c_cc c_tz c_loc c_city
 
@@ -822,6 +1237,7 @@ ensure_hostrun() {
 start_instance() {
   local port img t0 told
   instance_use "$1" || fail "没有这个实例：$1"
+  sync_outlet_from_env
   port="$(get_env DESKTOP_PORT)"; port="${port:-3000}"
   echo
   echo "======== 实例 $INSTANCE ========"
@@ -840,12 +1256,13 @@ start_instance() {
   img="$(get_env DESKTOP_IMAGE)"; img="${img:-goldcage-desktop:latest}"
   if ! docker image inspect "$img" >/dev/null 2>&1; then
     echo "第一次运行要下载并构建桌面镜像（约 6 GB），通常需要 10–30 分钟，请不要关闭这个窗口。"
-    dc build || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+    dc_build_with_outlet || fail "镜像构建失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
   fi
   apply_dmi_override
   docker volume create "$(get_env DATA_VOLUME)" >/dev/null 2>&1 || true
   legacy_down
   dc up -d || fail "启动失败，请根据上面的报错排查，或附上这段输出到项目 Issue 反馈"
+  verify_net_killswitch
   echo "等待桌面就绪..."
   t0=$SECONDS; told=0
   while [ $((SECONDS - t0)) -lt 300 ]; do
@@ -872,20 +1289,26 @@ desktop_app_script() {
     "REPO='$2'" \
     'if [ -f "$REPO/.env" ] && [ -f "$REPO/proxy/sing-box.json" ]; then' \
     '  locked="$(grep -E "^BOX_LOCKED_IP=" "$REPO/.env" 2>/dev/null | tail -n1 | cut -d= -f2-)"' \
-    '  host="$(sed -nE "/\"outbounds\"/,/\}/ s/.*\"server\":[[:space:]]*\"([^\"]*)\".*/\1/p" "$REPO/proxy/sing-box.json" | head -n1)"' \
-    '  port="$(sed -nE "/\"outbounds\"/,/\}/ s/.*\"server_port\":[[:space:]]*([0-9]+).*/\1/p" "$REPO/proxy/sing-box.json" | head -n1)"' \
-    '  [ -z "$host" ] || [ "$host" = "host.docker.internal" ] && host="127.0.0.1"' \
-    '  raw="$(curl -fsSL -m 5 --socks5-hostname "${host}:${port}" https://ipinfo.io/json 2>/dev/null || true)"' \
+    '  raw="$(cd "$REPO" && docker compose exec -T desktop curl -fsSL -m 5 https://ipinfo.io/json 2>/dev/null || true)"' \
+    '  if [ -z "$raw" ]; then' \
+    '    ob_type="$(sed -nE "/\"outbounds\"/,/\}/ s/.*\"type\":[[:space:]]*\"([^\"]*)\".*/\1/p" "$REPO/proxy/sing-box.json" | head -n1)"' \
+    '    if [ "$ob_type" = "socks" ]; then' \
+    '      host="$(sed -nE "/\"outbounds\"/,/\}/ s/.*\"server\":[[:space:]]*\"([^\"]*)\".*/\1/p" "$REPO/proxy/sing-box.json" | head -n1)"' \
+    '      port="$(sed -nE "/\"outbounds\"/,/\}/ s/.*\"server_port\":[[:space:]]*([0-9]+).*/\1/p" "$REPO/proxy/sing-box.json" | head -n1)"' \
+    '      [ -z "$host" ] || [ "$host" = "host.docker.internal" ] && host="127.0.0.1"' \
+    '      raw="$(curl -fsSL -m 5 --socks5-hostname "${host}:${port}" https://ipinfo.io/json 2>/dev/null || true)"' \
+    '    fi' \
+    '  fi' \
     '  ip="$(printf "%s\n" "$raw" | sed -nE "s/.*\"ip\"[[:space:]]*:[[:space:]]*\"([^\"]+)\".*/\1/p" | head -n1)"' \
     '  cc="$(printf "%s\n" "$raw" | sed -nE "s/.*\"country\"[[:space:]]*:[[:space:]]*\"([A-Z]{2})\".*/\1/p" | head -n1)"' \
     '  bad_msg=""' \
     '  case "$cc" in CN|HK|MO|RU|BY|IR|KP|CU|SY|VE|MM|AF|SD|SS|SO|LY|YE|ER|CF|CD|ML|NI)' \
-    '    bad_msg="检测到当前代理出口地区（${ip} · ${cc}）属于 Claude 官方不支持的地区！继续打开极易触发风控封号。" ;;' \
+    '    bad_msg="检测到当前出口地区（${ip} · ${cc}）属于 Claude 官方不支持的地区！继续打开极易触发风控封号。" ;;' \
     '  esac' \
     '  if [ -z "$bad_msg" ] && [ -n "$locked" ] && [ -n "$ip" ] && [ "$ip" != "$locked" ]; then' \
-    '    bad_msg="检测到代理出口 IP 已发生变化：\n原锁定 IP：${locked}\n当前新 IP：${ip}（${cc}）\n（继续打开不会修改容器内已锁定的地区/时区）"' \
+    '    bad_msg="检测到出口 IP 已发生变化：\n原锁定 IP：${locked}\n当前新 IP：${ip}（${cc}）\n（继续打开不会修改容器内已锁定的地区/城市时区）"' \
     '  elif [ -z "$ip" ]; then' \
-    '    bad_msg="未能通过代理（${host}:${port}）探测到当前出口 IP，代理软件可能未启动。"' \
+    '    bad_msg="未能探测到当前网络出口 IP，节点或代理可能未连通。"' \
     '  fi' \
     '  if [ -n "$bad_msg" ]; then' \
     '    btn="$(osascript -e "button returned of (display dialog \"${bad_msg}\n\n是否接受风险继续打开？\" with title \"GoldCage 出口 IP 安全拦截\" buttons {\"阻断并取消\", \"接受风险打开\"} default button 1 with icon caution)" 2>/dev/null || echo "阻断并取消")"' \

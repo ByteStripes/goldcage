@@ -11,9 +11,10 @@
 name: goldcage
 
 services:
-  # 透明代理网关：通过 TUN 强制把 desktop 的全部流量（TCP/UDP/DNS、含忽略 HTTP_PROXY 的程序）
-  # 转发到宿主机上游 SOCKS5 代理（端口在 proxy/sing-box.json 中配置）。
-  # desktop 容器本身仍无 NET_ADMIN / SYS_ADMIN / SYS_TIME 权限。
+  # 透明代理网关：通过 TUN + nftables 内核级硬件断流开关（Hardware Kill-Switch）强制把 desktop 的全部流量
+  # （TCP/UDP/DNS、含忽略 HTTP_PROXY 的程序）100% 全局转发到指定出口（支持直连独立 VPN 节点/订阅，或本机代理端口）。
+  # 即使远端节点断连或 sing-box 自身异常重启，内核防火墙也会死死阻断 eth0 公网裸连，绝不退回真机直连；
+  # desktop 容器本身仍无 NET_ADMIN / SYS_ADMIN / SYS_TIME 权限，root 也无法卸载断流规则。
   net:
     image: ghcr.io/sagernet/sing-box:latest
     # 每套各不相同、看起来像真实电脑的主机名；由启动脚本首次运行时随机生成写进 env 文件
@@ -27,6 +28,8 @@ services:
     volumes:
       - ${SINGBOX_CONFIG:-./proxy/sing-box.json}:/etc/sing-box/config.json:ro
       - ./proxy/resolv.conf:/etc/resolv.conf:ro
+      - ./proxy/net-entrypoint.sh:/usr/local/bin/net-entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "-c", "tr -d '\\r' </usr/local/bin/net-entrypoint.sh >/tmp/net-entry.sh && exec /bin/sh /tmp/net-entry.sh \"$@\"", "net-entrypoint"]
     command: ["run", "-c", "/etc/sing-box/config.json"]
     ports:
       # 只绑定本机回环地址，局域网其他设备连不上这个桌面

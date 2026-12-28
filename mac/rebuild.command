@@ -21,6 +21,7 @@ docker info >/dev/null 2>&1 || fail "Docker 没有运行"
 instance_pick "${NAME}"
 instance_use "${PICKED}" || fail "没有这个实例：${PICKED}"
 log "实例：${INSTANCE}（compose 项目 ${PROJECT}）"
+sync_outlet_from_env
 ensure_identity
 if [ "${CHECK}" = 1 ]; then
   check_and_lock_region_ip --check-only
@@ -57,7 +58,7 @@ elif [ -n "${OLD_ID}" ]; then
 fi
 
 log "1/6 构建镜像（只用缓存里的层时几秒钟就好）"
-dc build -q desktop || fail "镜像构建失败，容器没有动"
+dc_build_with_outlet -q desktop || fail "镜像构建失败，容器没有动"
 
 NEW_ID="$(docker image inspect -f '{{.Id}}' "${IMG}")"
 log "当前容器镜像：${OLD_ID:-（没有运行中的桌面容器）}"

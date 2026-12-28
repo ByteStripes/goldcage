@@ -1,15 +1,18 @@
 #!/bin/bash
 # 双击启动 GoldCage（Mac）。有多套实例时会让你选择启动哪一套，或全部启动。
 # 命令行与 AI 自动部署用法：
-#   mac/start.command [实例名]                         启动指定实例（NO_BROWSER=1 时不自动打开浏览器）
-#   mac/start.command --auto [--proxy 端口或IP:端口]   非交互全自动部署/启动（自动探测本机代理端口、对齐地区时区、挂载目录并打通 hostrun）
-#   mac/start.command --auto --pure-isolation          非交互纯隔离模式部署（不挂载宿主机目录、不开启 SSH 互通）
+#   mac/start.command [实例名]                               启动指定实例（NO_BROWSER=1 时不自动打开浏览器）
+#   mac/start.command --auto [--proxy 端口或IP:端口]         非交互全自动部署（默认走本机代理端口，未指定时自动扫描）
+#   mac/start.command --auto --node "节点或订阅链接" [--sub-node 序号或关键字]  非交互导入独立 VPN 节点直连部署（零本机 VPN 依赖）
+#   mac/start.command --auto --pure-isolation                非交互纯隔离模式部署（不挂载宿主机目录、不开启 SSH 互通）
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=lib-instance.sh
 . mac/lib-instance.sh
 
 AUTO_DEPLOY=0
 AUTO_PROXY=""
+AUTO_NODE=""
+AUTO_SUB_NODE=""
 AUTO_ISOLATION=0
 TARGET_INSTANCE=""
 
@@ -21,9 +24,22 @@ while [ $# -gt 0 ]; do
       export NO_BROWSER="${NO_BROWSER:-1}"
       shift ;;
     --proxy)
-      [ $# -ge 2 ] || fail "--proxy 需要指定端口或 IP:端口"
-      AUTO_PROXY="$2"
-      export AUTO_PROXY
+      [ $# -ge 2 ] || fail "--proxy 需要指定端口（如 7890）、IP:端口或节点链接"
+      if printf '%s' "$2" | grep -qE '^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|https?)://'; then
+        AUTO_NODE="$2"; export AUTO_NODE
+      else
+        AUTO_PROXY="$2"; export AUTO_PROXY
+      fi
+      shift 2 ;;
+    --node)
+      [ $# -ge 2 ] || fail "--node 需要指定 VPN 节点分享链接或 https:// 订阅链接"
+      AUTO_NODE="$2"
+      export AUTO_NODE
+      shift 2 ;;
+    --sub-node)
+      [ $# -ge 2 ] || fail "--sub-node 需要指定订阅内的节点序号（如 1）或名称关键字"
+      AUTO_SUB_NODE="$2"
+      export AUTO_SUB_NODE
       shift 2 ;;
     --pure-isolation)
       AUTO_ISOLATION=1

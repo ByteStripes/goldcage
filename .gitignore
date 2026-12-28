@@ -2,6 +2,7 @@
 .env
 .env.local
 proxy/sing-box.json
+proxy/.proxy-applied
 compose.override.yaml
 compose.custom.yaml
 instances/
