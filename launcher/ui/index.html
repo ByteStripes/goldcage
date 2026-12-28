@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noai,noimageai">
+<title>GoldCage 启动器 · 多环境隔离管理台</title>
+<style>
+:root {
+  --bg: #0b0d12;
+  --bg2: #121620;
+  --card: #151a26;
+  --card-hover: #192030;
+  --line: #252d3f;
+  --line-gold: rgba(229, 184, 75, 0.38);
+  --fg: #eef1f7;
+  --muted: #949eb3;
+  --dim: #667086;
+  --gold: #e5b84b;
+  --gold2: #f5d27a;
+  --gold-bg: rgba(229, 184, 75, 0.12);
+  --green: #38d399;
+  --green-bg: rgba(56, 211, 153, 0.12);
+  --red: #f87171;
+  --red-bg: rgba(248, 113, 113, 0.12);
+  --blue: #60a5fa;
+  --blue-bg: rgba(96, 165, 250, 0.12);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  background: radial-gradient(900px 420px at 15% -10%, rgba(229,184,75,0.09), transparent 65%), var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.55;
+  min-height: 100vh;
+}
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--fg);
+}
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 24px;
+  background: rgba(11, 13, 18, 0.86);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.logo {
+  width: 34px; height: 34px; border-radius: 9px;
+  background: linear-gradient(135deg, rgba(229,184,75,0.25), rgba(229,184,75,0.06));
+  border: 1px solid var(--line-gold);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--gold2); font-weight: 700; font-size: 16px;
+  box-shadow: 0 4px 16px rgba(229,184,75,0.12);
+}
+.brand-title { font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
+.brand-sub { font-size: 12px; color: var(--muted); }
+.top-actions { display: flex; align-items: center; gap: 10px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 14px; border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--fg);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) { border-color: #3a4660; background: #1a2130; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.primary {
+  background: linear-gradient(180deg, #ecc258, #d8a838);
+  border-color: #e5b84b;
+  color: #151106;
+  font-weight: 600;
+}
+.btn.primary:hover:not(:disabled) { filter: brightness(1.06); }
+.btn.gold-ghost {
+  background: var(--gold-bg);
+  border-color: var(--line-gold);
+  color: var(--gold2);
+}
+.btn.gold-ghost:hover:not(:disabled) { background: rgba(229,184,75,0.2); }
+.btn.green {
+  background: var(--green-bg);
+  border-color: rgba(56, 211, 153, 0.35);
+  color: var(--green);
+}
+.btn.danger {
+  background: transparent;
+  border-color: rgba(248, 113, 113, 0.3);
+  color: var(--red);
+}
+.btn.danger:hover:not(:disabled) { background: var(--red-bg); }
+.btn.sm { padding: 5px 10px; font-size: 12.5px; border-radius: 7px; }
+
+.container { max-width: 1180px; margin: 0 auto; padding: 22px 24px 80px; }
+
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+@media (max-width: 820px) { .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stat-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.stat-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.stat-val { font-size: 22px; font-weight: 700; display: flex; align-items: baseline; gap: 8px; }
+.stat-val small { font-size: 12px; font-weight: 400; color: var(--muted); }
+
+.banner-warn {
+  background: var(--red-bg);
+  border: 1px solid rgba(248,113,113,0.4);
+  color: #fecaca;
+  padding: 12px 16px;
+  border-radius: 10px;
+  margin-bottom: 18px;
+  display: none;
+  align-items: center; justify-content: space-between; gap: 12px;
+}
+
+.section-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 6px 0 12px;
+}
+.section-hdr h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--fg); }
+.section-hdr span { font-size: 12.5px; color: var(--muted); }
+
+.env-list { display: flex; flex-direction: column; gap: 14px; }
+.env-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.env-card:hover { border-color: #333e57; background: var(--card-hover); }
+.env-card.running { border-left: 3px solid var(--green); }
+.env-card.stopped { border-left: 3px solid #48536a; }
+
+.env-top {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.env-title-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.env-index {
+  font-family: var(--mono); font-size: 11.5px; color: var(--gold2);
+  background: var(--gold-bg); border: 1px solid var(--line-gold);
+  padding: 2px 8px; border-radius: 6px; font-weight: 600;
+}
+.env-name { font-size: 17px; font-weight: 700; letter-spacing: 0.2px; }
+.env-note {
+  font-size: 12.5px; color: var(--muted);
+  background: rgba(255,255,255,0.04);
+  padding: 2px 9px; border-radius: 6px;
+}
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2.5px 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 600;
+}
+.badge.run { background: var(--green-bg); color: var(--green); border: 1px solid rgba(56,211,153,0.3); }
+.badge.stop { background: rgba(148,158,179,0.1); color: var(--muted); border: 1px solid rgba(148,158,179,0.2); }
+.badge.node { background: var(--gold-bg); color: var(--gold2); border: 1px solid var(--line-gold); }
+.badge.port { background: var(--blue-bg); color: var(--blue); border: 1px solid rgba(96,165,250,0.3); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.badge.run .dot { box-shadow: 0 0 8px var(--green); }
+
+.env-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.attr-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding-top: 13px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+}
+@media (max-width: 920px) { .attr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.attr-item { min-width: 0; }
+.attr-k { font-size: 11.5px; color: var(--dim); margin-bottom: 2px; }
+.attr-v {
+  font-size: 13px; color: var(--fg);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.attr-v.mono { font-family: var(--mono); font-size: 12.5px; }
+.attr-v .sub { color: var(--muted); font-size: 12px; }
+
+/* Modals */
+.backdrop {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(5, 7, 11, 0.76);
+  backdrop-filter: blur(5px);
+  display: none; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.backdrop.open { display: flex; }
+.modal {
+  width: 100%; max-width: 640px; max-height: 90vh;
+  overflow-y: auto;
+  background: #141925;
+  border: 1px solid #2b354b;
+  border-radius: 16px;
+  padding: 22px 24px;
+  box-shadow: 0 24px 72px rgba(0,0,0,0.65);
+}
+.modal-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 16px;
+}
+.modal-hdr h3 { margin: 0; font-size: 17px; font-weight: 700; }
+.close-x {
+  background: none; border: none; color: var(--muted);
+  font-size: 20px; cursor: pointer; padding: 2px 6px;
+}
+.field { margin-bottom: 14px; }
+.field label { display: block; font-size: 12.5px; font-weight: 600; color: #cbd3e3; margin-bottom: 6px; }
+.field .hint { font-size: 12px; color: var(--muted); margin-top: 5px; }
+.input, .select, .textarea {
+  width: 100%;
+  background: #0c0f17;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 12px;
+  color: var(--fg);
+  outline: none;
+}
+.input:focus, .select:focus, .textarea:focus { border-color: var(--gold); }
+.textarea { font-family: var(--mono); font-size: 12.5px; resize: vertical; min-height: 68px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+.mode-tabs {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  margin-bottom: 14px;
+}
+.mode-tab {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #0e121b;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s;
+}
+.mode-tab.active {
+  border-color: var(--gold);
+  background: rgba(229, 184, 75, 0.1);
+}
+.mode-tab .t1 { font-weight: 600; font-size: 13.5px; color: var(--fg); margin-bottom: 2px; }
+.mode-tab.active .t1 { color: var(--gold2); }
+.mode-tab .t2 { font-size: 11.5px; color: var(--muted); }
+
+.precheck-box {
+  background: #0d111a;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-top: 10px;
+  font-size: 12.5px;
+  display: none;
+}
+.precheck-box.show { display: block; }
+.precheck-box.ok { border-color: rgba(56,211,153,0.4); }
+.precheck-box.err { border-color: rgba(248,113,113,0.45); }
+.pc-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px;
+  margin-top: 8px;
+}
+
+.modal-ftr {
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  margin-top: 18px; padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+/* Task Drawer */
+.task-drawer {
+  position: fixed; right: 20px; bottom: 20px; z-index: 45;
+  width: min(560px, calc(100vw - 40px));
+  background: #10141f;
+  border: 1px solid var(--line-gold);
+  border-radius: 13px;
+  box-shadow: 0 16px 48px rgba(0,0,0,0.65);
+  display: none;
+  overflow: hidden;
+}
+.task-drawer.show { display: block; }
+.task-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(229,184,75,0.1);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px; font-weight: 600;
+}
+.task-log {
+  margin: 0; padding: 12px 14px;
+  max-height: 240px; overflow-y: auto;
+  font-family: var(--mono); font-size: 12px; line-height: 1.5;
+  color: #cbd5e1; white-space: pre-wrap; word-break: break-all;
+}
+
+.footer-note {
+  margin-top: 28px; text-align: center; font-size: 12px; color: var(--dim);
+}
+.footer-note a { color: var(--muted); text-decoration: none; }
+.footer-note a:hover { color: var(--gold2); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">G</div>
+    <div>
+      <div class="brand-title">GoldCage 启动器 · 多环境隔离控制台</div>
+      <div class="brand-sub" id="platformSub">正在读取本地 Docker 与隔离环境列表...</div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="btn" id="btnRefresh" type="button">↻ 刷新状态</button>
+    <button class="btn primary" id="btnNewEnv" type="button">＋ 新建 Claude 隔离环境</button>
+  </div>
+</header>
+
+<main class="container">
+  <div class="banner-warn" id="dockerBanner">
+    <div id="dockerBannerMsg">检测到 Docker Desktop 当前未运行，启动或新建环境前请先启动 Docker Desktop。</div>
+    <button class="btn sm" type="button" onclick="loadState()">重新检测</button>
+  </div>
+
+  <section class="stats-row">
+    <div class="stat-card">
+      <div class="stat-label">Claude 隔离环境总数</div>
+      <div class="stat-val"><span id="stTotal">-</span><small>套独立数据卷与身份</small></div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">当前运行中</div>
+      <div class="stat-val" style="color:var(--green)"><span id="stRunning">-</span><small id="stStoppedNote">已停止 -</small></div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">独立节点直连 / 端口模式</div>
+      <div class="stat-val"><span id="stModes">-</span><small>每套环境出口独立</small></div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Docker 引擎与基础镜像</div>
+      <div class="stat-val" style="font-size:16px" id="stDocker">检测中...</div>
+    </div>
+  </section>
+
+  <div class="section-hdr">
+    <h2 id="listTitle">环境列表</h2>
+    <span>每个环境拥有独立端口、数据卷、伪装硬件身份、锁定城市时区与内核级 nftables 断流防漏保护</span>
+  </div>
+
+  <section class="env-list" id="envList"></section>
+
+  <div class="footer-note" id="footerNotice">
+    GoldCage 金丝笼 · 免费、源码公开的 Claude 隔离桌面方案 · 作者 jidouqie（X / Bilibili / 抖音 / YouTube / 公众号 全网同名「吉豆茄」）
+  </div>
+</main>
+
+<!-- 新建 / 编辑出口 弹窗 -->
+<div class="backdrop" id="envModal">
+  <div class="modal">
+    <div class="modal-hdr">
+      <h3 id="modalTitle">新建 Claude 隔离环境</h3>
+      <button class="close-x" type="button" onclick="closeEnvModal()">×</button>
+    </div>
+
+    <div id="createOnlyFields">
+      <div class="row2">
+        <div class="field">
+          <label>环境标识名（英文小写/数字/连字符）</label>
+          <input class="input" id="fName" placeholder="例如：work、sg-pro、uk-02">
+        </div>
+        <div class="field">
+          <label>环境备注说明（选填，方便区分账号）</label>
+          <input class="input" id="fNote" placeholder="例如：新加坡 Pro 主力号">
+        </div>
+      </div>
+    </div>
+
+    <div id="editOnlyNoteField" class="field" style="display:none">
+      <label>环境备注说明（方便在列表中区分账号用途）</label>
+      <input class="input" id="fEditNote" placeholder="例如：美西主力号 / 英国二号环境">
+    </div>
+
+    <div class="field">
+      <label>选择这套环境的网络出口绑定方式</label>
+      <div class="mode-tabs">
+        <button type="button" class="mode-tab active" id="tabNode" onclick="switchMode('node')">
+          <div class="t1">🔗 导入独立 VPN 节点 / 订阅链接</div>
+          <div class="t2">推荐多开！容器直连节点，对本机 VPN 零依赖，多套 IP 100% 物理隔离</div>
+        </button>
+        <button type="button" class="mode-tab" id="tabPort" onclick="switchMode('port')">
+          <div class="t1">🔌 使用本机 / 局域网代理端口</div>
+          <div class="t2">复用本机 Clash / v2rayN 等全局混合端口（如 7890）</div>
+        </button>
+      </div>
+    </div>
+
+    <div id="paneNode">
+      <div class="field">
+        <label>粘贴自建 VPN 节点导入链接或订阅链接</label>
+        <textarea class="textarea" id="fNodeUrl" placeholder="支持 vless:// 、hy2:// 、hysteria2:// 、trojan:// 、vmess:// 、ss:// 、tuic:// 、socks5:// 或 https:// 订阅链接"></textarea>
+        <div class="hint" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span>若填 https:// 多节点订阅链接，可点右侧按钮列出订阅内节点选择：</span>
+          <button class="btn sm" type="button" id="btnParseSub" onclick="parseSubNodes()">解析订阅节点列表</button>
+        </div>
+      </div>
+      <div class="field" id="subSelectField" style="display:none">
+        <label>选择该环境要绑定的订阅节点</label>
+        <select class="select" id="fSubSelect"></select>
+      </div>
+      <div class="field" id="subManualField">
+        <label>订阅节点序号或关键字（仅多节点订阅可选填，单节点链接留空即可）</label>
+        <input class="input" id="fSubNode" placeholder="单节点链接留空；多节点订阅可填 1 或关键字如 US / 新加坡">
+      </div>
+    </div>
+
+    <div id="panePort" style="display:none">
+      <div class="field">
+        <label>本机代理软件混合端口（或 局域网IP:端口）</label>
+        <input class="input" id="fPort" value="7890" placeholder="例如 7890 或 192.168.1.10:7890">
+        <div class="hint">请确保该代理软件已开启「全局（Global）模式」，避免访问国内测速/域名时被分流直连。</div>
+      </div>
+    </div>
+
+    <div>
+      <button class="btn gold-ghost" type="button" id="btnPrecheck" onclick="runPrecheck()">⚡ 一键预检（实测连通性 + 真实出口 IP + 具体城市时区）</button>
+      <div class="precheck-box" id="precheckBox"></div>
+    </div>
+
+    <div id="createHostrunField" class="field" style="margin-top:14px">
+      <label>宿主机算力与目录互通（hostrun）</label>
+      <select class="select" id="fHostrun">
+        <option value="1">默认开启互通（大脑在隔离容器，编译/工具/Skill 可通过 SSH 调宿主机满血算力）</option>
+        <option value="0">纯隔离模式（不挂载真机目录、不开启宿主机 SSH 互通）</option>
+      </select>
+    </div>
+
+    <div class="modal-ftr">
+      <button class="btn" type="button" onclick="closeEnvModal()">取消</button>
+      <button class="btn primary" type="button" id="btnModalSubmit" onclick="submitEnvModal()">创建并启动环境</button>
+    </div>
+  </div>
+</div>
+
+<!-- 出口 IP 变更 / 风险拦截 确认弹窗 -->
+<div class="backdrop" id="riskModal">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-hdr">
+      <h3 style="color:var(--gold2)">⚠ 出口 IP 安全守卫拦截</h3>
+      <button class="close-x" type="button" onclick="closeRiskModal()">×</button>
+    </div>
+    <div id="riskBody" style="font-size:13.5px;line-height:1.65"></div>
+    <div class="modal-ftr">
+      <button class="btn" type="button" onclick="closeRiskModal()">阻断并取消（推荐先检查节点）</button>
+      <button class="btn danger" type="button" id="btnAcceptRisk">我已知晓并接受风险，继续打开</button>
+    </div>
+  </div>
+</div>
+
+<!-- 自检报告弹窗 -->
+<div class="backdrop" id="checkModal">
+  <div class="modal" style="max-width:740px">
+    <div class="modal-hdr">
+      <h3 id="checkModalTitle">隐私与防漏自检报告（box-check）</h3>
+      <button class="close-x" type="button" onclick="document.getElementById('checkModal').classList.remove('open')">×</button>
+    </div>
+    <pre class="task-log" id="checkModalPre" style="max-height:58vh;background:#0a0d14;border:1px solid var(--line);border-radius:10px"></pre>
+  </div>
+</div>
+
+<!-- 后台任务实时日志抽屉 -->
+<div class="task-drawer" id="taskDrawer">
+  <div class="task-hdr">
+    <span id="taskTitle">正在执行 Docker 操作...</span>
+    <button class="btn sm" type="button" onclick="document.getElementById('taskDrawer').classList.remove('show')">收起</button>
+  </div>
+  <pre class="task-log" id="taskLog"></pre>
+</div>
+
+<script>
+const TOKEN = window.__GC_TOKEN__ || "";
+let STATE = null;
+let MODAL_MODE = "create"; // "create" | "edit"
+let EDIT_INSTANCE = "";
+let OUTLET_MODE = "node";
+let ACTIVE_TASK = null;
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+async function api(path, body) {
+  const opts = {
+    method: body ? "POST" : "GET",
+    headers: { "X-GoldCage-Token": TOKEN }
+  };
+  if (body) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  return await res.json();
+}
+
+async function loadState() {
+  try {
+    const d = await api("/api/state");
+    if (!d.ok) return;
+    STATE = d;
+    renderState(d);
+  } catch (e) {
+    document.getElementById("platformSub").textContent = "启动器本地服务连接已断开（可重新双击 launcher 启动）";
+  }
+}
+
+function renderState(d) {
+  const osLabel = d.os === "windows" ? "Windows（测试版）" : "macOS";
+  document.getElementById("platformSub").textContent =
+    `${osLabel} · Compose 前缀 ${d.project_prefix} · 本地零依赖安全管理台`;
+  if (d.author_mode) {
+    document.getElementById("footerNotice").style.display = "none";
+  }
+
+  const banner = document.getElementById("dockerBanner");
+  banner.style.display = d.docker.running ? "none" : "flex";
+
+  document.getElementById("stTotal").textContent = d.summary.total;
+  document.getElementById("stRunning").textContent = d.summary.running;
+  document.getElementById("stStoppedNote").textContent = `已停止 ${d.summary.stopped}`;
+
+  const nodeCnt = d.instances.filter(x => x.proxy_mode === "node").length;
+  const portCnt = d.instances.length - nodeCnt;
+  document.getElementById("stModes").textContent = `${nodeCnt} 节点 / ${portCnt} 端口`;
+
+  if (!d.docker.running) {
+    document.getElementById("stDocker").innerHTML = `<span style="color:var(--red)">未运行</span>`;
+  } else {
+    const imgTxt = d.docker.image_ready ? `<span style="color:var(--green)">镜像已就绪</span>` : `<span style="color:var(--gold2)">首次启动自动构建</span>`;
+    const spec = d.docker.ncpu ? ` · ${d.docker.ncpu}核/${d.docker.mem_gb}GB` : "";
+    document.getElementById("stDocker").innerHTML = `${imgTxt}<small>${esc(spec)}</small>`;
+  }
+
+  document.getElementById("listTitle").textContent = `Claude 隔离环境列表（共 ${d.summary.total} 个）`;
+
+  const box = document.getElementById("envList");
+  box.innerHTML = d.instances.map((it, idx) => renderCard(it, idx + 1)).join("");
+}
+
+function renderCard(it, num) {
+  const isRun = it.status === "running";
+  const stBadge = isRun
+    ? `<span class="badge run"><span class="dot"></span>运行中 · :${esc(it.desktop_port)}</span>`
+    : `<span class="badge stop"><span class="dot"></span>已停止 · :${esc(it.desktop_port)}</span>`;
+
+  let modeBadge = "";
+  let outletMain = "";
+  let outletSub = "";
+  if (it.proxy_mode === "node") {
+    modeBadge = `<span class="badge node">独立节点直连 · ${esc((it.outlet_proto || "NODE").toUpperCase())}</span>`;
+    outletMain = it.outlet_label || it.outlet_endpoint || "已绑定节点";
+    outletSub = it.outlet_endpoint && it.outlet_endpoint !== outletMain ? it.outlet_endpoint : (it.proxy_node_url_masked || "");
+  } else if (it.proxy_mode === "custom") {
+    modeBadge = `<span class="badge node">自定义 sing-box</span>`;
+    outletMain = it.outlet_endpoint || "自定义配置";
+  } else {
+    modeBadge = `<span class="badge port">本机/局域网端口</span>`;
+    outletMain = `端口 ${it.proxy_port || "7890"}`;
+    outletSub = "需本机代理开全局模式";
+  }
+
+  const place = (!it.timezone || it.timezone === "auto")
+    ? "首次启动自动按节点城市锁定"
+    : `${it.city ? it.city + ", " : ""}${it.country || "US"}`;
+  const tzTxt = (!it.timezone || it.timezone === "auto")
+    ? "auto（待首次启动锁定）"
+    : `${it.timezone} · ${it.lang || "en_US.UTF-8"}`;
+  const ipTxt = it.locked_ip || "待首次启动记录基准 IP";
+  const hrTxt = it.hostrun_enabled ? "已开启宿主机互通 (hostrun)" : "纯隔离模式（不挂真机）";
+  const noteHtml = it.note ? `<span class="env-note">${esc(it.note)}</span>` : "";
+
+  const delBtn = it.name !== "default"
+    ? `<button class="btn sm danger" type="button" onclick="deleteEnv('${esc(it.name)}')">删除</button>`
+    : "";
+
+  return `
+  <article class="env-card ${isRun ? "running" : "stopped"}">
+    <div class="env-top">
+      <div class="env-title-group">
+        <span class="env-index">#${num}</span>
+        <span class="env-name">${esc(it.name)}</span>
+        ${noteHtml}
+        ${stBadge}
+        ${modeBadge}
+      </div>
+      <div class="env-actions">
+        ${isRun
+          ? `<button class="btn sm primary" type="button" onclick="openDesktop('${esc(it.name)}', false)">窗口操作 Claude</button>
+             <button class="btn sm" type="button" onclick="openDesktop('${esc(it.name)}', true)" title="直接在当前窗口切入该 Claude 桌面">当前窗进入</button>
+             <button class="btn sm" type="button" onclick="openClaudeTerm('${esc(it.name)}')">Claude 终端</button>
+             <button class="btn sm" type="button" onclick="runBoxCheck('${esc(it.name)}')">防漏自检</button>
+             <button class="btn sm gold-ghost" type="button" onclick="openEditModal('${esc(it.name)}')">更换节点/端口</button>
+             <button class="btn sm" type="button" onclick="stopEnv('${esc(it.name)}')">停止</button>`
+          : `<button class="btn sm primary" type="button" onclick="startEnv('${esc(it.name)}')">启动并打开窗口</button>
+             <button class="btn sm gold-ghost" type="button" onclick="openEditModal('${esc(it.name)}')">配置节点/端口</button>
+             ${delBtn}`
+        }
+      </div>
+    </div>
+    <div class="attr-grid">
+      <div class="attr-item">
+        <div class="attr-k">绑定网络出口</div>
+        <div class="attr-v mono" title="${esc(outletMain + ' ' + outletSub)}">${esc(outletMain)} <span class="sub">${esc(outletSub)}</span></div>
+      </div>
+      <div class="attr-item">
+        <div class="attr-k">锁定出口 IP & 定位城市</div>
+        <div class="attr-v mono" title="${esc(ipTxt + ' · ' + place)}">${esc(ipTxt)} <span class="sub">· ${esc(place)}</span></div>
+      </div>
+      <div class="attr-item">
+        <div class="attr-k">锁定城市时区 & 语言</div>
+        <div class="attr-v mono" title="${esc(tzTxt)}">${esc(tzTxt)}</div>
+      </div>
+      <div class="attr-item">
+        <div class="attr-k">独立身份 / 数据卷 / 互通属性</div>
+        <div class="attr-v mono" title="${esc((it.hostname || '自动生成') + ' · ' + it.data_volume + ' · ' + hrTxt)}">${esc(it.hostname || "首次启动随机生成")} <span class="sub">· ${esc(hrTxt)}</span></div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function switchMode(m) {
+  OUTLET_MODE = m;
+  document.getElementById("tabNode").classList.toggle("active", m === "node");
+  document.getElementById("tabPort").classList.toggle("active", m === "port");
+  document.getElementById("paneNode").style.display = m === "node" ? "block" : "none";
+  document.getElementById("panePort").style.display = m === "port" ? "block" : "none";
+  document.getElementById("precheckBox").className = "precheck-box";
+}
+
+function openCreateModal() {
+  MODAL_MODE = "create";
+  EDIT_INSTANCE = "";
+  document.getElementById("modalTitle").textContent = "＋ 新建 Claude 隔离环境";
+  document.getElementById("createOnlyFields").style.display = "block";
+  document.getElementById("createHostrunField").style.display = "block";
+  document.getElementById("editOnlyNoteField").style.display = "none";
+  document.getElementById("btnModalSubmit").textContent = "创建并启动环境";
+  document.getElementById("fName").value = "";
+  document.getElementById("fNote").value = "";
+  document.getElementById("fNodeUrl").value = "";
+  document.getElementById("fSubNode").value = "";
+  document.getElementById("subSelectField").style.display = "none";
+  document.getElementById("fPort").value = STATE && STATE.project_prefix === "goldcage-author" ? "3066" : "7890";
+  switchMode("node");
+  document.getElementById("envModal").classList.add("open");
+}
+
+function openEditModal(name) {
+  const it = (STATE && STATE.instances || []).find(x => x.name === name);
+  if (!it) return;
+  MODAL_MODE = "edit";
+  EDIT_INSTANCE = name;
+  document.getElementById("modalTitle").textContent = `修改环境「${name}」的网络出口与备注`;
+  document.getElementById("createOnlyFields").style.display = "none";
+  document.getElementById("createHostrunField").style.display = "none";
+  document.getElementById("editOnlyNoteField").style.display = "block";
+  document.getElementById("btnModalSubmit").textContent = it.status === "running" ? "保存并热切换网关" : "保存出口配置";
+  document.getElementById("fEditNote").value = it.note || "";
+  document.getElementById("fNodeUrl").value = it.proxy_node_url || "";
+  document.getElementById("fSubNode").value = it.proxy_sub_node || "";
+  document.getElementById("subSelectField").style.display = "none";
+  document.getElementById("fPort").value = it.proxy_port || "7890";
+  switchMode(it.proxy_mode === "node" ? "node" : "port");
+  document.getElementById("envModal").classList.add("open");
+}
+
+function closeEnvModal() {
+  document.getElementById("envModal").classList.remove("open");
+}
+
+async function parseSubNodes() {
+  const url = document.getElementById("fNodeUrl").value.trim();
+  if (!url) { alert("请先粘贴 https:// 订阅链接"); return; }
+  const btn = document.getElementById("btnParseSub");
+  btn.disabled = true; btn.textContent = "拉取解析中...";
+  try {
+    const r = await api("/api/parse-sub", { url });
+    if (!r.ok) { alert(r.error || "解析订阅失败"); return; }
+    const sel = document.getElementById("fSubSelect");
+    sel.innerHTML = r.nodes.map(n =>
+      `<option value="${esc(n.index)}">[${esc(n.index)}] ${esc(n.name)} (${esc(n.proto)} · ${esc(n.endpoint)})</option>`
+    ).join("");
+    sel.onchange = () => { document.getElementById("fSubNode").value = sel.value; };
+    document.getElementById("fSubNode").value = r.nodes[0] ? r.nodes[0].index : "1";
+    document.getElementById("subSelectField").style.display = "block";
+  } finally {
+    btn.disabled = false; btn.textContent = "解析订阅节点列表";
+  }
+}
+
+async function runPrecheck() {
+  const box = document.getElementById("precheckBox");
+  const btn = document.getElementById("btnPrecheck");
+  const payload = {
+    mode: OUTLET_MODE,
+    port: document.getElementById("fPort").value.trim(),
+    node_url: document.getElementById("fNodeUrl").value.trim(),
+    sub_node: document.getElementById("fSubNode").value.trim()
+  };
+  if (OUTLET_MODE === "node" && !payload.node_url) { alert("请先粘贴 VPN 节点分享链接或订阅链接"); return; }
+  if (OUTLET_MODE === "port" && !payload.port) { alert("请先填写代理端口号"); return; }
+
+  btn.disabled = true; btn.textContent = "⏳ 正在拉起隔离测试桥探测出口 IP 与城市时区...";
+  box.className = "precheck-box show";
+  box.innerHTML = "正在通过容器实测隧道连通性与多源城市级 GeoIP，请稍候（约 3–8 秒）...";
+  try {
+    const r = await api("/api/precheck", payload);
+    if (!r.ok || !r.reachable) {
+      box.className = "precheck-box show err";
+      box.innerHTML = `<b style="color:var(--red)">✗ 预检未连通：</b>${esc(r.error || "节点连接超时或端口未开启，请检查链接或代理软件")}`;
+      return;
+    }
+    const supHtml = r.claude_supported
+      ? `<span style="color:var(--green);font-weight:600">✓ Claude 官方支持地区</span>`
+      : `<span style="color:var(--red);font-weight:700">🚨 警告：${esc(r.country)}（${esc(r.country_cn)}）属于 Claude 不支持地区，极易封号，请换节点！</span>`;
+    box.className = "precheck-box show " + (r.claude_supported ? "ok" : "err");
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px">
+        <b style="color:var(--green)">✓ 隧道实测连通：${esc(r.summary)}</b>
+        ${supHtml}
+      </div>
+      <div class="pc-grid">
+        <div><span style="color:var(--dim)">真实出口 IP：</span><b style="font-family:var(--mono)">${esc(r.ip)}</b></div>
+        <div><span style="color:var(--dim)">定位具体城市：</span><b>${esc(r.city ? r.city + ", " + r.country : r.country)}</b></div>
+        <div><span style="color:var(--dim)">将匹配城市时区：</span><b style="font-family:var(--mono)">${esc(r.timezone)}</b></div>
+        <div><span style="color:var(--dim)">容器英文地区：</span><b style="font-family:var(--mono)">${esc(r.lang)}（纯英文）</b></div>
+      </div>`;
+  } catch (e) {
+    box.className = "precheck-box show err";
+    box.innerHTML = `<b style="color:var(--red)">✗ 预检请求异常：</b>${esc(e.message)}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "⚡ 一键预检（实测连通性 + 真实出口 IP + 具体城市时区）";
+  }
+}
+
+async function submitEnvModal() {
+  const btn = document.getElementById("btnModalSubmit");
+  if (MODAL_MODE === "create") {
+    const name = document.getElementById("fName").value.trim();
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || name === "default" || name === "all") {
+      alert("请输入合法的环境标识名（小写字母、数字、连字符，如 work 或 sg-01，不能叫 default/all）");
+      return;
+    }
+    const payload = {
+      name,
+      note: document.getElementById("fNote").value.trim(),
+      mode: OUTLET_MODE,
+      port: document.getElementById("fPort").value.trim(),
+      node_url: document.getElementById("fNodeUrl").value.trim(),
+      sub_node: document.getElementById("fSubNode").value.trim(),
+      hostrun: document.getElementById("fHostrun").value === "1"
+    };
+    if (OUTLET_MODE === "node" && !payload.node_url) { alert("请粘贴该环境绑定的 VPN 节点或订阅链接"); return; }
+    btn.disabled = true; btn.textContent = "正在创建...";
+    try {
+      const r = await api("/api/create", payload);
+      if (!r.ok) { alert(r.error || "创建失败"); return; }
+      closeEnvModal();
+      await loadState();
+      if (r.task_id) watchTask(r.task_id, `正在启动新环境「${name}」...`);
+    } finally {
+      btn.disabled = false; btn.textContent = "创建并启动环境";
+    }
+  } else {
+    const payload = {
+      instance: EDIT_INSTANCE,
+      note: document.getElementById("fEditNote").value.trim(),
+      mode: OUTLET_MODE,
+      port: document.getElementById("fPort").value.trim(),
+      node_url: document.getElementById("fNodeUrl").value.trim(),
+      sub_node: document.getElementById("fSubNode").value.trim()
+    };
+    if (OUTLET_MODE === "node" && !payload.node_url) { alert("请粘贴 VPN 节点或订阅链接"); return; }
+    btn.disabled = true; btn.textContent = "正在保存并应用...";
+    try {
+      const r = await api("/api/update-outlet", payload);
+      if (!r.ok) { alert(r.error || "保存失败"); return; }
+      closeEnvModal();
+      await loadState();
+      if (r.task_id) watchTask(r.task_id, `正在热切换「${EDIT_INSTANCE}」网关并做防漏校验...`);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+}
+
+async function startEnv(name) {
+  const r = await api("/api/action", { instance: name, action: "start" });
+  if (!r.ok) { alert(r.error || "启动失败"); return; }
+  if (r.task_id) watchTask(r.task_id, `正在启动环境「${name}」...`);
+}
+
+async function stopEnv(name) {
+  const r = await api("/api/action", { instance: name, action: "stop" });
+  if (!r.ok) { alert(r.error || "停止失败"); return; }
+  await loadState();
+}
+
+async function openDesktop(name, sameWindow) {
+  const r = await api("/api/action", { instance: name, action: "open", same_window: !!sameWindow });
+  if (!r.ok) { alert(r.error || "打开失败"); return; }
+  if (r.blocked) {
+    showRiskModal(name, r, !!sameWindow);
+    return;
+  }
+  if (sameWindow && r.url) {
+    window.location.href = r.url;
+  }
+}
+
+function showRiskModal(name, r, sameWindow) {
+  const body = document.getElementById("riskBody");
+  if (r.reason === "unsupported_region") {
+    body.innerHTML = `
+      <p style="color:var(--red);font-weight:700">🚨 检测到环境「${esc(name)}」当前出口位于 Claude 官方不支持地区：${esc(r.current_ip)}（${esc(r.current_country)}）！</p>
+      <p>继续打开极易导致无法登录或触发账号封禁。强烈建议先点击「更换节点/端口」切到美国、新加坡、英国、日本、欧盟等受支持地区节点。</p>`;
+  } else {
+    body.innerHTML = `
+      <p>检测到环境「<b>${esc(name)}</b>」的当前出口 IP 与上次锁定记录不一致，已先自动拦截以保护账号安全：</p>
+      <ul style="padding-left:18px;color:#cbd5e1">
+        <li>原锁定出口 IP：<code style="color:var(--gold2)">${esc(r.locked_ip)}</code></li>
+        <li>当前新出口 IP：<code style="color:var(--red)">${esc(r.current_ip)}</code>（${esc(r.current_city ? r.current_city + ", " : "")}${esc(r.current_country)} · ${esc(r.current_tz)}）</li>
+      </ul>
+      <p style="color:var(--muted);font-size:12.5px">注：若你明确是主动更换了同地区新节点并确认打开，容器内部已构建好的城市时区与语言仍将保持永久锁定不变，并将基准 IP 更新为新 IP。</p>`;
+  }
+  const btn = document.getElementById("btnAcceptRisk");
+  btn.onclick = async () => {
+    closeRiskModal();
+    const res = await api("/api/action", {
+      instance: name,
+      action: "accept-ip-and-open",
+      new_ip: r.current_ip,
+      country: r.current_country,
+      same_window: !!sameWindow
+    });
+    if (sameWindow && res && res.url) {
+      window.location.href = res.url;
+      return;
+    }
+    await loadState();
+  };
+  document.getElementById("riskModal").classList.add("open");
+}
+
+function closeRiskModal() {
+  document.getElementById("riskModal").classList.remove("open");
+}
+
+async function openClaudeTerm(name) {
+  const r = await api("/api/action", { instance: name, action: "claude-terminal" });
+  if (!r.ok) alert(r.error || "唤起终端失败");
+}
+
+async function runBoxCheck(name) {
+  document.getElementById("checkModalTitle").textContent = `环境「${name}」隐私与断网防漏自检（box-check）`;
+  document.getElementById("checkModalPre").textContent = "正在容器内执行全项自检与国内外双出口核验，请稍候...";
+  document.getElementById("checkModal").classList.add("open");
+  const r = await api("/api/action", { instance: name, action: "box-check" });
+  document.getElementById("checkModalPre").textContent = r.ok ? r.output : (r.error || "自检执行失败");
+}
+
+async function deleteEnv(name) {
+  const input = prompt(`确认永久删除隔离环境「${name}」及其独立数据卷（里面的登录态会一并删除）？\n请输入环境名 "${name}" 确认：`);
+  if (input !== name) return;
+  const r = await api("/api/action", { instance: name, action: "delete", confirm_name: name });
+  if (!r.ok) { alert(r.error || "删除失败"); return; }
+  await loadState();
+}
+
+function watchTask(taskId, title) {
+  ACTIVE_TASK = taskId;
+  document.getElementById("taskTitle").textContent = title;
+  document.getElementById("taskLog").textContent = "任务已启动，正在读取实时输出...\n";
+  document.getElementById("taskDrawer").classList.add("show");
+
+  const timer = setInterval(async () => {
+    if (ACTIVE_TASK !== taskId) { clearInterval(timer); return; }
+    try {
+      const r = await api(`/api/task?id=${encodeURIComponent(taskId)}`);
+      if (!r.ok) { clearInterval(timer); return; }
+      const pre = document.getElementById("taskLog");
+      pre.textContent = r.log || "(等待输出...)";
+      pre.scrollTop = pre.scrollHeight;
+      if (!r.running) {
+        clearInterval(timer);
+        document.getElementById("taskTitle").textContent =
+          r.exit_code === 0 ? "✓ 操作已完成" : `✗ 操作结束（退出码 ${r.exit_code}）`;
+        await loadState();
+      }
+    } catch (e) {
+      clearInterval(timer);
+    }
+  }, 1000);
+}
+
+document.getElementById("btnRefresh").onclick = loadState;
+document.getElementById("btnNewEnv").onclick = openCreateModal;
+loadState();
+setInterval(() => { if (!document.querySelector(".backdrop.open")) loadState(); }, 8000);
+</script>
+</body>
+</html>

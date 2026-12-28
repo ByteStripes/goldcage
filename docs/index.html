@@ -277,7 +277,7 @@ const apps=[
  ["Claude Duet","桌面上的独立网页应用入口。"],
  ["一键升级","桌面图标 Update Claude 或终端里的 box-update，同时检查桌面版、命令行版、Chrome 和插件；后台每天自动检查一次。"],
  ["中文输入","中文用你电脑上的输入法打；内置 keysync 模块，减少远程桌面的错字和丢字。"],
- ["一机多开 · 独立 IP","双击 new-instance 新建一套：独立端口、数据卷与硬件身份，可分别导入不同 VPN 节点链接实现多环境 IP 100% 物理隔离。"]
+ ["一机多开 · 可视化启动器","内置原生免依赖启动器（自动安装本机 GoldCage 应用）：集中查看所有环境属性、导入节点一键预检出口城市时区，独立窗口一键操作多套 Claude。"]
 ];
 document.getElementById("apps").innerHTML=apps.map(([t,d])=>`<div class="app"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 

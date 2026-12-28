@@ -1372,3 +1372,54 @@ EOS
   if [ "$isnew" = 1 ]; then echo "已在桌面放了「GoldCage 金丝笼」图标，以后双击它就能直接打开。"; fi
   return 0
 }
+
+# 在本机 /Applications/GoldCage.app（无写权限时退回 ~/Applications/GoldCage.app）安装原生启动器应用：
+# 点击即可无黑框唤起独立 App 窗口，查看/创建多套隔离环境、导入节点链接并直接进入窗口操作 Claude。
+install_goldcage_app() {
+  local apps_dir="/Applications" app exe want img
+  if [ ! -w "$apps_dir" ]; then
+    apps_dir="$HOME/Applications"
+    mkdir -p "$apps_dir" 2>/dev/null || return 0
+  fi
+  app="$apps_dir/GoldCage.app"
+  exe="$app/Contents/MacOS/GoldCageLauncher"
+  want="$(printf '%s\n' \
+    '#!/bin/bash' \
+    'export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"' \
+    "REPO='$PWD'" \
+    'cd "$REPO" || exit 1' \
+    'exec /bin/bash "$REPO/mac/launcher.command" >/tmp/goldcage-app.log 2>&1'
+  )"
+
+  if [ -d "$app" ] && [ "$(cat "$exe" 2>/dev/null)" = "$want" ]; then
+    return 0
+  fi
+
+  rm -rf "$app"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" || return 0
+  cat > "$app/Contents/Info.plist" <<'EOS'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>GoldCage</string>
+  <key>CFBundleDisplayName</key><string>GoldCage</string>
+  <key>CFBundleIdentifier</key><string>local.goldcage.manager</string>
+  <key>CFBundleExecutable</key><string>GoldCageLauncher</string>
+  <key>CFBundleIconFile</key><string>GoldCage</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>2</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOS
+  printf '%s\n' "$want" > "$exe"
+  chmod 755 "$exe"
+  img="$(mktemp -d)"
+  sips -z 256 256 docs/assets/apple-touch-icon.png --out "$img/icon.png" >/dev/null 2>&1 \
+    && sips -s format icns "$img/icon.png" --out "$app/Contents/Resources/GoldCage.icns" >/dev/null 2>&1 || true
+  rm -rf "$img"
+  touch "$app"
+  echo "  ✓ 已在本机安装应用：${app}（启动台 / 程序坞 / Spotlight 直接打开 GoldCage 独立窗口操作 Claude）"
+  return 0
+}

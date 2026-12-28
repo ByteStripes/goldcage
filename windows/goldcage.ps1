@@ -1543,7 +1543,12 @@ function Start-Box([bool]$OpenBrowser = $true) {
     if ($OpenBrowser) {
         Open-Desktop $url
         Write-Host "GoldCage 已启动：$url（建议用 Chrome 或 Edge 打开，剪贴板才能双向使用）" -ForegroundColor Green
-        Update-DesktopShortcut $url
+        if ($script:CurrentInstance -eq 'default') { Update-DesktopShortcut $url }
+        $launcherSrv = Join-Path $Root 'launcher\server.ps1'
+        if (Test-Path -LiteralPath $launcherSrv) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $launcherSrv -InstallOnly *> $null
+            Write-Host "  ✓ 已在桌面与开始菜单安装「GoldCage」应用，点击即可独立窗口管理多环境并操作 Claude" -ForegroundColor Green
+        }
     }
     # 署名声明：GoldCage 由 jidouqie 免费提供（抖音「吉豆茄」）；作者自用（LICENSE_KEY 哈希匹配）时不显示
     if (-not (Test-AuthorMode)) {

@@ -227,7 +227,8 @@ http://127.0.0.1:3000
 
 | 操作 | 桌面内操作 | Mac 脚本 | Windows 脚本（测试版） | 命令行 |
 |---|---|---|---|---|
-| 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `windows\start.bat`，之后也可以双击桌面图标 | `docker compose up -d` |
+| **可视化多环境启动器（推荐 · 独立 App 窗口管理多环境/导入预检节点/一键操作 Claude）** | — | 双击 `mac/launcher.command`（运行后自动安装 **`/Applications/GoldCage.app`**） | 双击 `windows\launcher.bat`（运行后自动安装桌面与开始菜单 **`GoldCage`** 应用） | — |
+| 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后直接从启动台点 **`GoldCage.app`** | 双击 `windows\start.bat`，之后直接点桌面/开始菜单 **`GoldCage`** | `docker compose up -d` |
 | **本机原生终端直连 Claude Code（免开远程桌面，支持传参与 `--shell`）** | — | 双击或在终端运行 `mac/claude.command` | 双击或在终端运行 `windows\claude.bat` | `docker compose exec -u abc desktop box-claude` |
 | 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
 | **新建一套（多开 · 支持各自导入独立节点 IP）** | — | 双击 `mac/new-instance.command` | 双击 `windows\new-instance.bat` | 见下文"一机多开" |
@@ -249,7 +250,9 @@ Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command wo
 - **身份**：主机名、硬件身份、machine-id 各自随机生成；
 - **网络出口完全物理隔离**：每套拥有自己独立的 `sing-box` 网关容器，**强烈推荐多开时为每套环境分别选 `[2]` 导入各自独立的 VPN 节点链接**（例如默认实例导美国节点 A，`work` 实例导新加坡或英国节点 B），无需在宿主机开多个代理软件，即可实现两套环境的出口 IP、城市时区与英文地区 100% 物理隔离、绝不混用。
 
-**新建**：Mac 双击 `mac/new-instance.command`（Windows 双击 `windows\new-instance.bat`），输入名字（例如 `work`），选择 `[2]` 粘贴这套专属的 VPN 节点链接（或选 `[1]` 指定代理端口），脚本会自动生成 `instances/work/` 下的独立配置、自动匹配该节点所在城市时区并启动。后期想单独修改某一套的节点，双击 `config` 选择对应实例或直接编辑 `instances/work/.env` 即可。
+**新建与可视化管理（推荐用启动器）**：
+- **图形化启动器一键管理**：Mac 双击 `mac/launcher.command`（运行一次后会在本机安装 **`/Applications/GoldCage.app`**，启动台 / Spotlight / 程序坞随时点开），Windows 双击 `windows\launcher.bat`（自动在桌面与开始菜单安装 **`GoldCage`** 应用）。在独立 App 窗口里可以直观看到当前共有几套 Claude 隔离环境及每套的绑定节点/端口、真实出口 IP、锁定城市与时区、硬件身份等完整属性；点「＋ 新建 Claude 隔离环境」粘贴 VPN 节点或订阅链接后，可先点 **「⚡ 一键预检」** 实测出口 IP 与城市时区再创建启动，并可直接在独立窗口内进入任意一套环境操作 Claude。
+- **脚本快捷新建**：也可直接双击 `mac/new-instance.command`（Windows 双击 `windows\new-instance.bat`），输入名字（例如 `work`），选择 `[2]` 粘贴这套专属的 VPN 节点链接（或选 `[1]` 指定代理端口），脚本会自动生成 `instances/work/` 下的独立配置、自动匹配该节点所在城市时区并启动。后期想单独修改某一套的节点，在启动器点「更换节点/端口」、双击 `config` 或直接编辑 `instances/work/.env` 均可。
 
 **内存**：每套空闲时约占 1–2 GB，打开 Claude 和 Chrome 后会更多。每多开一套，建议在 Docker Desktop 里多分配 4–6 GB，并按需调低各套 `.env` 里的 `MEM_LIMIT`。
 
