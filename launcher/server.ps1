@@ -156,7 +156,16 @@ if (-not $Daemon) {
 }
 
 # ================= Daemon 模式：127.0.0.1 本地安全 HTTP/JSON 服务 =================
-$BootToken = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')).Substring(0, 32)
+$TokenFile = Join-Path $Root '.launcher-token'
+$BootToken = ''
+if (Test-Path -LiteralPath $TokenFile) {
+    $savedTok = (Get-Content -LiteralPath $TokenFile -Raw -Encoding UTF8).Trim()
+    if ($savedTok -match '^[0-9a-f]{32}$') { $BootToken = $savedTok }
+}
+if (-not $BootToken) {
+    $BootToken = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')).Substring(0, 32)
+    [IO.File]::WriteAllText($TokenFile, "$BootToken`n", (New-Object Text.UTF8Encoding($false)))
+}
 $Listener = $null
 $Port = $ListenPort
 for ($try = 0; $try -lt 40; $try++) {

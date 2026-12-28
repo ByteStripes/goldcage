@@ -2,6 +2,7 @@
 .env
 .env.local
 .launcher-state
+.launcher-token
 .launcher-tasks/
 launcher/goldcage.ico
 launcher/GoldCageApp.vbs

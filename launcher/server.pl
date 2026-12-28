@@ -43,11 +43,29 @@ my $ROOT = dec_utf8($ROOT_RAW);
 
 my $REQ_PORT   = int($ENV{LAUNCHER_PORT} // 3399);
 my $STATE_FILE = "$ROOT/.launcher-state";
+my $TOKEN_FILE = "$ROOT/.launcher-token";
 my $TASK_DIR   = "$ROOT/.launcher-tasks";
 mkdir(fs_bytes($TASK_DIR), 0700) unless d_exists($TASK_DIR);
 
+# 持久化本机专属防跨站 Token（权限 0600 仅当前系统用户可读；服务重启后已打开的窗口仍无缝有效，不再报 Invalid launcher token）
 my @HEX = ('0'..'9', 'a'..'f');
-my $BOOT_TOKEN = join('', map { $HEX[int(rand(16))] } 1..32);
+my $BOOT_TOKEN = '';
+if (f_exists($TOKEN_FILE)) {
+    if (open(my $tfh, '<:raw', fs_bytes($TOKEN_FILE))) {
+        my $saved = <$tfh> // '';
+        close($tfh);
+        $saved =~ s/\s+//g;
+        $BOOT_TOKEN = $saved if $saved =~ /^[0-9a-f]{32}$/;
+    }
+}
+if (!$BOOT_TOKEN) {
+    $BOOT_TOKEN = join('', map { $HEX[int(rand(16))] } 1..32);
+    if (open(my $tfh, '>:raw', fs_bytes($TOKEN_FILE))) {
+        chmod(0600, fs_bytes($TOKEN_FILE));
+        print $tfh "$BOOT_TOKEN\n";
+        close($tfh);
+    }
+}
 
 $SIG{PIPE} = 'IGNORE';
 
