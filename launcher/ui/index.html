@@ -76,7 +76,7 @@ button, input, select, textarea {
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) { border-color: #3a4660; background: #1a2130; }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn:disabled { opacity: 0.55; cursor: wait; }
 .btn.primary {
   background: linear-gradient(180deg, #ecc258, #d8a838);
   border-color: #e5b84b;
@@ -90,11 +90,6 @@ button, input, select, textarea {
   color: var(--gold2);
 }
 .btn.gold-ghost:hover:not(:disabled) { background: rgba(229,184,75,0.2); }
-.btn.green {
-  background: var(--green-bg);
-  border-color: rgba(56, 211, 153, 0.35);
-  color: var(--green);
-}
 .btn.danger {
   background: transparent;
   border-color: rgba(248, 113, 113, 0.3);
@@ -102,8 +97,29 @@ button, input, select, textarea {
 }
 .btn.danger:hover:not(:disabled) { background: var(--red-bg); }
 .btn.sm { padding: 5px 10px; font-size: 12.5px; border-radius: 7px; }
+.icon-edit {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 6px;
+  border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(255,255,255,0.04);
+  color: var(--muted); font-size: 12px; cursor: pointer;
+}
+.icon-edit:hover { color: var(--gold2); border-color: var(--line-gold); background: var(--gold-bg); }
 
 .container { max-width: 1180px; margin: 0 auto; padding: 22px 24px 80px; }
+
+.toast {
+  position: fixed; top: 70px; right: 24px; z-index: 90;
+  max-width: 440px;
+  padding: 11px 16px; border-radius: 10px;
+  background: #1a2130; border: 1px solid var(--line-gold);
+  color: var(--fg); font-size: 13px;
+  box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+  display: none;
+}
+.toast.show { display: block; }
+.toast.err { border-color: rgba(248,113,113,0.55); background: #261318; color: #fecaca; }
+.toast.ok  { border-color: rgba(56,211,153,0.5); background: #10241e; color: #bbf7d0; }
 
 .stats-row {
   display: grid;
@@ -133,9 +149,23 @@ button, input, select, textarea {
   align-items: center; justify-content: space-between; gap: 12px;
 }
 
+.orphan-box {
+  background: rgba(229, 184, 75, 0.08);
+  border: 1px dashed var(--line-gold);
+  border-radius: 12px;
+  padding: 13px 16px;
+  margin-bottom: 16px;
+  display: none;
+}
+.orphan-box.show { display: block; }
+.orphan-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 0; flex-wrap: wrap;
+}
+
 .section-hdr {
   display: flex; align-items: center; justify-content: space-between;
-  margin: 6px 0 12px;
+  margin: 6px 0 12px; flex-wrap: wrap; gap: 8px;
 }
 .section-hdr h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--fg); }
 .section-hdr span { font-size: 12.5px; color: var(--muted); }
@@ -157,13 +187,14 @@ button, input, select, textarea {
   flex-wrap: wrap;
   margin-bottom: 14px;
 }
-.env-title-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.env-title-group { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .env-index {
   font-family: var(--mono); font-size: 11.5px; color: var(--gold2);
   background: var(--gold-bg); border: 1px solid var(--line-gold);
   padding: 2px 8px; border-radius: 6px; font-weight: 600;
 }
 .env-name { font-size: 17px; font-weight: 700; letter-spacing: 0.2px; }
+.env-slug { font-family: var(--mono); font-size: 11.5px; color: var(--dim); }
 .env-note {
   font-size: 12.5px; color: var(--muted);
   background: rgba(255,255,255,0.04);
@@ -174,24 +205,11 @@ button, input, select, textarea {
   padding: 2.5px 9px; border-radius: 999px;
   font-size: 12px; font-weight: 600;
 }
-.badge.run { background: var(--green-bg); color: var(--green); border: 1px solid rgba(56,211,153,0.3); }
+.badge.run  { background: var(--green-bg); color: var(--green); border: 1px solid rgba(56,211,153,0.3); }
 .badge.stop { background: rgba(148,158,179,0.1); color: var(--muted); border: 1px solid rgba(148,158,179,0.2); }
 .badge.node { background: var(--gold-bg); color: var(--gold2); border: 1px solid var(--line-gold); }
 .badge.port { background: var(--blue-bg); color: var(--blue); border: 1px solid rgba(96,165,250,0.3); }
 .badge.disc { background: rgba(167,139,250,0.14); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.35); }
-.orphan-box {
-  background: rgba(229, 184, 75, 0.08);
-  border: 1px dashed var(--line-gold);
-  border-radius: 12px;
-  padding: 13px 16px;
-  margin-bottom: 16px;
-  display: none;
-}
-.orphan-box.show { display: block; }
-.orphan-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 6px 0; flex-wrap: wrap;
-}
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .badge.run .dot { box-shadow: 0 0 8px var(--green); }
 
@@ -288,7 +306,7 @@ button, input, select, textarea {
   display: none;
 }
 .precheck-box.show { display: block; }
-.precheck-box.ok { border-color: rgba(56,211,153,0.4); }
+.precheck-box.ok  { border-color: rgba(56,211,153,0.4); }
 .precheck-box.err { border-color: rgba(248,113,113,0.45); }
 .pc-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px;
@@ -301,7 +319,6 @@ button, input, select, textarea {
   border-top: 1px solid var(--line);
 }
 
-/* Task Drawer */
 .task-drawer {
   position: fixed; right: 20px; bottom: 20px; z-index: 45;
   width: min(560px, calc(100vw - 40px));
@@ -330,11 +347,11 @@ button, input, select, textarea {
 .footer-note {
   margin-top: 28px; text-align: center; font-size: 12px; color: var(--dim);
 }
-.footer-note a { color: var(--muted); text-decoration: none; }
-.footer-note a:hover { color: var(--gold2); }
 </style>
 </head>
 <body>
+
+<div class="toast" id="toastBox"></div>
 
 <header class="topbar">
   <div class="brand">
@@ -353,7 +370,7 @@ button, input, select, textarea {
 <main class="container">
   <div class="banner-warn" id="dockerBanner">
     <div id="dockerBannerMsg">检测到 Docker Desktop 当前未运行，启动或新建环境前请先启动 Docker Desktop。</div>
-    <button class="btn sm" type="button" onclick="loadState()">重新检测</button>
+    <button class="btn sm" type="button" data-act="refresh">重新检测</button>
   </div>
 
   <div class="orphan-box" id="orphanBox"></div>
@@ -379,7 +396,7 @@ button, input, select, textarea {
 
   <div class="section-hdr">
     <h2 id="listTitle">环境列表</h2>
-    <span>每个环境拥有独立端口、数据卷、伪装硬件身份、锁定城市时区与内核级 nftables 断流防漏保护</span>
+    <span>支持任意自定义环境名（点名称旁「✎ 改名」）；每套拥有独立端口、数据卷、伪装硬件身份、锁定城市时区与内核硬断流保护</span>
   </div>
 
   <section class="env-list" id="envList"></section>
@@ -389,40 +406,55 @@ button, input, select, textarea {
   </div>
 </main>
 
+<!-- 自定义改名弹窗（秒改不重启容器） -->
+<div class="backdrop" id="renameModal">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-hdr">
+      <h3>✎ 自定义环境名称与备注</h3>
+      <button class="close-x" type="button" data-close="renameModal">×</button>
+    </div>
+    <div class="field">
+      <label>环境显示名称（支持中文、英文、数字、Emoji）</label>
+      <input class="input" id="rDisplayName" placeholder="例如：主力美区 Pro 号 / 新加坡二号机">
+    </div>
+    <div class="field">
+      <label>备注标签（选填）</label>
+      <input class="input" id="rNote" placeholder="例如：日常写代码 / 独立海外业务号">
+    </div>
+    <div class="modal-ftr">
+      <button class="btn" type="button" data-close="renameModal">取消</button>
+      <button class="btn primary" type="button" id="btnSaveRename">保存名称（无需重启）</button>
+    </div>
+  </div>
+</div>
+
 <!-- 新建 / 编辑出口 弹窗 -->
 <div class="backdrop" id="envModal">
   <div class="modal">
     <div class="modal-hdr">
       <h3 id="modalTitle">新建 Claude 隔离环境</h3>
-      <button class="close-x" type="button" onclick="closeEnvModal()">×</button>
+      <button class="close-x" type="button" data-close="envModal">×</button>
     </div>
 
-    <div id="createOnlyFields">
-      <div class="row2">
-        <div class="field">
-          <label>环境标识名（英文小写/数字/连字符）</label>
-          <input class="input" id="fName" placeholder="例如：work、sg-pro、uk-02">
-        </div>
-        <div class="field">
-          <label>环境备注说明（选填，方便区分账号）</label>
-          <input class="input" id="fNote" placeholder="例如：新加坡 Pro 主力号">
-        </div>
+    <div class="row2">
+      <div class="field">
+        <label>环境名称（支持任意中文 / 英文自定义）</label>
+        <input class="input" id="fDisplayName" placeholder="例如：新加坡二号机、英国测试号、work">
       </div>
-    </div>
-
-    <div id="editOnlyNoteField" class="field" style="display:none">
-      <label>环境备注说明（方便在列表中区分账号用途）</label>
-      <input class="input" id="fEditNote" placeholder="例如：美西主力号 / 英国二号环境">
+      <div class="field">
+        <label>备注标签（选填，方便区分账号）</label>
+        <input class="input" id="fNote" placeholder="例如：Pro 订阅二号">
+      </div>
     </div>
 
     <div class="field">
       <label>选择这套环境的网络出口绑定方式</label>
       <div class="mode-tabs">
-        <button type="button" class="mode-tab active" id="tabNode" onclick="switchMode('node')">
+        <button type="button" class="mode-tab active" id="tabNode">
           <div class="t1">🔗 导入独立 VPN 节点 / 订阅链接</div>
           <div class="t2">推荐多开！容器直连节点，对本机 VPN 零依赖，多套 IP 100% 物理隔离</div>
         </button>
-        <button type="button" class="mode-tab" id="tabPort" onclick="switchMode('port')">
+        <button type="button" class="mode-tab" id="tabPort">
           <div class="t1">🔌 使用本机 / 局域网代理端口</div>
           <div class="t2">复用本机 Clash / v2rayN 等全局混合端口（如 7890）</div>
         </button>
@@ -435,7 +467,7 @@ button, input, select, textarea {
         <textarea class="textarea" id="fNodeUrl" placeholder="支持 vless:// 、hy2:// 、hysteria2:// 、trojan:// 、vmess:// 、ss:// 、tuic:// 、socks5:// 或 https:// 订阅链接"></textarea>
         <div class="hint" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span>若填 https:// 多节点订阅链接，可点右侧按钮列出订阅内节点选择：</span>
-          <button class="btn sm" type="button" id="btnParseSub" onclick="parseSubNodes()">解析订阅节点列表</button>
+          <button class="btn sm" type="button" id="btnParseSub">解析订阅节点列表</button>
         </div>
       </div>
       <div class="field" id="subSelectField" style="display:none">
@@ -457,7 +489,7 @@ button, input, select, textarea {
     </div>
 
     <div>
-      <button class="btn gold-ghost" type="button" id="btnPrecheck" onclick="runPrecheck()">⚡ 一键预检（实测连通性 + 真实出口 IP + 具体城市时区）</button>
+      <button class="btn gold-ghost" type="button" id="btnPrecheck">⚡ 一键预检（实测连通性 + 真实出口 IP + 具体城市时区）</button>
       <div class="precheck-box" id="precheckBox"></div>
     </div>
 
@@ -470,8 +502,27 @@ button, input, select, textarea {
     </div>
 
     <div class="modal-ftr">
-      <button class="btn" type="button" onclick="closeEnvModal()">取消</button>
-      <button class="btn primary" type="button" id="btnModalSubmit" onclick="submitEnvModal()">创建并启动环境</button>
+      <button class="btn" type="button" data-close="envModal">取消</button>
+      <button class="btn primary" type="button" id="btnModalSubmit">创建并启动环境</button>
+    </div>
+  </div>
+</div>
+
+<!-- 删除环境二次确认弹窗（不用浏览器原生 prompt，避免 --app 模式拦截） -->
+<div class="backdrop" id="deleteModal">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-hdr">
+      <h3 style="color:var(--red)">确认永久删除隔离环境</h3>
+      <button class="close-x" type="button" data-close="deleteModal">×</button>
+    </div>
+    <p id="deletePromptText" style="font-size:13.5px;color:#cbd5e1"></p>
+    <div class="field">
+      <label id="deleteConfirmLabel">请输入环境标识确认删除：</label>
+      <input class="input" id="fDeleteConfirm" placeholder="">
+    </div>
+    <div class="modal-ftr">
+      <button class="btn" type="button" data-close="deleteModal">取消</button>
+      <button class="btn danger" type="button" id="btnConfirmDelete">确认永久删除</button>
     </div>
   </div>
 </div>
@@ -481,11 +532,11 @@ button, input, select, textarea {
   <div class="modal" style="max-width:520px">
     <div class="modal-hdr">
       <h3 style="color:var(--gold2)">⚠ 出口 IP 安全守卫拦截</h3>
-      <button class="close-x" type="button" onclick="closeRiskModal()">×</button>
+      <button class="close-x" type="button" data-close="riskModal">×</button>
     </div>
     <div id="riskBody" style="font-size:13.5px;line-height:1.65"></div>
     <div class="modal-ftr">
-      <button class="btn" type="button" onclick="closeRiskModal()">阻断并取消（推荐先检查节点）</button>
+      <button class="btn" type="button" data-close="riskModal">阻断并取消（推荐先检查节点）</button>
       <button class="btn danger" type="button" id="btnAcceptRisk">我已知晓并接受风险，继续打开</button>
     </div>
   </div>
@@ -496,7 +547,7 @@ button, input, select, textarea {
   <div class="modal" style="max-width:740px">
     <div class="modal-hdr">
       <h3 id="checkModalTitle">隐私与防漏自检报告（box-check）</h3>
-      <button class="close-x" type="button" onclick="document.getElementById('checkModal').classList.remove('open')">×</button>
+      <button class="close-x" type="button" data-close="checkModal">×</button>
     </div>
     <pre class="task-log" id="checkModalPre" style="max-height:58vh;background:#0a0d14;border:1px solid var(--line);border-radius:10px"></pre>
   </div>
@@ -506,7 +557,7 @@ button, input, select, textarea {
 <div class="task-drawer" id="taskDrawer">
   <div class="task-hdr">
     <span id="taskTitle">正在执行 Docker 操作...</span>
-    <button class="btn sm" type="button" onclick="document.getElementById('taskDrawer').classList.remove('show')">收起</button>
+    <button class="btn sm" type="button" id="btnHideTask">收起</button>
   </div>
   <pre class="task-log" id="taskLog"></pre>
 </div>
@@ -514,15 +565,26 @@ button, input, select, textarea {
 <script>
 const TOKEN = window.__GC_TOKEN__ || "";
 let STATE = null;
-let MODAL_MODE = "create"; // "create" | "edit"
+let MODAL_MODE = "create";
 let EDIT_INSTANCE = "";
+let RENAME_INSTANCE = "";
+let DELETE_TARGET = null;
 let OUTLET_MODE = "node";
 let ACTIVE_TASK = null;
+let TOAST_TIMER = null;
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   }[c]));
+}
+
+function showToast(msg, kind) {
+  const el = document.getElementById("toastBox");
+  el.textContent = msg;
+  el.className = "toast show " + (kind || "");
+  if (TOAST_TIMER) clearTimeout(TOAST_TIMER);
+  TOAST_TIMER = setTimeout(() => { el.className = "toast"; }, 4200);
 }
 
 async function api(path, body) {
@@ -535,17 +597,35 @@ async function api(path, body) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(path, opts);
-  return await res.json();
+  if (res.status === 403) {
+    window.location.reload();
+    return { ok: false, error: "正在自动同步新会话..." };
+  }
+  const data = await res.json();
+  return data;
 }
 
-async function loadState() {
+function findInst(idKey) {
+  return (STATE && STATE.instances || []).find(x => (x.id || x.name) === idKey);
+}
+
+async function loadState(showFeedback) {
+  const btn = document.getElementById("btnRefresh");
+  if (showFeedback && btn) { btn.disabled = true; btn.textContent = "↻ 刷新中..."; }
   try {
     const d = await api("/api/state");
-    if (!d.ok) return;
+    if (!d.ok) {
+      showToast(d.error || "读取环境状态失败", "err");
+      return;
+    }
     STATE = d;
     renderState(d);
+    if (showFeedback) showToast("✓ 环境状态已刷新", "ok");
   } catch (e) {
-    document.getElementById("platformSub").textContent = "启动器本地服务连接已断开（可重新双击 launcher 启动）";
+    document.getElementById("platformSub").textContent = "启动器本地服务已断开（重新点击 GoldCage 应用即可拉起）";
+    if (showFeedback) showToast("本地启动器服务未连接，请重新打开 GoldCage 应用", "err");
+  } finally {
+    if (showFeedback && btn) { btn.disabled = false; btn.textContent = "↻ 刷新状态"; }
   }
 }
 
@@ -557,9 +637,7 @@ function renderState(d) {
     document.getElementById("footerNotice").style.display = "none";
   }
 
-  const banner = document.getElementById("dockerBanner");
-  banner.style.display = d.docker.running ? "none" : "flex";
-
+  document.getElementById("dockerBanner").style.display = d.docker.running ? "none" : "flex";
   document.getElementById("stTotal").textContent = d.summary.total;
   document.getElementById("stRunning").textContent = d.summary.running;
   document.getElementById("stStoppedNote").textContent = `已停止 ${d.summary.stopped}`;
@@ -582,30 +660,31 @@ function renderState(d) {
   const orphans = d.orphan_volumes || [];
   if (orphans.length > 0) {
     obox.className = "orphan-box show";
-    obox.innerHTML = `<div style="font-weight:600;color:var(--gold2);margin-bottom:6px">🔍 自动检测到 ${orphans.length} 个本机历史安装遗留的数据卷（保留着原有的 Claude / Chrome 登录数据，尚未接入当前面板）：</div>` +
+    obox.innerHTML = `<div style="font-weight:600;color:var(--gold2);margin-bottom:6px">🔍 自动检测到 ${orphans.length} 个本机历史安装遗留的数据卷（保留原有登录态，尚未绑定面板）：</div>` +
       orphans.map(v => `
         <div class="orphan-item">
           <span>数据卷：<code style="font-family:var(--mono);color:var(--fg)">${esc(v)}</code></span>
-          <button class="btn sm gold-ghost" type="button" onclick="adoptVolume('${esc(v)}')">一键认领并接入面板</button>
+          <button class="btn sm gold-ghost" type="button" data-act="adopt-vol" data-vol="${esc(v)}">一键认领并接入面板</button>
         </div>`).join("");
   } else {
     obox.className = "orphan-box";
     obox.innerHTML = "";
   }
 
-  const box = document.getElementById("envList");
-  box.innerHTML = d.instances.map((it, idx) => renderCard(it, idx + 1)).join("");
+  document.getElementById("envList").innerHTML = d.instances.map((it, idx) => renderCard(it, idx + 1)).join("");
 }
 
 function renderCard(it, num) {
   const isRun = it.status === "running";
+  const idKey = it.id || it.name;
+  const dispName = it.display_name || it.name;
+  const slugTag = (dispName !== it.name) ? `<span class="env-slug">(${esc(it.name)})</span>` : "";
+
   const stBadge = isRun
     ? `<span class="badge run"><span class="dot"></span>运行中 · :${esc(it.desktop_port)}</span>`
     : `<span class="badge stop"><span class="dot"></span>已停止 · :${esc(it.desktop_port)}</span>`;
 
-  let modeBadge = "";
-  let outletMain = "";
-  let outletSub = "";
+  let modeBadge = "", outletMain = "", outletSub = "";
   if (it.proxy_mode === "node") {
     modeBadge = `<span class="badge node">独立节点直连 · ${esc((it.outlet_proto || "NODE").toUpperCase())}</span>`;
     outletMain = it.outlet_label || it.outlet_endpoint || "已绑定节点";
@@ -629,11 +708,10 @@ function renderCard(it, num) {
   const hrTxt = it.hostrun_enabled ? "已开启宿主机互通 (hostrun)" : "纯隔离模式（不挂真机）";
   const noteHtml = it.note ? `<span class="env-note">${esc(it.note)}</span>` : "";
   const discHtml = it.discovered_label ? `<span class="badge disc">${esc(it.discovered_label)}</span>` : "";
-  const idKey = it.id || it.name;
   const hwTxt = it.hardware_model ? `${it.hostname || "已生成"} · ${it.hardware_model}` : (it.hostname || "首次启动随机生成");
 
   const delBtn = (!it.is_external && it.name !== "default")
-    ? `<button class="btn sm danger" type="button" onclick="deleteEnv('${esc(idKey)}')">删除</button>`
+    ? `<button class="btn sm danger" type="button" data-act="delete" data-id="${esc(idKey)}">删除</button>`
     : "";
 
   return `
@@ -641,7 +719,9 @@ function renderCard(it, num) {
     <div class="env-top">
       <div class="env-title-group">
         <span class="env-index">#${num}</span>
-        <span class="env-name">${esc(it.name)}</span>
+        <span class="env-name">${esc(dispName)}</span>
+        ${slugTag}
+        <button class="icon-edit" type="button" data-act="rename" data-id="${esc(idKey)}" title="自定义修改环境名称与备注">✎ 改名</button>
         ${noteHtml}
         ${discHtml}
         ${stBadge}
@@ -649,14 +729,14 @@ function renderCard(it, num) {
       </div>
       <div class="env-actions">
         ${isRun
-          ? `<button class="btn sm primary" type="button" onclick="openDesktop('${esc(idKey)}', false)">窗口操作 Claude</button>
-             <button class="btn sm" type="button" onclick="openDesktop('${esc(idKey)}', true)" title="直接在当前窗口切入该 Claude 桌面">当前窗进入</button>
-             <button class="btn sm" type="button" onclick="openClaudeTerm('${esc(idKey)}')">Claude 终端</button>
-             <button class="btn sm" type="button" onclick="runBoxCheck('${esc(idKey)}')">防漏自检</button>
-             <button class="btn sm gold-ghost" type="button" onclick="openEditModal('${esc(idKey)}')">更换节点/端口</button>
-             <button class="btn sm" type="button" onclick="stopEnv('${esc(idKey)}')">停止</button>`
-          : `<button class="btn sm primary" type="button" onclick="startEnv('${esc(idKey)}')">启动并打开窗口</button>
-             <button class="btn sm gold-ghost" type="button" onclick="openEditModal('${esc(idKey)}')">配置节点/端口</button>
+          ? `<button class="btn sm primary" type="button" data-act="open-win" data-id="${esc(idKey)}">窗口操作 Claude</button>
+             <button class="btn sm" type="button" data-act="open-here" data-id="${esc(idKey)}" title="直接在当前窗口切入该 Claude 桌面">当前窗进入</button>
+             <button class="btn sm" type="button" data-act="claude-term" data-id="${esc(idKey)}">Claude 终端</button>
+             <button class="btn sm" type="button" data-act="box-check" data-id="${esc(idKey)}">防漏自检</button>
+             <button class="btn sm gold-ghost" type="button" data-act="edit-outlet" data-id="${esc(idKey)}">更换节点/端口</button>
+             <button class="btn sm" type="button" data-act="stop" data-id="${esc(idKey)}">停止</button>`
+          : `<button class="btn sm primary" type="button" data-act="start" data-id="${esc(idKey)}">启动并打开窗口</button>
+             <button class="btn sm gold-ghost" type="button" data-act="edit-outlet" data-id="${esc(idKey)}">配置节点/端口</button>
              ${delBtn}`
         }
       </div>
@@ -682,6 +762,9 @@ function renderCard(it, num) {
   </article>`;
 }
 
+function openModal(id)  { document.getElementById(id).classList.add("open"); }
+function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+
 function switchMode(m) {
   OUTLET_MODE = m;
   document.getElementById("tabNode").classList.toggle("active", m === "node");
@@ -691,55 +774,75 @@ function switchMode(m) {
   document.getElementById("precheckBox").className = "precheck-box";
 }
 
+function openRenameModal(idKey) {
+  const it = findInst(idKey);
+  if (!it) return;
+  RENAME_INSTANCE = idKey;
+  document.getElementById("rDisplayName").value = it.display_name || it.name;
+  document.getElementById("rNote").value = it.note || "";
+  openModal("renameModal");
+  setTimeout(() => document.getElementById("rDisplayName").focus(), 40);
+}
+
+async function saveRename() {
+  const disp = document.getElementById("rDisplayName").value.trim();
+  const note = document.getElementById("rNote").value.trim();
+  if (!disp) { showToast("环境名称不能为空", "err"); return; }
+  const btn = document.getElementById("btnSaveRename");
+  btn.disabled = true; btn.textContent = "保存中...";
+  try {
+    const r = await api("/api/rename", { instance: RENAME_INSTANCE, display_name: disp, note });
+    if (!r.ok) { showToast(r.error || "改名失败", "err"); return; }
+    closeModal("renameModal");
+    showToast(`✓ 已更新名称为「${disp}」`, "ok");
+    await loadState(false);
+  } finally {
+    btn.disabled = false; btn.textContent = "保存名称（无需重启）";
+  }
+}
+
 function openCreateModal() {
   MODAL_MODE = "create";
   EDIT_INSTANCE = "";
   document.getElementById("modalTitle").textContent = "＋ 新建 Claude 隔离环境";
-  document.getElementById("createOnlyFields").style.display = "block";
   document.getElementById("createHostrunField").style.display = "block";
-  document.getElementById("editOnlyNoteField").style.display = "none";
   document.getElementById("btnModalSubmit").textContent = "创建并启动环境";
-  document.getElementById("fName").value = "";
+  document.getElementById("fDisplayName").value = "";
   document.getElementById("fNote").value = "";
   document.getElementById("fNodeUrl").value = "";
   document.getElementById("fSubNode").value = "";
   document.getElementById("subSelectField").style.display = "none";
   document.getElementById("fPort").value = STATE && STATE.project_prefix === "goldcage-author" ? "3066" : "7890";
   switchMode("node");
-  document.getElementById("envModal").classList.add("open");
+  openModal("envModal");
 }
 
 function openEditModal(idKey) {
-  const it = (STATE && STATE.instances || []).find(x => (x.id || x.name) === idKey);
+  const it = findInst(idKey);
   if (!it) return;
   MODAL_MODE = "edit";
   EDIT_INSTANCE = idKey;
-  document.getElementById("modalTitle").textContent = `修改环境「${it.name}」的网络出口与备注`;
-  document.getElementById("createOnlyFields").style.display = "none";
+  document.getElementById("modalTitle").textContent = `修改「${it.display_name || it.name}」的名称与网络出口`;
   document.getElementById("createHostrunField").style.display = "none";
-  document.getElementById("editOnlyNoteField").style.display = "block";
-  document.getElementById("btnModalSubmit").textContent = it.status === "running" ? "保存并热切换网关" : "保存出口配置";
-  document.getElementById("fEditNote").value = it.note || "";
+  document.getElementById("btnModalSubmit").textContent = it.status === "running" ? "保存并热切换网关" : "保存配置";
+  document.getElementById("fDisplayName").value = it.display_name || it.name;
+  document.getElementById("fNote").value = it.note || "";
   document.getElementById("fNodeUrl").value = it.proxy_node_url || "";
   document.getElementById("fSubNode").value = it.proxy_sub_node || "";
   document.getElementById("subSelectField").style.display = "none";
   document.getElementById("fPort").value = it.proxy_port || "7890";
   switchMode(it.proxy_mode === "node" ? "node" : "port");
-  document.getElementById("envModal").classList.add("open");
-}
-
-function closeEnvModal() {
-  document.getElementById("envModal").classList.remove("open");
+  openModal("envModal");
 }
 
 async function parseSubNodes() {
   const url = document.getElementById("fNodeUrl").value.trim();
-  if (!url) { alert("请先粘贴 https:// 订阅链接"); return; }
+  if (!url) { showToast("请先粘贴 https:// 订阅链接", "err"); return; }
   const btn = document.getElementById("btnParseSub");
   btn.disabled = true; btn.textContent = "拉取解析中...";
   try {
     const r = await api("/api/parse-sub", { url });
-    if (!r.ok) { alert(r.error || "解析订阅失败"); return; }
+    if (!r.ok) { showToast(r.error || "解析订阅失败", "err"); return; }
     const sel = document.getElementById("fSubSelect");
     sel.innerHTML = r.nodes.map(n =>
       `<option value="${esc(n.index)}">[${esc(n.index)}] ${esc(n.name)} (${esc(n.proto)} · ${esc(n.endpoint)})</option>`
@@ -747,6 +850,7 @@ async function parseSubNodes() {
     sel.onchange = () => { document.getElementById("fSubNode").value = sel.value; };
     document.getElementById("fSubNode").value = r.nodes[0] ? r.nodes[0].index : "1";
     document.getElementById("subSelectField").style.display = "block";
+    showToast(`✓ 已解析出 ${r.nodes.length} 个节点`, "ok");
   } finally {
     btn.disabled = false; btn.textContent = "解析订阅节点列表";
   }
@@ -761,8 +865,8 @@ async function runPrecheck() {
     node_url: document.getElementById("fNodeUrl").value.trim(),
     sub_node: document.getElementById("fSubNode").value.trim()
   };
-  if (OUTLET_MODE === "node" && !payload.node_url) { alert("请先粘贴 VPN 节点分享链接或订阅链接"); return; }
-  if (OUTLET_MODE === "port" && !payload.port) { alert("请先填写代理端口号"); return; }
+  if (OUTLET_MODE === "node" && !payload.node_url) { showToast("请先粘贴 VPN 节点分享链接或订阅链接", "err"); return; }
+  if (OUTLET_MODE === "port" && !payload.port) { showToast("请先填写代理端口号", "err"); return; }
 
   btn.disabled = true; btn.textContent = "⏳ 正在拉起隔离测试桥探测出口 IP 与城市时区...";
   box.className = "precheck-box show";
@@ -800,14 +904,13 @@ async function runPrecheck() {
 
 async function submitEnvModal() {
   const btn = document.getElementById("btnModalSubmit");
+  const disp = document.getElementById("fDisplayName").value.trim();
+  if (!disp) { showToast("请输入环境名称（支持中文或英文）", "err"); return; }
+
   if (MODAL_MODE === "create") {
-    const name = document.getElementById("fName").value.trim();
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || name === "default" || name === "all") {
-      alert("请输入合法的环境标识名（小写字母、数字、连字符，如 work 或 sg-01，不能叫 default/all）");
-      return;
-    }
     const payload = {
-      name,
+      name: disp,
+      display_name: disp,
       note: document.getElementById("fNote").value.trim(),
       mode: OUTLET_MODE,
       port: document.getElementById("fPort").value.trim(),
@@ -815,135 +918,203 @@ async function submitEnvModal() {
       sub_node: document.getElementById("fSubNode").value.trim(),
       hostrun: document.getElementById("fHostrun").value === "1"
     };
-    if (OUTLET_MODE === "node" && !payload.node_url) { alert("请粘贴该环境绑定的 VPN 节点或订阅链接"); return; }
-    btn.disabled = true; btn.textContent = "正在创建...";
+    if (OUTLET_MODE === "node" && !payload.node_url) { showToast("请粘贴该环境绑定的 VPN 节点或订阅链接", "err"); return; }
+    btn.disabled = true; btn.textContent = "⏳ 正在创建...";
     try {
       const r = await api("/api/create", payload);
-      if (!r.ok) { alert(r.error || "创建失败"); return; }
-      closeEnvModal();
-      await loadState();
-      if (r.task_id) watchTask(r.task_id, `正在启动新环境「${name}」...`);
+      if (!r.ok) { showToast(r.error || "创建失败", "err"); return; }
+      closeModal("envModal");
+      showToast(`✓ 已创建环境「${disp}」，正在启动容器...`, "ok");
+      await loadState(false);
+      if (r.task_id) watchTask(r.task_id, `正在启动新环境「${disp}」...`);
     } finally {
       btn.disabled = false; btn.textContent = "创建并启动环境";
     }
   } else {
     const payload = {
       instance: EDIT_INSTANCE,
-      note: document.getElementById("fEditNote").value.trim(),
+      display_name: disp,
+      note: document.getElementById("fNote").value.trim(),
       mode: OUTLET_MODE,
       port: document.getElementById("fPort").value.trim(),
       node_url: document.getElementById("fNodeUrl").value.trim(),
       sub_node: document.getElementById("fSubNode").value.trim()
     };
-    if (OUTLET_MODE === "node" && !payload.node_url) { alert("请粘贴 VPN 节点或订阅链接"); return; }
-    btn.disabled = true; btn.textContent = "正在保存并应用...";
+    if (OUTLET_MODE === "node" && !payload.node_url) { showToast("请粘贴 VPN 节点或订阅链接", "err"); return; }
+    btn.disabled = true; btn.textContent = "⏳ 正在保存并应用...";
     try {
       const r = await api("/api/update-outlet", payload);
-      if (!r.ok) { alert(r.error || "保存失败"); return; }
-      closeEnvModal();
-      await loadState();
-      if (r.task_id) watchTask(r.task_id, `正在热切换「${EDIT_INSTANCE}」网关并做防漏校验...`);
+      if (!r.ok) { showToast(r.error || "保存失败", "err"); return; }
+      closeModal("envModal");
+      showToast(`✓ 环境「${disp}」配置已更新生效`, "ok");
+      await loadState(false);
+      if (r.task_id) watchTask(r.task_id, `正在热切换「${disp}」网关...`);
     } finally {
       btn.disabled = false;
     }
   }
 }
 
-async function startEnv(name) {
-  const r = await api("/api/action", { instance: name, action: "start" });
-  if (!r.ok) { alert(r.error || "启动失败"); return; }
-  if (r.task_id) watchTask(r.task_id, `正在启动环境「${name}」...`);
-}
-
-async function stopEnv(name) {
-  const r = await api("/api/action", { instance: name, action: "stop" });
-  if (!r.ok) { alert(r.error || "停止失败"); return; }
-  await loadState();
-}
-
-async function openDesktop(name, sameWindow) {
-  const r = await api("/api/action", { instance: name, action: "open", same_window: !!sameWindow });
-  if (!r.ok) { alert(r.error || "打开失败"); return; }
-  if (r.blocked) {
-    showRiskModal(name, r, !!sameWindow);
+function launchDesktopWindow(url, slug, sameWindow) {
+  if (sameWindow) {
+    window.location.href = url;
     return;
   }
-  if (sameWindow && r.url) {
-    window.location.href = r.url;
+  const w = window.open(url, "goldcage_env_" + slug, "popup=yes,width=1440,height=900,menubar=no,toolbar=no,location=no,status=no,resizable=yes");
+  if (w) {
+    w.focus();
+  } else {
+    window.location.href = url;
   }
 }
 
-function showRiskModal(name, r, sameWindow) {
+async function openDesktop(idKey, sameWindow, btnEl) {
+  const it = findInst(idKey);
+  const orig = btnEl ? btnEl.textContent : "";
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "⏳ 校验出口..."; }
+  try {
+    const r = await api("/api/action", { instance: idKey, action: "open", same_window: !!sameWindow });
+    if (!r.ok) { showToast(r.error || "打开失败", "err"); return; }
+    if (r.blocked) {
+      showRiskModal(idKey, r, !!sameWindow);
+      return;
+    }
+    const targetUrl = r.url || (it && it.url);
+    if (targetUrl) {
+      launchDesktopWindow(targetUrl, (it ? it.name : "default"), !!sameWindow);
+    }
+  } catch (e) {
+    showToast("请求失败：" + e.message, "err");
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = orig; }
+  }
+}
+
+function showRiskModal(idKey, r, sameWindow) {
+  const it = findInst(idKey);
+  const disp = it ? (it.display_name || it.name) : idKey;
   const body = document.getElementById("riskBody");
   if (r.reason === "unsupported_region") {
     body.innerHTML = `
-      <p style="color:var(--red);font-weight:700">🚨 检测到环境「${esc(name)}」当前出口位于 Claude 官方不支持地区：${esc(r.current_ip)}（${esc(r.current_country)}）！</p>
+      <p style="color:var(--red);font-weight:700">🚨 检测到环境「${esc(disp)}」当前出口位于 Claude 官方不支持地区：${esc(r.current_ip)}（${esc(r.current_country)}）！</p>
       <p>继续打开极易导致无法登录或触发账号封禁。强烈建议先点击「更换节点/端口」切到美国、新加坡、英国、日本、欧盟等受支持地区节点。</p>`;
+  } else if (r.reason === "probe_failed") {
+    body.innerHTML = `
+      <p style="color:var(--gold2);font-weight:700">⚠ 未能探测到环境「${esc(disp)}」的当前网络出口 IP（节点可能断连或代理软件未启动）。</p>
+      <p>容器内置硬件断流保护已阻断直连泄漏；你仍可打开桌面查看，或先检查节点配置。</p>`;
   } else {
     body.innerHTML = `
-      <p>检测到环境「<b>${esc(name)}</b>」的当前出口 IP 与上次锁定记录不一致，已先自动拦截以保护账号安全：</p>
+      <p>检测到环境「<b>${esc(disp)}</b>」的当前出口 IP 与上次锁定记录不一致，已先自动拦截以保护账号安全：</p>
       <ul style="padding-left:18px;color:#cbd5e1">
         <li>原锁定出口 IP：<code style="color:var(--gold2)">${esc(r.locked_ip)}</code></li>
         <li>当前新出口 IP：<code style="color:var(--red)">${esc(r.current_ip)}</code>（${esc(r.current_city ? r.current_city + ", " : "")}${esc(r.current_country)} · ${esc(r.current_tz)}）</li>
       </ul>
-      <p style="color:var(--muted);font-size:12.5px">注：若你明确是主动更换了同地区新节点并确认打开，容器内部已构建好的城市时区与语言仍将保持永久锁定不变，并将基准 IP 更新为新 IP。</p>`;
+      <p style="color:var(--muted);font-size:12.5px">注：若确认继续，容器内已锁定的城市时区与语言仍保持不变，基准 IP 将更新为新 IP。</p>`;
   }
   const btn = document.getElementById("btnAcceptRisk");
   btn.onclick = async () => {
-    closeRiskModal();
+    closeModal("riskModal");
     const res = await api("/api/action", {
-      instance: name,
+      instance: idKey,
       action: "accept-ip-and-open",
-      new_ip: r.current_ip,
-      country: r.current_country,
+      new_ip: r.current_ip || "",
+      country: r.current_country || "",
       same_window: !!sameWindow
     });
-    if (sameWindow && res && res.url) {
-      window.location.href = res.url;
-      return;
-    }
-    await loadState();
+    const targetUrl = (res && res.url) || r.url || (it && it.url);
+    if (targetUrl) launchDesktopWindow(targetUrl, (it ? it.name : "default"), !!sameWindow);
+    await loadState(false);
   };
-  document.getElementById("riskModal").classList.add("open");
+  openModal("riskModal");
 }
 
-function closeRiskModal() {
-  document.getElementById("riskModal").classList.remove("open");
+async function startEnv(idKey, btnEl) {
+  const it = findInst(idKey);
+  const disp = it ? (it.display_name || it.name) : idKey;
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "⏳ 启动中..."; }
+  try {
+    const r = await api("/api/action", { instance: idKey, action: "start" });
+    if (!r.ok) { showToast(r.error || "启动失败", "err"); return; }
+    if (r.task_id) watchTask(r.task_id, `正在启动环境「${disp}」...`);
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = "启动并打开窗口"; }
+  }
 }
 
-async function openClaudeTerm(name) {
-  const r = await api("/api/action", { instance: name, action: "claude-terminal" });
-  if (!r.ok) alert(r.error || "唤起终端失败");
+async function stopEnv(idKey, btnEl) {
+  const it = findInst(idKey);
+  const disp = it ? (it.display_name || it.name) : idKey;
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "⏳ 停止中..."; }
+  try {
+    const r = await api("/api/action", { instance: idKey, action: "stop" });
+    if (!r.ok) { showToast(r.error || "停止失败", "err"); return; }
+    showToast(`✓ 环境「${disp}」已停止（登录数据完整保留）`, "ok");
+    await loadState(false);
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = "停止"; }
+  }
 }
 
-async function runBoxCheck(name) {
-  document.getElementById("checkModalTitle").textContent = `环境「${name}」隐私与断网防漏自检（box-check）`;
-  document.getElementById("checkModalPre").textContent = "正在容器内执行全项自检与国内外双出口核验，请稍候...";
-  document.getElementById("checkModal").classList.add("open");
-  const r = await api("/api/action", { instance: name, action: "box-check" });
-  document.getElementById("checkModalPre").textContent = r.ok ? r.output : (r.error || "自检执行失败");
+async function openClaudeTerm(idKey, btnEl) {
+  const orig = btnEl ? btnEl.textContent : "";
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "⏳ 唤起中..."; }
+  try {
+    const r = await api("/api/action", { instance: idKey, action: "claude-terminal" });
+    if (!r.ok) { showToast(r.error || "唤起终端失败", "err"); return; }
+    showToast("✓ 已在本机终端窗口启动 Claude Code", "ok");
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = orig; }
+  }
 }
 
-async function deleteEnv(name) {
-  const input = prompt(`确认永久删除隔离环境「${name}」及其独立数据卷（里面的登录态会一并删除）？\n请输入环境名 "${name}" 确认：`);
-  if (input !== name) return;
-  const r = await api("/api/action", { instance: name, action: "delete", confirm_name: name });
-  if (!r.ok) { alert(r.error || "删除失败"); return; }
-  await loadState();
+async function runBoxCheck(idKey) {
+  const it = findInst(idKey);
+  const disp = it ? (it.display_name || it.name) : idKey;
+  document.getElementById("checkModalTitle").textContent = `环境「${disp}」隐私与断网防漏自检（box-check）`;
+  document.getElementById("checkModalPre").textContent = "正在容器内执行全项自检与国内外双出口核验，请稍候（约 3–8 秒）...";
+  openModal("checkModal");
+  const r = await api("/api/action", { instance: idKey, action: "box-check" });
+  document.getElementById("checkModalPre").textContent = r.ok ? r.output : ("自检执行失败：\n" + (r.error || "未知错误"));
+}
+
+function openDeleteModal(idKey) {
+  const it = findInst(idKey);
+  if (!it) return;
+  DELETE_TARGET = it;
+  document.getElementById("deletePromptText").textContent =
+    `即将永久删除环境「${it.display_name || it.name}」及其独立数据卷 ${it.data_volume}（里面的 Claude 与 Chrome 登录态会一并清除，不可恢复）。`;
+  document.getElementById("deleteConfirmLabel").textContent = `请输入标识名「${it.name}」确认删除：`;
+  document.getElementById("fDeleteConfirm").value = "";
+  document.getElementById("fDeleteConfirm").placeholder = it.name;
+  openModal("deleteModal");
+}
+
+async function confirmDeleteEnv() {
+  if (!DELETE_TARGET) return;
+  const val = document.getElementById("fDeleteConfirm").value.trim();
+  if (val !== DELETE_TARGET.name) {
+    showToast(`输入不匹配，请输入「${DELETE_TARGET.name}」`, "err");
+    return;
+  }
+  const btn = document.getElementById("btnConfirmDelete");
+  btn.disabled = true; btn.textContent = "⏳ 删除中...";
+  try {
+    const r = await api("/api/action", { instance: (DELETE_TARGET.id || DELETE_TARGET.name), action: "delete", confirm_name: DELETE_TARGET.name });
+    if (!r.ok) { showToast(r.error || "删除失败", "err"); return; }
+    closeModal("deleteModal");
+    showToast(`✓ 已删除环境「${DELETE_TARGET.display_name || DELETE_TARGET.name}」`, "ok");
+    await loadState(false);
+  } finally {
+    btn.disabled = false; btn.textContent = "确认永久删除";
+  }
 }
 
 async function adoptVolume(volName) {
-  const suggested = volName.replace(/^(desktop-|goldcage-author-|goldcage-|claudebox-)/, "").replace(/(_config|-home)$/, "") || "imported";
-  const safeDef = /^[a-z0-9][a-z0-9-]*$/.test(suggested) && suggested !== "default" && suggested !== "all" ? suggested : "legacy-01";
-  const name = prompt(`将该历史数据卷「${volName}」认领接入面板（原有 Claude / Chrome 登录态完整保留）。\n请给这套恢复的环境起个标识名（小写字母/数字/连字符）：`, safeDef);
-  if (!name) return;
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || name === "all") {
-    alert("环境名只能用小写字母、数字和连字符");
-    return;
-  }
-  const r = await api("/api/adopt-volume", { volume: volName, name: name.trim() });
-  if (!r.ok) { alert(r.error || "认领失败"); return; }
-  await loadState();
+  const suggested = volName.replace(/^(desktop-|goldcage-author-|goldcage-|claudebox-)/, "").replace(/(_config|-home)$/, "") || "历史环境";
+  const r = await api("/api/adopt-volume", { volume: volName, name: suggested });
+  if (!r.ok) { showToast(r.error || "认领失败", "err"); return; }
+  showToast(`✓ 已认领数据卷 ${volName}`, "ok");
+  await loadState(false);
 }
 
 function watchTask(taskId, title) {
@@ -964,7 +1135,7 @@ function watchTask(taskId, title) {
         clearInterval(timer);
         document.getElementById("taskTitle").textContent =
           r.exit_code === 0 ? "✓ 操作已完成" : `✗ 操作结束（退出码 ${r.exit_code}）`;
-        await loadState();
+        await loadState(false);
       }
     } catch (e) {
       clearInterval(timer);
@@ -972,10 +1143,43 @@ function watchTask(taskId, title) {
   }, 1000);
 }
 
-document.getElementById("btnRefresh").onclick = loadState;
+// 统一事件委托（避免特殊字符拼进 inline onclick 造成点击失效）
+document.addEventListener("click", e => {
+  const closeEl = e.target.closest("[data-close]");
+  if (closeEl) { closeModal(closeEl.getAttribute("data-close")); return; }
+
+  const actEl = e.target.closest("[data-act]");
+  if (!actEl) return;
+  const act = actEl.getAttribute("data-act");
+  const id  = actEl.getAttribute("data-id") || "";
+
+  if (act === "refresh")     loadState(true);
+  else if (act === "rename")      openRenameModal(id);
+  else if (act === "open-win")    openDesktop(id, false, actEl);
+  else if (act === "open-here")   openDesktop(id, true, actEl);
+  else if (act === "claude-term") openClaudeTerm(id, actEl);
+  else if (act === "box-check")   runBoxCheck(id);
+  else if (act === "edit-outlet") openEditModal(id);
+  else if (act === "start")       startEnv(id, actEl);
+  else if (act === "stop")        stopEnv(id, actEl);
+  else if (act === "delete")      openDeleteModal(id);
+  else if (act === "adopt-vol")   adoptVolume(actEl.getAttribute("data-vol"));
+});
+
+document.getElementById("btnRefresh").onclick = () => loadState(true);
 document.getElementById("btnNewEnv").onclick = openCreateModal;
-loadState();
-setInterval(() => { if (!document.querySelector(".backdrop.open")) loadState(); }, 8000);
+document.getElementById("btnSaveRename").onclick = saveRename;
+document.getElementById("tabNode").onclick = () => switchMode("node");
+document.getElementById("tabPort").onclick = () => switchMode("port");
+document.getElementById("btnParseSub").onclick = parseSubNodes;
+document.getElementById("btnPrecheck").onclick = runPrecheck;
+document.getElementById("btnModalSubmit").onclick = submitEnvModal;
+document.getElementById("btnConfirmDelete").onclick = confirmDeleteEnv;
+document.getElementById("btnHideTask").onclick = () => document.getElementById("taskDrawer").classList.remove("show");
+document.getElementById("rDisplayName").addEventListener("keydown", e => { if (e.key === "Enter") saveRename(); });
+
+loadState(false);
+setInterval(() => { if (!document.querySelector(".backdrop.open")) loadState(false); }, 8000);
 </script>
 </body>
 </html>

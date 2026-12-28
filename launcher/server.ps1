@@ -342,6 +342,7 @@ function Get-LauncherState {
         $instList.Add([ordered]@{
             id                    = $nm
             name                  = $nm
+            display_name          = $(if ($em['BOX_DISPLAY_NAME']) { [string]$em['BOX_DISPLAY_NAME'] } else { $nm })
             note                  = [string]$em['BOX_NOTE']
             project               = $(if ($dinfo) { $dinfo.project } else { $proj })
             is_external           = $false
@@ -605,8 +606,28 @@ while ($true) {
                 $client.Close(); continue
             }
 
+            if ($path -eq '/api/rename') {
+                $inst = [string]$jb.instance
+                $disp = ([string]$jb.display_name).Trim()
+                if (-not $disp) {
+                    Send-JsonResponse $stream '200 OK' @{ ok = $false; error = '环境名称不能为空' }
+                } else {
+                    $ef = if ($inst -eq 'default') { Join-Path $Root '.env' } else { Join-Path $Root "instances\$inst\.env" }
+                    Write-EnvKey $ef 'BOX_DISPLAY_NAME' $disp
+                    if ($null -ne $jb.note) { Write-EnvKey $ef 'BOX_NOTE' ([string]$jb.note) }
+                    Send-JsonResponse $stream '200 OK' @{ ok = $true; display_name = $disp }
+                }
+                $client.Close(); continue
+            }
+
             if ($path -eq '/api/create') {
-                $nm = [string]$jb.name
+                $rawTitle = if ($jb.display_name) { ([string]$jb.display_name).Trim() } else { ([string]$jb.name).Trim() }
+                $nm = $rawTitle
+                if ($nm -notmatch '^[a-z0-9][a-z0-9\-]*$' -or $nm -in @('default', 'all') -or (Test-Path -LiteralPath (Join-Path $Root "instances\$nm"))) {
+                    $idx = 2
+                    while (Test-Path -LiteralPath (Join-Path $Root "instances\env-$idx")) { $idx++ }
+                    $nm = "env-$idx"
+                }
                 $tArgs = @('-File', $GoldCagePs1, '-Action', 'new-instance', '-Instance', $nm, '-Auto')
                 if (-not $jb.hostrun) { $tArgs += '-PureIsolation' }
                 if ($jb.mode -eq 'node') {
@@ -616,18 +637,20 @@ while ($true) {
                     $tArgs += @('-Proxy', [string]$jb.port)
                 }
                 $tid = Start-LauncherTask $tArgs
-                if ($jb.note) {
-                    Start-Sleep -Milliseconds 600
-                    $ef = Join-Path $Root "instances\$nm\.env"
-                    if (Test-Path -LiteralPath $ef) { Write-EnvKey $ef 'BOX_NOTE' ([string]$jb.note) }
+                Start-Sleep -Milliseconds 700
+                $ef = Join-Path $Root "instances\$nm\.env"
+                if (Test-Path -LiteralPath $ef) {
+                    Write-EnvKey $ef 'BOX_DISPLAY_NAME' $rawTitle
+                    if ($jb.note) { Write-EnvKey $ef 'BOX_NOTE' ([string]$jb.note) }
                 }
-                Send-JsonResponse $stream '200 OK' @{ ok = $true; task_id = $tid }
+                Send-JsonResponse $stream '200 OK' @{ ok = $true; name = $nm; display_name = $rawTitle; task_id = $tid }
                 $client.Close(); continue
             }
 
             if ($path -eq '/api/update-outlet') {
                 $inst = [string]$jb.instance
                 $ef = if ($inst -eq 'default') { Join-Path $Root '.env' } else { Join-Path $Root "instances\$inst\.env" }
+                if ($jb.display_name) { Write-EnvKey $ef 'BOX_DISPLAY_NAME' ([string]$jb.display_name).Trim() }
                 Write-EnvKey $ef 'BOX_NOTE' ([string]$jb.note)
                 if ($jb.mode -eq 'node') {
                     Write-EnvKey $ef 'PROXY_MODE' 'node'
@@ -670,22 +693,19 @@ while ($true) {
                         $ip = [string]$go.ip; $cc = ([string]$go.country).ToUpperInvariant(); $tz = [string]$go.timezone; $ct = [string]$go.city
                         $locked = [string]$em['BOX_LOCKED_IP']
                         if ($cc -in @('CN','HK','MO','RU','BY','IR','KP','CU','SY','VE','MM','AF')) {
-                            Send-JsonResponse $stream '200 OK' @{ ok = $true; blocked = $true; reason = 'unsupported_region'; locked_ip = $locked; current_ip = $ip; current_country = $cc; current_city = $ct; current_tz = $tz }
+                            Send-JsonResponse $stream '200 OK' @{ ok = $true; blocked = $true; reason = 'unsupported_region'; url = "http://127.0.0.1:$prt"; locked_ip = $locked; current_ip = $ip; current_country = $cc; current_city = $ct; current_tz = $tz }
                         } elseif ($locked -and $ip -and $ip -ne $locked) {
-                            Send-JsonResponse $stream '200 OK' @{ ok = $true; blocked = $true; reason = 'ip_changed'; locked_ip = $locked; current_ip = $ip; current_country = $cc; current_city = $ct; current_tz = $tz }
+                            Send-JsonResponse $stream '200 OK' @{ ok = $true; blocked = $true; reason = 'ip_changed'; url = "http://127.0.0.1:$prt"; locked_ip = $locked; current_ip = $ip; current_country = $cc; current_city = $ct; current_tz = $tz }
                         } else {
-                            if (-not $same) { Open-AppWindow "http://127.0.0.1:$prt" }
                             Send-JsonResponse $stream '200 OK' @{ ok = $true; opened = $true; url = "http://127.0.0.1:$prt" }
                         }
                     } else {
-                        if (-not $same) { Open-AppWindow "http://127.0.0.1:$prt" }
                         Send-JsonResponse $stream '200 OK' @{ ok = $true; opened = $true; url = "http://127.0.0.1:$prt" }
                     }
                 } elseif ($act -eq 'accept-ip-and-open') {
                     if ($jb.new_ip -and ([string]$jb.country) -notin @('CN','HK','MO','RU','BY','IR','KP','CU','SY','VE','MM','AF')) {
                         Write-EnvKey $ef 'BOX_LOCKED_IP' ([string]$jb.new_ip)
                     }
-                    if (-not $same) { Open-AppWindow "http://127.0.0.1:$prt" }
                     Send-JsonResponse $stream '200 OK' @{ ok = $true; opened = $true; url = "http://127.0.0.1:$prt" }
                 } elseif ($act -eq 'claude-terminal') {
                     Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $GoldCagePs1, '-Action', 'claude', '-Instance', $inst) | Out-Null

@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 # GoldCage 启动器本地后台管理服务（macOS 原生 Perl 标准库实现，零第三方依赖）
 # 仅监听 127.0.0.1，通过随机启动 Token + 无 CORS 头防御外部网页跨站请求（CSRF）。
+# 全链路严格处理 UTF-8 文件系统路径（完美兼容含中文路径如「桌面」「作者版」等目录）。
 use strict;
 use warnings;
 use utf8;
@@ -15,21 +16,41 @@ binmode(STDERR, ':utf8');
 
 $ENV{PATH} = "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin:/usr/sbin:/sbin:" . ($ENV{PATH} // '');
 
-my $ROOT = abs_path(dirname(abs_path($0)) . '/..');
-chdir($ROOT) or die "无法进入项目目录 $ROOT: $!\n";
+# 操作系统边界 UTF-8 编解码辅助函数：内部一律使用解码后的 Unicode 字符，进出内核/Shell 一律转为 UTF-8 字节流
+sub fs_bytes {
+    my ($s) = @_;
+    return '' unless defined $s;
+    my $b = "$s";
+    utf8::encode($b) if utf8::is_utf8($b);
+    return $b;
+}
 
-my $REQ_PORT = int($ENV{LAUNCHER_PORT} // 3399);
+sub dec_utf8 {
+    my ($s) = @_;
+    return '' unless defined $s;
+    my $c = "$s";
+    utf8::decode($c) unless utf8::is_utf8($c);
+    return $c;
+}
+
+sub f_exists { return -f fs_bytes($_[0]); }
+sub d_exists { return -d fs_bytes($_[0]); }
+sub w_exists { return -w fs_bytes($_[0]); }
+
+my $ROOT_RAW = abs_path(dirname(abs_path($0)) . '/..');
+chdir($ROOT_RAW) or die "无法进入项目目录 $ROOT_RAW: $!\n";
+my $ROOT = dec_utf8($ROOT_RAW);
+
+my $REQ_PORT   = int($ENV{LAUNCHER_PORT} // 3399);
 my $STATE_FILE = "$ROOT/.launcher-state";
 my $TASK_DIR   = "$ROOT/.launcher-tasks";
-mkdir($TASK_DIR, 0700) unless -d $TASK_DIR;
+mkdir(fs_bytes($TASK_DIR), 0700) unless d_exists($TASK_DIR);
 
-# 生成 32 位随机防跨站 Token
 my @HEX = ('0'..'9', 'a'..'f');
 my $BOOT_TOKEN = join('', map { $HEX[int(rand(16))] } 1..32);
 
 $SIG{PIPE} = 'IGNORE';
 
-# 绑定 127.0.0.1 可用端口
 my $server;
 my $PORT = $REQ_PORT;
 for (my $try = 0; $try < 40; $try++) {
@@ -45,18 +66,18 @@ for (my $try = 0; $try < 40; $try++) {
 }
 die "无法在 127.0.0.1 绑定启动器端口\n" unless $server;
 
-if (open my $sf, '>:raw', $STATE_FILE) {
-    chmod 0600, $STATE_FILE;
+if (open(my $sf, '>:raw', fs_bytes($STATE_FILE))) {
+    chmod(0600, fs_bytes($STATE_FILE));
     print $sf "$$:$PORT\n";
-    close $sf;
+    close($sf);
 }
 
 END {
-    if (-f $STATE_FILE) {
-        if (open my $fh, '<:raw', $STATE_FILE) {
+    if (defined($STATE_FILE) && f_exists($STATE_FILE)) {
+        if (open(my $fh, '<:raw', fs_bytes($STATE_FILE))) {
             my $line = <$fh> // '';
-            close $fh;
-            unlink $STATE_FILE if $line =~ /^$$:/;
+            close($fh);
+            unlink(fs_bytes($STATE_FILE)) if $line =~ /^$$:/;
         }
     }
 }
@@ -65,21 +86,41 @@ print "GoldCage Launcher listening on http://127.0.0.1:$PORT\n";
 
 sub read_file_utf8 {
     my ($p) = @_;
-    open my $fh, '<:raw', $p or return '';
-    local $/; my $s = <$fh>; close $fh;
-    utf8::decode($s);
-    return $s;
+    open(my $fh, '<:raw', fs_bytes($p)) or return '';
+    local $/; my $s = <$fh>; close($fh);
+    return dec_utf8($s);
 }
 
 sub read_env_map {
     my ($p) = @_;
     my %m;
-    return \%m unless -f $p;
+    return \%m unless f_exists($p);
     for my $line (split /\r?\n/, read_file_utf8($p)) {
         next if $line =~ /^\s*#/ || $line !~ /^([A-Za-z0-9_]+)=(.*)$/;
         $m{$1} = $2;
     }
     return \%m;
+}
+
+sub write_env_key {
+    my ($p, $key, $val) = @_;
+    $val //= '';
+    $val =~ s/[\r\n]+/ /g;
+    my @lines = f_exists($p) ? split(/\r?\n/, read_file_utf8($p), -1) : ();
+    pop @lines if @lines && $lines[-1] eq '';
+    my $done = 0;
+    for my $ln (@lines) {
+        if (!$done && $ln =~ /^#?\Q$key\E=/) {
+            $ln = "$key=$val";
+            $done = 1;
+        }
+    }
+    push @lines, "$key=$val" unless $done;
+    my $content = join("\n", @lines) . "\n";
+    open(my $fh, '>:raw', fs_bytes($p)) or return 0;
+    print $fh fs_bytes($content);
+    close($fh);
+    return 1;
 }
 
 sub mask_node_url {
@@ -106,11 +147,10 @@ sub shell_quote {
 
 sub run_bash_capture {
     my ($script) = @_;
-    my $cmd = "/bin/bash -c " . shell_quote($script) . " 2>&1";
+    my $cmd = fs_bytes("/bin/bash -c " . shell_quote($script) . " 2>&1");
     my $out = `$cmd`;
-    my $rc  = $? >> 8;
-    utf8::decode($out);
-    return ($rc, $out);
+    my $rc  = ($? == -1) ? 1 : ($? >> 8);
+    return ($rc, dec_utf8($out));
 }
 
 sub start_async_task {
@@ -118,23 +158,22 @@ sub start_async_task {
     my $tid = sprintf("t_%d_%04d", time(), int(rand(10000)));
     my $log_file  = "$TASK_DIR/$tid.log";
     my $code_file = "$TASK_DIR/$tid.exit";
-    if (open(my $lf, '>:raw', $log_file)) { close($lf); }
+    if (open(my $lf, '>:raw', fs_bytes($log_file))) { close($lf); }
 
     my $pid = fork();
     if (defined($pid) && $pid == 0) {
-        # 双重 fork 脱离父进程托管，既不产生僵尸进程，也不影响主进程反引号读取子命令真实退出码 $?
         my $grand = fork();
         if (defined($grand) && $grand == 0) {
             close($server);
-            open STDIN,  '<', '/dev/null';
-            open STDOUT, '>>:raw', $log_file;
-            open STDERR, '>&STDOUT';
-            chdir($ROOT);
-            my $rc = system('/bin/bash', '-c', $bash_body);
+            open(STDIN,  '<', '/dev/null');
+            open(STDOUT, '>>:raw', fs_bytes($log_file));
+            open(STDERR, '>&STDOUT');
+            chdir(fs_bytes($ROOT));
+            my $rc = system('/bin/bash', '-c', fs_bytes($bash_body));
             my $exit_code = ($rc == -1) ? 1 : ($rc >> 8);
-            if (open my $cf, '>:raw', $code_file) {
+            if (open(my $cf, '>:raw', fs_bytes($code_file))) {
                 print $cf "$exit_code\n";
-                close $cf;
+                close($cf);
             }
             POSIX::_exit(0);
         }
@@ -166,9 +205,9 @@ sub is_port_open {
 
 sub parse_singbox_summary {
     my ($sb_path) = @_;
-    return ('', '', '') unless -f $sb_path;
+    return ('', '', '') unless f_exists($sb_path);
     my $raw = read_file_utf8($sb_path);
-    my $j = eval { decode_json( do { my $b = $raw; utf8::encode($b); $b } ) };
+    my $j = eval { decode_json(fs_bytes($raw)) };
     return ('', '', '') unless ref($j) eq 'HASH' && ref($j->{outbounds}) eq 'ARRAY' && @{ $j->{outbounds} };
     my $ob = $j->{outbounds}[0];
     my $proto = $ob->{type} // '';
@@ -178,7 +217,6 @@ sub parse_singbox_summary {
     return ($proto, $ep, $ob->{tag} // '');
 }
 
-# 已发现环境的路由表（支持管理当前目录下的实例，也支持自动接管本机其他目录/旧版已安装的 GoldCage / ClaudeBox 容器）
 my %ENV_REGISTRY;
 
 sub probe_live_container_meta {
@@ -197,9 +235,7 @@ fi
 [ -z "$tz" ] && [ -r /etc/timezone ] && tz=$(cat /etc/timezone)
 printf "%s|%s|%s|%s|%s|%s\n" "${v}${p:+ $p}" "$ip" "$cc" "$city" "$tz" "$lang"
 ~;
-    my $cmd = "docker exec " . shell_quote($cid) . " sh -c " . shell_quote($sh) . " 2>/dev/null";
-    my $out = `$cmd`;
-    utf8::decode($out);
+    my ($rc, $out) = run_bash_capture("docker exec " . shell_quote($cid) . " sh -c " . shell_quote($sh) . " 2>/dev/null");
     $out =~ s/\r?\n$//;
     my ($hw, $ip, $cc, $city, $tz, $lang) = split /\|/, ($out // ''), 6;
     $hw =~ s/\\ / /g if defined $hw;
@@ -229,7 +265,7 @@ sub discover_docker_projects {
         my $info = $projs{$p};
         if ($info->{net_cid}) {
             my ($nrc, $nout) = run_bash_capture("docker inspect " . shell_quote($info->{net_cid}));
-            my $arr = eval { decode_json(do { my $b = $nout; utf8::encode($b); $b }) };
+            my $arr = eval { decode_json(fs_bytes($nout)) };
             if (ref($arr) eq 'ARRAY' && @$arr) {
                 my $ins = $arr->[0];
                 $info->{hostname} = $ins->{Config}{Hostname} // '';
@@ -246,7 +282,7 @@ sub discover_docker_projects {
         }
         if ($info->{desktop_cid}) {
             my ($drc, $dout) = run_bash_capture("docker inspect " . shell_quote($info->{desktop_cid}));
-            my $arr = eval { decode_json(do { my $b = $dout; utf8::encode($b); $b }) };
+            my $arr = eval { decode_json(fs_bytes($dout)) };
             if (ref($arr) eq 'ARRAY' && @$arr) {
                 my $ins = $arr->[0];
                 for my $m (@{ $ins->{Mounts} // [] }) {
@@ -272,7 +308,7 @@ sub discover_docker_projects {
 
 sub build_instance_record {
     my ($id, $nm, $proj, $wdir, $ef, $def_port_fallback, $docker_running, $dinfo, $is_ext, $disc_label) = @_;
-    my $env = (-f $ef) ? read_env_map($ef) : {};
+    my $env = f_exists($ef) ? read_env_map($ef) : {};
     my $cenv = ($dinfo && $dinfo->{cenv}) ? $dinfo->{cenv} : {};
 
     my $prt = int($env->{DESKTOP_PORT} || ($dinfo && $dinfo->{host_port}) || $def_port_fallback);
@@ -308,7 +344,7 @@ sub build_instance_record {
         $node_label = $1;
         $node_label =~ tr/+/ /;
         $node_label =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
-        utf8::decode($node_label);
+        $node_label = dec_utf8($node_label);
     }
 
     my $locked_ip = $env->{BOX_LOCKED_IP} || ($dinfo && $dinfo->{live_ip}) || $cenv->{BOX_LOCKED_IP} || '';
@@ -326,32 +362,29 @@ sub build_instance_record {
     my $hostname  = $env->{BOX_HOSTNAME}  || ($dinfo && $dinfo->{hostname})  || '';
     my $vol       = $env->{DATA_VOLUME}   || ($dinfo && $dinfo->{data_volume}) || ($nm eq 'default' ? 'desktop_config' : "desktop-${nm}_config");
     my $hw        = ($dinfo && $dinfo->{hw}) ? $dinfo->{hw} : '';
-
-    # 自动为旧版已安装环境的 .env 回填补齐识别到的地区/主机名信息（不篡改已有值）
-    if (-f $ef && -w $ef && $dinfo) {
-        if (!$env->{BOX_CITY} && $city) {
-            run_bash_capture("cd " . shell_quote($wdir) . " && ENV_FILE=" . shell_quote($ef) . " && . mac/lib-dirs.sh 2>/dev/null && set_env BOX_CITY " . shell_quote($city));
-        }
-    }
+    my $disp_name = (defined($env->{BOX_DISPLAY_NAME}) && length($env->{BOX_DISPLAY_NAME})) ? $env->{BOX_DISPLAY_NAME} : $nm;
 
     my $inst_arg = $nm;
     if ($is_ext && $ef =~ m{/instances/([^/]+)/\.env$}) { $inst_arg = $1; }
     elsif ($is_ext) { $inst_arg = 'default'; }
 
     $ENV_REGISTRY{$id} = {
-        id       => $id,
-        name     => $nm,
-        inst_arg => $inst_arg,
-        project  => $proj,
-        workdir  => $wdir,
-        env_file => $ef,
-        sb_path  => $sb_abs,
-        is_ext   => $is_ext,
+        id           => $id,
+        name         => $nm,
+        display_name => $disp_name,
+        inst_arg     => $inst_arg,
+        project      => $proj,
+        workdir      => $wdir,
+        env_file     => $ef,
+        sb_path      => $sb_abs,
+        desktop_port => $prt,
+        is_ext       => $is_ext,
     };
 
     return {
         id                    => $id,
         name                  => $nm,
+        display_name          => $disp_name,
         note                  => ($env->{BOX_NOTE} // ''),
         project               => $proj,
         is_external           => ($is_ext ? JSON::PP::true : JSON::PP::false),
@@ -385,8 +418,8 @@ sub build_state {
     my ($author_rc) = run_bash_capture("cd " . shell_quote($ROOT) . " && . mac/lib-instance.sh && is_author");
     my $is_author = ($author_rc == 0) ? JSON::PP::true : JSON::PP::false;
 
-    if (!-f "$ROOT/.env" && -f "$ROOT/.env.example") {
-        run_bash_capture("cp .env.example .env && chmod 600 .env");
+    if (!f_exists("$ROOT/.env") && f_exists("$ROOT/.env.example")) {
+        run_bash_capture("cd " . shell_quote($ROOT) . " && cp .env.example .env && chmod 600 .env");
     }
 
     my ($d_rc, $d_out) = run_bash_capture("docker info --format '{{.NCPU}}|{{.MemTotal}}' 2>/dev/null");
@@ -411,10 +444,11 @@ sub build_state {
     my %used_volumes;
 
     my @local_names = ('default');
-    if (opendir(my $dh, "$ROOT/instances")) {
-        for my $d (sort readdir($dh)) {
+    if (opendir(my $dh, fs_bytes("$ROOT/instances"))) {
+        for my $raw_d (sort readdir($dh)) {
+            my $d = dec_utf8($raw_d);
             next if $d =~ /^\./;
-            push @local_names, $d if -f "$ROOT/instances/$d/.env";
+            push @local_names, $d if f_exists("$ROOT/instances/$d/.env");
         }
         closedir($dh);
     }
@@ -423,18 +457,15 @@ sub build_state {
     my ($run_cnt, $stop_cnt) = (0, 0);
     my $def_port_fallback = ($prefix eq 'goldcage-author') ? 3317 : 3000;
 
-    # 1) 当前工作目录下的实例（若与已存在的 Docker 容器项目匹配，自动标注「已匹配既有环境」并融合容器实时属性）
     for my $nm (@local_names) {
         my $proj = ($nm eq 'default') ? $prefix : "$prefix-$nm";
-        # 兼容旧版改名前的 claudebox 默认容器
         my $dinfo = $discovered->{$proj} || ($nm eq 'default' ? $discovered->{claudebox} : undef);
         $seen_projects{$proj} = 1;
         $seen_projects{claudebox} = 1 if $nm eq 'default' && $discovered->{claudebox};
 
         my $ef = ($nm eq 'default') ? "$ROOT/.env" : "$ROOT/instances/$nm/.env";
-        # 如果当前目录 default 尚未初始化 sing-box.json 且没有任何容器，但本机其实已有其他目录运行中的 GoldCage 环境，则优先展示真实既有环境
         my $other_real = scalar(grep { !$seen_projects{$_} } keys %$discovered);
-        if ($nm eq 'default' && !-f "$ROOT/proxy/sing-box.json" && !$dinfo && $other_real > 0) {
+        if ($nm eq 'default' && !f_exists("$ROOT/proxy/sing-box.json") && !$dinfo && $other_real > 0) {
             next;
         }
 
@@ -444,7 +475,6 @@ sub build_state {
         push @instances, $rec;
     }
 
-    # 2) 自动扫描发现本机其他目录或历史版本安装过的 GoldCage / ClaudeBox 容器环境，直接无缝接入面板管理！
     for my $proj (sort keys %$discovered) {
         next if $seen_projects{$proj};
         my $dinfo = $discovered->{$proj};
@@ -453,7 +483,7 @@ sub build_state {
         my $disp = $proj;
         if ($proj =~ /^(?:goldcage-author|goldcage|claudebox)-(.+)$/) {
             my $sub = $1;
-            if (-f "$wdir/instances/$sub/.env") {
+            if (f_exists("$wdir/instances/$sub/.env")) {
                 $ef = "$wdir/instances/$sub/.env";
             }
         }
@@ -468,7 +498,6 @@ sub build_state {
         if ($it->{status} eq 'running') { $run_cnt++; } else { $stop_cnt++; }
     }
 
-    # 3) 自动检测本机是否有历史遗留、尚未绑定任何实例的数据卷（如旧版 claudebox-home / desktop_config / desktop-*_config）
     my @orphan_vols;
     if ($docker_running) {
         my ($vrc, $vout) = run_bash_capture("docker volume ls --format '{{.Name}}' 2>/dev/null");
@@ -501,6 +530,61 @@ sub build_state {
         orphan_volumes => \@orphan_vols,
         instances      => \@instances,
     };
+}
+
+sub resolve_target_env {
+    my ($key) = @_;
+    build_state() unless %ENV_REGISTRY;
+    if (exists $ENV_REGISTRY{$key}) {
+        return $ENV_REGISTRY{$key};
+    }
+    my $prefix = get_project_prefix();
+    return {
+        id           => $key,
+        name         => $key,
+        display_name => $key,
+        inst_arg     => $key,
+        project      => ($key eq 'default' ? $prefix : "$prefix-$key"),
+        workdir      => $ROOT,
+        env_file     => ($key eq 'default' ? "$ROOT/.env" : "$ROOT/instances/$key/.env"),
+        desktop_port => ($prefix eq 'goldcage-author' ? 3317 : 3000),
+        is_ext       => 0,
+    };
+}
+
+sub generate_unique_slug {
+    my ($input) = @_;
+    $input //= '';
+    $input =~ s/^\s+|\s+$//g;
+    if ($input =~ /^[a-z0-9][a-z0-9-]*$/ && $input ne 'default' && $input ne 'all' && !d_exists("$ROOT/instances/$input")) {
+        return $input;
+    }
+    my $idx = 2;
+    while (d_exists("$ROOT/instances/env-$idx")) { $idx++; }
+    return "env-$idx";
+}
+
+sub handle_rename {
+    my ($body) = @_;
+    my $t    = resolve_target_env($body->{instance} // 'default');
+    my $disp = $body->{display_name} // '';
+    my $note = $body->{note};
+    $disp =~ s/^\s+|\s+$//g;
+    $disp =~ s/[\r\n]+/ /g;
+    return { ok => JSON::PP::false, error => '环境显示名称不能为空' } unless length $disp;
+
+    my $ef = $t->{env_file};
+    if (!f_exists($ef) && $t->{inst_arg} eq 'default' && f_exists("$t->{workdir}/.env.example")) {
+        run_bash_capture("cd " . shell_quote($t->{workdir}) . " && cp .env.example .env && chmod 600 .env");
+    }
+    return { ok => JSON::PP::false, error => "找不到该环境的配置文件：$ef" } unless f_exists($ef);
+
+    write_env_key($ef, 'BOX_DISPLAY_NAME', $disp) or return { ok => JSON::PP::false, error => '写入名称失败' };
+    if (defined $note) {
+        $note =~ s/[\r\n]+/ /g;
+        write_env_key($ef, 'BOX_NOTE', $note);
+    }
+    return { ok => JSON::PP::true, display_name => $disp };
 }
 
 sub handle_parse_sub {
@@ -579,20 +663,30 @@ sub handle_precheck {
 
 sub handle_create {
     my ($body) = @_;
-    my $name = $body->{name} // '';
+    my $raw_title = $body->{display_name} // $body->{name} // '';
+    $raw_title =~ s/^\s+|\s+$//g;
+    $raw_title =~ s/[\r\n]+/ /g;
+    return { ok => JSON::PP::false, error => '请输入环境名称（支持中文或英文）' } unless length $raw_title;
+
+    my $req_slug = $body->{slug} // $body->{name} // '';
+    $req_slug =~ s/^\s+|\s+$//g;
+    my $name;
+    if ($req_slug =~ /^[a-z0-9][a-z0-9-]*$/ && $req_slug ne 'default' && $req_slug ne 'all') {
+        return { ok => JSON::PP::false, error => "环境标识「$req_slug」已经存在，请换一个" }
+            if d_exists("$ROOT/instances/$req_slug");
+        $name = $req_slug;
+    } else {
+        $name = generate_unique_slug($raw_title);
+    }
+
     my $note = $body->{note} // '';
     my $mode = $body->{mode} // 'node';
     my $port = $body->{port} // '7890';
     my $nurl = $body->{node_url} // '';
     my $subn = $body->{sub_node} // '';
     my $hr   = $body->{hostrun} ? '1' : '0';
-
-    return { ok => JSON::PP::false, error => '环境名只能包含小写字母、数字和连字符' }
-        unless $name =~ /^[a-z0-9][a-z0-9-]*$/ && $name ne 'default' && $name ne 'all';
-    return { ok => JSON::PP::false, error => "环境「$name」已经存在" }
-        if -d "$ROOT/instances/$name";
-
     $note =~ s/[\r\n]+/ /g;
+
     my $prep = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; "
              . "base_env='.env'; [ -f \"\$base_env\" ] || base_env='.env.example'; "
              . "base_sb='proxy/sing-box.json'; [ -f \"\$base_sb\" ] || base_sb='proxy/sing-box.json.example'; "
@@ -602,6 +696,7 @@ sub handle_create {
              . "dp=\$(free_port); "
              . "set_env DESKTOP_PORT \"\$dp\"; "
              . "set_env BOX_HOSTNAME \"\$(gen_hostname)\"; "
+             . "set_env BOX_DISPLAY_NAME " . shell_quote($raw_title) . "; "
              . "set_env BOX_NOTE " . shell_quote($note) . "; "
              . "set_env DATA_VOLUME " . shell_quote("desktop-${name}_config") . "; "
              . "set_env SINGBOX_CONFIG " . shell_quote("./instances/$name/sing-box.json") . "; "
@@ -628,38 +723,20 @@ sub handle_create {
                  . "export AUTO_DEPLOY=1 NO_BROWSER=0; "
                  . ". mac/lib-instance.sh; ensure_docker; start_instance " . shell_quote($name);
     my $tid = start_async_task($task_cmd);
-    return { ok => JSON::PP::true, task_id => $tid };
-}
-
-sub resolve_target_env {
-    my ($key) = @_;
-    build_state() unless %ENV_REGISTRY;
-    if (exists $ENV_REGISTRY{$key}) {
-        return $ENV_REGISTRY{$key};
-    }
-    return {
-        id       => $key,
-        name     => $key,
-        inst_arg => $key,
-        project  => ($key eq 'default' ? get_project_prefix() : get_project_prefix() . "-$key"),
-        workdir  => $ROOT,
-        env_file => ($key eq 'default' ? "$ROOT/.env" : "$ROOT/instances/$key/.env"),
-        is_ext   => 0,
-    };
+    return { ok => JSON::PP::true, name => $name, display_name => $raw_title, task_id => $tid };
 }
 
 sub handle_adopt_volume {
     my ($body) = @_;
-    my $vol  = $body->{volume} // '';
-    my $name = $body->{name}   // '';
+    my $vol       = $body->{volume} // '';
+    my $raw_title = $body->{name}   // '';
+    $raw_title =~ s/^\s+|\s+$//g;
     return { ok => JSON::PP::false, error => '数据卷名称无效' } unless $vol =~ /^[A-Za-z0-9_.-]+$/;
-    return { ok => JSON::PP::false, error => '环境名只能包含小写字母、数字和连字符' }
-        unless $name =~ /^[a-z0-9][a-z0-9-]*$/ && $name ne 'all';
+    return { ok => JSON::PP::false, error => '请输入环境名称' } unless length $raw_title;
 
     my ($vrc) = run_bash_capture("docker volume inspect " . shell_quote($vol) . " >/dev/null 2>&1");
     return { ok => JSON::PP::false, error => "找不到数据卷 $vol" } unless $vrc == 0;
 
-    # 从既有数据卷里读取历史锁定的地区、时区与出口 IP（若有），完整保留老环境指纹
     my ($mrc, $mout) = run_bash_capture(
         "docker run --rm -v " . shell_quote("$vol:/cfg:ro") . " --entrypoint sh ghcr.io/sagernet/sing-box:latest -c "
         . shell_quote('[ -r /cfg/.region ] && . /cfg/.region; printf "%s|%s|%s|%s|%s\n" "$SAVED_COUNTRY" "$SAVED_CITY" "$SAVED_TZ" "$SAVED_LANG" "$SAVED_IP"')
@@ -667,7 +744,7 @@ sub handle_adopt_volume {
     $mout =~ s/\r?\n$//;
     my ($scc, $scity, $stz, $slang, $sip) = split /\|/, ($mout // ''), 5;
 
-    if ($name eq 'default') {
+    if ($raw_title eq 'default') {
         my $cmd = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; "
                 . "[ -f .env ] || { cp .env.example .env && chmod 600 .env; }; "
                 . "ENV_FILE=.env; set_env DATA_VOLUME " . shell_quote($vol) . "; set_env DATA_DIR ''; "
@@ -681,17 +758,18 @@ sub handle_adopt_volume {
         return $rc == 0 ? { ok => JSON::PP::true } : { ok => JSON::PP::false, error => $out };
     }
 
-    return { ok => JSON::PP::false, error => "环境「$name」已存在" } if -d "$ROOT/instances/$name";
+    my $slug = generate_unique_slug($raw_title);
     my $prep = "set -e; cd " . shell_quote($ROOT) . "; . mac/lib-instance.sh; "
              . "base_env='.env'; [ -f \"\$base_env\" ] || base_env='.env.example'; "
              . "base_sb='proxy/sing-box.json'; [ -f \"\$base_sb\" ] || base_sb='proxy/sing-box.json.example'; "
-             . "dir=\"instances/$name\"; mkdir -p \"\$dir\"; "
+             . "dir=\"instances/$slug\"; mkdir -p \"\$dir\"; "
              . "cp \"\$base_env\" \"\$dir/.env\"; cp \"\$base_sb\" \"\$dir/sing-box.json\"; chmod 600 \"\$dir/.env\"; "
-             . "instance_use " . shell_quote($name) . "; "
+             . "instance_use " . shell_quote($slug) . "; "
              . "dp=\$(free_port); set_env DESKTOP_PORT \"\$dp\"; "
              . "set_env BOX_HOSTNAME \"\$(gen_hostname)\"; "
+             . "set_env BOX_DISPLAY_NAME " . shell_quote($raw_title) . "; "
              . "set_env DATA_VOLUME " . shell_quote($vol) . "; "
-             . "set_env SINGBOX_CONFIG " . shell_quote("./instances/$name/sing-box.json") . "; "
+             . "set_env SINGBOX_CONFIG " . shell_quote("./instances/$slug/sing-box.json") . "; "
              . "set_env DATA_DIR ''; "
              . "set_env BOX_NOTE " . shell_quote("认领自历史数据卷 $vol") . "; "
              . "set_env BOX_COUNTRY "   . shell_quote($scc   || 'auto') . "; "
@@ -706,8 +784,9 @@ sub handle_adopt_volume {
 sub handle_update_outlet {
     my ($body) = @_;
     my $t    = resolve_target_env($body->{instance} // 'default');
-    my $wdir = (-f "$t->{workdir}/mac/lib-instance.sh") ? $t->{workdir} : $ROOT;
+    my $wdir = f_exists("$t->{workdir}/mac/lib-instance.sh") ? $t->{workdir} : $ROOT;
     my $inst = $t->{inst_arg};
+    my $disp = $body->{display_name};
     my $note = $body->{note} // '';
     my $mode = $body->{mode} // 'node';
     my $port = $body->{port} // '7890';
@@ -720,6 +799,10 @@ sub handle_update_outlet {
             . "instance_use " . shell_quote($inst) . "; "
             . "PROJECT=" . shell_quote($t->{project}) . "; "
             . "set_env BOX_NOTE " . shell_quote($note) . "; ";
+    if (defined($disp) && length($disp)) {
+        $disp =~ s/[\r\n]+/ /g;
+        $upd .= "set_env BOX_DISPLAY_NAME " . shell_quote($disp) . "; ";
+    }
     if ($mode eq 'node') {
         $upd .= "set_env PROXY_MODE node; set_env PROXY_NODE_URL " . shell_quote($nurl) . "; set_env PROXY_SUB_NODE " . shell_quote($subn) . "; set_env PROXY_URL ''; ";
     } else {
@@ -743,11 +826,11 @@ sub handle_update_outlet {
 sub handle_action {
     my ($body) = @_;
     my $t    = resolve_target_env($body->{instance} // 'default');
-    my $wdir = (-f "$t->{workdir}/mac/lib-instance.sh") ? $t->{workdir} : $ROOT;
+    my $wdir = f_exists("$t->{workdir}/mac/lib-instance.sh") ? $t->{workdir} : $ROOT;
     my $inst = $t->{inst_arg};
     my $proj = $t->{project};
+    my $dprt = $t->{desktop_port} || ($proj =~ /^goldcage-author/ ? 3317 : 3000);
     my $act  = $body->{action} // '';
-    my $same = $body->{same_window} ? 1 : 0;
 
     if ($act eq 'start') {
         my $task_cmd = "set -e; cd " . shell_quote($wdir) . "; "
@@ -764,15 +847,16 @@ sub handle_action {
         return $rc == 0 ? { ok => JSON::PP::true } : { ok => JSON::PP::false, error => $out };
     }
 
+    # open-check：仅做出口 IP 与地区安全核验并返回桌面 URL，由前端直接通过 window.open / location.href 零延迟打开独立 App 窗口
     if ($act eq 'open') {
         my $chk = "set -e; cd " . shell_quote($wdir) . "; . mac/lib-instance.sh; "
                 . "instance_use " . shell_quote($inst) . "; PROJECT=" . shell_quote($proj) . "; "
-                . "port=\$(get_env DESKTOP_PORT); port=\${port:-3000}; "
+                . "port=\$(get_env DESKTOP_PORT); port=\${port:-$dprt}; "
                 . "locked=\$(get_env BOX_LOCKED_IP); "
                 . "if probe_proxy_geoip; then "
                 . "  unsup=0; is_claude_unsupported_cc \"\$PROBED_CC\" && unsup=1; "
                 . "  printf 'GEO|%s|%s|%s|%s|%s|%s|%s\\n' \"\$port\" \"\$locked\" \"\$PROBED_IP\" \"\$PROBED_CC\" \"\$PROBED_CITY\" \"\$PROBED_TZ\" \"\$unsup\"; "
-                . "else printf 'NOGEO|%s\\n' \"\$port\"; fi";
+                . "else printf 'NOGEO|%s|%s\\n' \"\$port\" \"\$locked\"; fi";
         my ($rc, $out) = run_bash_capture($chk);
         if ($out =~ /GEO\|([^\n]+)/) {
             my ($prt, $locked, $ip, $cc, $city, $tz, $unsup) = split /\|/, $1, 7;
@@ -780,41 +864,54 @@ sub handle_action {
             if (($unsup // '0') eq '1') {
                 return {
                     ok => JSON::PP::true, blocked => JSON::PP::true, reason => 'unsupported_region',
+                    url => "http://127.0.0.1:$prt",
                     locked_ip => $locked, current_ip => $ip, current_country => $cc, current_city => $city, current_tz => $tz,
                 };
             }
             if (length($locked) && length($ip) && $ip ne $locked) {
                 return {
                     ok => JSON::PP::true, blocked => JSON::PP::true, reason => 'ip_changed',
+                    url => "http://127.0.0.1:$prt",
                     locked_ip => $locked, current_ip => $ip, current_country => $cc, current_city => $city, current_tz => $tz,
                 };
             }
-            if (!$same) {
-                run_bash_capture("cd " . shell_quote($wdir) . " && . mac/lib-instance.sh && open_desktop " . shell_quote($prt));
-            }
             return { ok => JSON::PP::true, opened => JSON::PP::true, url => "http://127.0.0.1:$prt" };
         }
-        return { ok => JSON::PP::false, error => "无法验证实例 $t->{name} 的出口状态，请确认容器与节点正常" };
+        if ($out =~ /NOGEO\|(\d+)\|([^\r\n]*)/) {
+            my ($prt, $locked) = ($1, $2);
+            return {
+                ok => JSON::PP::true, blocked => JSON::PP::true, reason => 'probe_failed',
+                url => "http://127.0.0.1:$prt",
+                locked_ip => $locked, current_ip => '', current_country => '', current_city => '', current_tz => '',
+            };
+        }
+        return { ok => JSON::PP::false, error => "校验出口状态失败：$out" };
     }
 
     if ($act eq 'accept-ip-and-open') {
         my $nip = $body->{new_ip} // '';
         my $ncc = $body->{country} // '';
         my $cmd = "set -e; cd " . shell_quote($wdir) . "; . mac/lib-instance.sh; instance_use " . shell_quote($inst) . "; "
-                . "port=\$(get_env DESKTOP_PORT); port=\${port:-3000}; "
+                . "port=\$(get_env DESKTOP_PORT); port=\${port:-$dprt}; "
                 . "if [ -n " . shell_quote($nip) . " ] && ! is_claude_unsupported_cc " . shell_quote($ncc) . "; then set_env BOX_LOCKED_IP " . shell_quote($nip) . "; fi; "
-                . ($same ? "" : "open_desktop \"\$port\"; ")
                 . "printf 'PORT|%s\\n' \"\$port\"";
         my ($rc, $out) = run_bash_capture($cmd);
-        my $prt = ($out =~ /PORT\|(\d+)/) ? $1 : '3000';
+        my $prt = ($out =~ /PORT\|(\d+)/) ? $1 : $dprt;
         return { ok => JSON::PP::true, opened => JSON::PP::true, url => "http://127.0.0.1:$prt" };
     }
 
     if ($act eq 'claude-terminal') {
-        my $cmd_line = "cd " . shell_quote($wdir) . " && ./mac/claude.command --instance " . shell_quote($inst);
-        my $osa = 'tell application "Terminal" to activate' . "\n"
-                . 'tell application "Terminal" to do script ' . '"' . ($cmd_line =~ s/([\\"])/\\$1/gr) . '"';
-        my ($rc, $out) = run_bash_capture("osascript -e " . shell_quote($osa));
+        # 生成一次性可执行 .command 跳板脚本并用 macOS 原生 open 打开 Terminal.app（无需 Automation AppleEvents 弹窗授权也能 100% 唤起终端！）
+        my $launcher_cmd = "$TASK_DIR/open-claude-$inst.command";
+        my $content = "#!/bin/bash\n"
+                    . "cd " . shell_quote($wdir) . " || exit 1\n"
+                    . "exec ./mac/claude.command --instance " . shell_quote($inst) . "\n";
+        if (open(my $cfh, '>:raw', fs_bytes($launcher_cmd))) {
+            print $cfh fs_bytes($content);
+            close($cfh);
+            chmod(0755, fs_bytes($launcher_cmd));
+        }
+        my ($rc, $out) = run_bash_capture("open -a Terminal " . shell_quote($launcher_cmd));
         return $rc == 0 ? { ok => JSON::PP::true } : { ok => JSON::PP::false, error => $out };
     }
 
@@ -843,9 +940,9 @@ sub handle_task_status {
     return { ok => JSON::PP::false, error => '缺少任务 id' } unless $tid;
     my $log_file  = "$TASK_DIR/$tid.log";
     my $code_file = "$TASK_DIR/$tid.exit";
-    return { ok => JSON::PP::false, error => '任务不存在' } unless -f $log_file;
+    return { ok => JSON::PP::false, error => '任务不存在' } unless f_exists($log_file);
     my $log = read_file_utf8($log_file);
-    if (-f $code_file) {
+    if (f_exists($code_file)) {
         my $ec = int(read_file_utf8($code_file) || 0);
         return { ok => JSON::PP::true, running => JSON::PP::false, exit_code => $ec, log => $log };
     }
@@ -910,12 +1007,10 @@ while (my $client = $server->accept()) {
             my $html = read_file_utf8("$ROOT/launcher/ui/index.html");
             my $inject = qq{<script>window.__GC_TOKEN__="$BOOT_TOKEN";</script>};
             $html =~ s#<head>#<head>$inject#;
-            utf8::encode($html);
-            send_http($client, '200 OK', 'text/html; charset=utf-8', $html);
+            send_http($client, '200 OK', 'text/html; charset=utf-8', fs_bytes($html));
             return;
         }
 
-        # 所有 API 均强制校验同源启动 Token，阻断任意外部网站跨站访问 127.0.0.1
         my $tok = $headers{'x-goldcage-token'} // '';
         if ($tok ne $BOOT_TOKEN) {
             send_json($client, '403 Forbidden', { ok => JSON::PP::false, error => 'Invalid launcher token' });
@@ -936,6 +1031,7 @@ while (my $client = $server->accept()) {
             if (length $body_raw) {
                 $jbody = eval { decode_json($body_raw) } // {};
             }
+            if ($path eq '/api/rename')        { send_json($client, '200 OK', handle_rename($jbody)); return; }
             if ($path eq '/api/parse-sub')     { send_json($client, '200 OK', handle_parse_sub($jbody)); return; }
             if ($path eq '/api/precheck')      { send_json($client, '200 OK', handle_precheck($jbody)); return; }
             if ($path eq '/api/create')        { send_json($client, '200 OK', handle_create($jbody)); return; }
