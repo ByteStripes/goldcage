@@ -1,10 +1,13 @@
 ﻿# GoldCage Windows 控制脚本（由 start.bat / config.bat / rebuild.bat / hostrun.bat 调用）
-#   -Action start  ：启动或恢复原桌面，检查 fork 更新，经确认才调用升级器，然后打开窗口
+#   -Action start  ：选择个人桌面、访客桌面或同时启动。也可用 -Desktop 直接指定。
 #   -Action config ：重新设置数据目录与宿主机共享目录 / hostrun 开关，然后重启
 #   -Action rebuild：拉取最新的基础镜像并重建桌面镜像，然后重启（由 rebuild.bat 调用）
 #   -Action hostrun：一键开启/修复 Windows OpenSSH Server、授权容器公钥并刷新 hostrun（由 hostrun.bat 调用）
 #   修订：qGfMmHo-LjKCFXmV22SXjxnX
-param([ValidateSet('start', 'config', 'rebuild', 'hostrun')][string]$Action = 'start')
+param(
+    [ValidateSet('start', 'config', 'rebuild', 'hostrun')][string]$Action = 'start',
+    [ValidateSet('menu','personal','guest','both','stopGuest')][string]$Desktop = 'menu'
+)
 
 $ErrorActionPreference = 'Continue'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -874,6 +877,27 @@ function Start-Box([bool]$OpenBrowser = $true) {
     Wait-GcDesktop $port $OpenBrowser
 }
 
+function Select-GcDesktop {
+    Write-Host '  1   个人桌面（默认，使用原来的账号和代理）'
+    Write-Host '  2   访客桌面（独立数据卷，不共享 Windows 目录）'
+    Write-Host '  3   同时启动个人和访客桌面'
+    Write-Host '  4   只停止访客桌面，保留访客数据'
+    Write-Host '  Q   退出'
+    while ($true) {
+        $choice = Read-Host '请选择 [1/2/3/4/Q]'
+        if ($null -eq $choice) { return 'quit' }
+        switch ($choice.Trim()) {
+            ''  { return 'personal' }
+            '1' { return 'personal' }
+            '2' { return 'guest' }
+            '3' { return 'both' }
+            '4' { return 'stopGuest' }
+            'q' { return 'quit' }
+            default { Write-Host '请输入 1、2、3、4 或 Q。' -ForegroundColor Yellow }
+        }
+    }
+}
+
 $Example = Join-Path $Root '.env.example'
 $SingBox = Join-Path $Root 'proxy/sing-box.json'
 $SingBoxExample = Join-Path $Root 'proxy/sing-box.json.example'
@@ -883,6 +907,14 @@ try {
     try { $locked = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { Fail '已有启动或升级任务运行，请先等它完成。' }
     Write-Host 'GoldCage  |  Windows' -ForegroundColor Cyan
+    if ($Action -ne 'start') {
+        if ($Desktop -notin 'menu','personal') { Fail '配置、重建和 hostrun 仅适用于个人桌面。' }
+        $Desktop = 'personal'
+    } elseif ($Desktop -eq 'menu') {
+        $picked = Select-GcDesktop
+        if ($picked -eq 'quit') { exit 0 }
+        $Desktop = $picked
+    }
     Ensure-Docker
     if (($env:COMPOSE_PROJECT_NAME -and $env:COMPOSE_PROJECT_NAME -ne 'goldcage') -or
         $env:COMPOSE_FILE -or $env:COMPOSE_ENV_FILES -or $env:COMPOSE_DISABLE_ENV_FILE -in '1','true') {
@@ -893,6 +925,15 @@ try {
     $script:BuiltNow = $false
     $versionLib = Join-Path $PSScriptRoot 'GoldCage.Version.ps1'
     if (Test-Path -LiteralPath $versionLib -PathType Leaf) { . $versionLib }
+    if ($Desktop -in 'guest','both','stopGuest') {
+        $guestLib = Join-Path $PSScriptRoot 'GoldCage.Guest.ps1'
+        if (-not (Test-Path -LiteralPath $guestLib -PathType Leaf)) { Fail '缺少访客启动组件，请从本仓库升级或完整解压 ZIP。' }
+        . $guestLib
+        if ($Desktop -ne 'both') {
+            Invoke-GcGuest -Stop:($Desktop -eq 'stopGuest')
+            exit 0
+        }
+    }
     $existing = Get-GcProject
     Initialize-GcConfig
     if ($Action -eq 'config') {
@@ -910,6 +951,7 @@ try {
         Read-Host '按回车关闭' | Out-Null
     } else {
         Start-Box $true
+        if ($Desktop -eq 'both') { Invoke-GcGuest -SkipUpdateCheck }
         if ($script:NetworkWarning) { Read-Host '请确认网络提示，按回车关闭此窗口' | Out-Null }
     }
 } catch {

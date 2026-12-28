@@ -344,6 +344,10 @@ $knownWin['windows/goldcage.ps1'] = @($knownWin['windows/goldcage.ps1']) + @('36
 $knownWin['windows/start.bat'] = @($knownWin['windows/start.bat']) + @('3BF6119AEA6CA2BD238E341AC77C086EA0D7518F2622A09D9943364981C624BD')
 $knownWin['Start-GoldCage.cmd'] = @($knownWin['Start-GoldCage.cmd']) + @('DCE3E98EBA84CAD9E4346CFBC474E1D06F13A7432D4141C6A68ACAC4C3C29319')
 $knownWin['README.md'] = @($knownWin['README.md']) + @('02D37F581B7ECFCD3917D95009943D2E6D8FF4654DE992A8B8609D7BF4C2F2FA','04E9810B9E2947F9BEBB6EE4C71D2C91AEADCB9E0D78E26A8E177EAA7CEC43E1','28ABC5CF9632E85BD40E2E74FEE808B8E20D3F8ACCC5DF1E1ACBE8B797928B97','7F14B20E4C473733C7B897B1B055AFCC341E2EFE914662C8CCAC43F63D8911BE')
+# The first integrated updater may have no stamp after a failed version check.
+$knownWin['windows/goldcage.ps1'] = @($knownWin['windows/goldcage.ps1']) + @('44F1404FE5FFD8E172850A1ED04D6FB167E775F75B751FEDC8D3861E48A5220E')
+$knownWin['windows/Upgrade-GoldCage.ps1'] = @($knownWin['windows/Upgrade-GoldCage.ps1']) + @('51211CD97C815FA426E0E4F5030352AB74CBF17F6FB689BA99002F542AF8A72A')
+$knownWin['README.md'] = @($knownWin['README.md']) + @('5DCC6D04DFF4DF06D4B78DA0684A4BE9FBDF5F4C108250D711372BB413933FF2')
 function Get-GcWinStatus([string]$Name,[switch]$UseManifest) {
     $folder = Join-Path $root 'windows'
     $dirItem = Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue

@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="#快速部署">快速开始</a> ·
+  <a href="#windows-个人与访客桌面">个人与访客桌面</a> ·
   <a href="#windows-启动时检查更新">Windows 一键升级</a> ·
   <a href="#宿主机互通大脑在笼子身体在真机hostrun">宿主机互通（Mac / Win 测试版）</a> ·
   <a href="docs/architecture.md">技术架构</a> ·
@@ -80,7 +81,7 @@
 
 ```text
 goldcage/
-├─ Start-GoldCage.cmd          Windows 启动桌面并检查本仓库更新
+├─ Start-GoldCage.cmd          Windows 选择个人、访客或同时启动
 ├─ Upgrade-Existing.cmd        旧版 Windows 启动器的一次性升级入口
 ├─ compose.yaml                 容器编排（net 透明代理网关 + desktop 桌面）
 ├─ compose.dmi.yaml             DMI 硬件信息伪造覆盖层（按需自动启用）
@@ -99,7 +100,7 @@ goldcage/
 ├─ tools/
 │  └─ input-repro/              丢字复现与回归测试工具（在桌面容器里运行）
 ├─ mac/                         macOS 双击脚本（start / stop / hostrun / update / check / config / rebuild）
-└─ windows/                     Windows 双击脚本（测试版：start / stop / hostrun / update / check / config / rebuild）与 .wslconfig 示例
+└─ windows/                     Windows 双击脚本（测试版：start / stop / guest / stop-guest / hostrun / update / check / config / rebuild）与 .wslconfig 示例
 ```
 
 ---
@@ -110,17 +111,51 @@ goldcage/
 
 1. [下载本仓库 ZIP](https://github.com/ByteStripes/goldcage/archive/refs/heads/main.zip)，**完整解压**到准备长期使用的本地目录，例如 `D:\docker\goldcage`。首次启动和检查更新可使用系统自带的 Windows PowerShell 5.1，无需 Git。请将项目放在容器共享的桌面、下载和代码目录之外。
 2. 确认 Docker Desktop 使用 WSL 2 和 Linux 容器。首次使用请完成 Docker Desktop 的设置。若尚未安装，在提供 `winget` 的电脑上，启动器可在你确认后调用它安装 Docker Desktop。
-3. 启动新电脑上的 Clash Verge 等代理客户端，确认混合端口可用。双击项目根目录的 **`Start-GoldCage.cmd`**。首次会用 HTTP 和 SOCKS5 测试本机 `7890`，若测试失败可以输入其他混合端口。无需填写订阅或密码。
-4. **确认宿主机互通权限**。回车默认开启 hostrun，会共享工作目录，并可能请求管理员授权来启用 Windows OpenSSH 和防火墙规则。容器可用你的 Windows 账户执行命令。输入 `n` 可关闭此次安装的互通和目录共享。
+3. 双击项目根目录的 **`Start-GoldCage.cmd`**。仅使用访客桌面可选 **2**，接着看[访客设置](#windows-个人与访客桌面)。使用个人桌面请先启动 Clash Verge 等代理客户端，再选 **1** 或回车。首次会用 HTTP 和 SOCKS5 测试本机 `7890`，若测试失败可以输入其他混合端口。无需填写订阅或密码。
+4. **确认个人桌面的宿主机互通权限**。回车默认开启 hostrun，会共享工作目录，并可能请求管理员授权来启用 Windows OpenSSH 和防火墙规则。容器可用你的 Windows 账户执行命令。输入 `n` 可关闭此次安装的互通和目录共享。
 5. 首次构建会下载数 GB 并显示进度，自动安装 Claude、浏览器和 T3 Code 最新稳定版。看到桌面窗口即完成，可跳过下方手动部署步骤。新设备默认使用本机 Docker 数据卷 `desktop_config`，需要重新登录，不会从旧电脑同步文件或账号。
 
-**日常使用**  双击 Windows 桌面的 GoldCage 图标或原目录的 `Start-GoldCage.cmd`。已停止的网关和桌面会按顺序启动，正在运行的桌面会直接打开。首次默认使用 [本机 3000 端口](http://127.0.0.1:3000/)，若被占用则在 3001 至 3010 中选择空闲端口，实际地址以窗口为准。
+**个人桌面日常使用**  双击 Windows 桌面的 GoldCage 图标或原目录的 `Start-GoldCage.cmd`，选 **1** 或回车。已停止的网关和桌面会按顺序启动，正在运行的桌面会直接打开。首次默认使用 [本机 3000 端口](http://127.0.0.1:3000/)，若被占用则在 3001 至 3010 中选择空闲端口，实际地址以窗口为准。
 
 **遇到错误**  保留整个目录，按提示修复后再双击。构建可以复用已完成的镜像层。已有安装请从原目录启动，避免多份目录指向同一个 Docker 项目。若需要更改数据目录或互通设置，请运行 `windows\config.bat`。更改目录前先备份数据，脚本不会迁移旧文件。
 
+### Windows 个人与访客桌面
+
+双击根目录的 **`Start-GoldCage.cmd`** 或原有的 Windows 桌面快捷方式，输入数字后按回车。两套桌面可以同时使用，选其中一套不会停止另一套。
+
+| 选择 | 操作 | 本机入口 |
+|---|---|---|
+| `1` 或直接回车 | 启动或打开个人桌面，沿用原登录、文件、共享目录和代理 | 默认 [127.0.0.1:3000](http://127.0.0.1:3000/)，以启动器显示为准 |
+| `2` | 启动或打开访客桌面，个人桌面可以保持停止 | [127.0.0.1:13001](http://127.0.0.1:13001/) |
+| `3` | 先打开个人桌面，再打开访客桌面。访客启动失败时，个人桌面仍可用 | 两个独立窗口 |
+| `4` | 只停止访客桌面及其网络容器，保留访客文件和登录状态 | — |
+| `Q` | 退出菜单，保持两套桌面的运行状态 | — |
+
+也可以直接双击 `windows\guest.bat` 和 `windows\stop-guest.bat` 启停访客。`windows\stop.bat` 只停止个人桌面。关闭浏览器窗口不会停机。需要自动化时，在项目根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\goldcage.ps1 -Action start -Desktop both`。可将 `both` 换成 `personal`、`guest` 或 `stopGuest`。
+
+**第一次启动访客**
+
+1. 已有个人桌面时直接复用它的基础镜像，即使个人容器已停止也可以。启动器不会把正在使用的个人桌面打包。新设备可直接选 `2` 单独构建，按需指定仅用于下载桌面依赖的混合代理。访客网络容器首次构建还需要从 Docker Hub 和 Alpine 软件源下载文件。
+2. 只在本机使用时，看到「访客 HTTPS 来源」直接回车。已有 HTTPS 反向代理时，输入浏览器地址栏中带 `https://` 的公网 IPv4 或域名，非标准端口要保留。例如 `https://guest.example.com:8443`。请勿填写路径、用户名、密码或订阅地址。
+3. 等到出现「访客桌面就绪」。以后会复用访客容器及来源设置。旧版独立访客包的标准 `windows-v1` 容器和卷可继续使用。已有数据卷时会恢复访客自己的文件。访客容器在 Docker 重启后需通过启动器重新开启，防火墙检查通过后才会启动桌面。
+
+**通过 FRP 访问**
+
+只将 Windows 端的访客隧道指向 `127.0.0.1:13001`。关闭原来指向个人桌面的公网映射。服务端的隧道端口应仅供本机反向代理访问，公开入口使用有效 HTTPS 证书、独立身份验证和 WebSocket 转发。仅有公网 IP 时证书必须覆盖该 IP。不要直接对公网开放 `3000` 或 `13001`。来源设置用于限制浏览器连接，不能代替登录验证。启动器不会配置 FRP、证书或公网防火墙。
+
+**数据与访问边界**
+
+- 访客使用独立 Docker 项目 `goldcage-guest`，只把专用卷 `goldcage_guest_profile` 挂在 `/config`。不挂 Windows 桌面、下载、代码、技能库、Docker 套接字或个人卷。访客不会配置 hostrun、授权 SSH 或修改个人 `.env` 和代理文件。新建实例默认关闭浏览器剪贴板同步，旧实例请在浏览器拒绝剪贴板权限。
+- 访客网络容器通过 nftables 限制出站，允许容器本地通信、已建立连接的回包和到外部 IPv4 的 TCP 80、443，拦截常见内网、宿主机私网地址和链路本地地址。访客不使用个人 sing-box 网关，仍可能受 Windows TUN、Docker 网络和宿主机出口影响。需要 UDP、SSH 或自定义端口的应用可能无法联网。
+- **所有访客共享一套持久桌面。** 后来的人可以看到之前的文件、已登录账号和屏幕。请勿在访客桌面登录个人账号。两套容器仍共用 Docker 主机和系统资源，只向可信人员开放。面向不可信用户时请使用独立虚拟机或服务器。
+
+**更新与维护**
+
+从旧版升级后请重新双击启动器，才会看到新菜单。选 `1` 或 `3` 可以确认项目升级。选 `2` 只检查版本，不触发个人桌面的升级或重启。访客保留创建时使用的镜像，容器内的提权安装受限。若要换用升级后的镜像或更改 HTTPS 来源，请先保存工作、备份访客卷，选 `4` 停止访客。在 Docker Desktop 内确认 `goldcage-guest` 下的 `goldcage-guest-desktop` 和 `goldcage-guest-net` 已停止后，仅移除这两个容器，保留 `goldcage_guest_profile` 卷。选 `2` 重建并重新填写来源。容器可写层中 `/config` 以外的临时更改会丢失。
+
 ### Windows 启动时检查更新
 
-每次通过 **`Start-GoldCage.cmd`**、`windows\start.bat` 或新版桌面快捷方式启动，脚本会先启动或复用本机桌面，在打开窗口前检查 [ByteStripes/goldcage 的 main 分支](https://github.com/ByteStripes/goldcage/commits/main/)。直接访问浏览器地址或使用 Docker Desktop 启动容器会跳过这一步。
+每次通过 **`Start-GoldCage.cmd`**、`windows\start.bat` 或新版桌面快捷方式选择 **1** 或 **3**，脚本会先启动或复用个人桌面，在打开窗口前检查 [ByteStripes/goldcage 的 main 分支](https://github.com/ByteStripes/goldcage/commits/main/)。直接访问浏览器地址或使用 Docker Desktop 启动容器会跳过这一步。
 
 - **发现新版本**时会显示当前提交、目标提交和 GitHub 链接。请保存工作，输入 **Y** 并回车即可升级。直接回车或输入 **N** 会打开原桌面，下次启动再提示。
 - **已经是最新版本**时直接打开桌面。检查失败、断网或 GitHub 限流时也可继续打开已部署的本地桌面。首次构建镜像仍需要联网。
@@ -226,10 +261,10 @@ http://127.0.0.1:3000
 | 操作 | 桌面内操作 | Mac 脚本 | Windows 脚本（测试版） | 命令行 |
 |---|---|---|---|---|
 | 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `Start-GoldCage.cmd`，之后也可以双击桌面图标 | `docker compose up -d` |
-| 停止桌面（同上） | — | 双击 `mac/stop.command` | 双击 `windows\stop.bat` | `docker compose stop` |
+| 停止桌面 | — | 双击 `mac/stop.command` | 个人用 `windows\stop.bat`，访客用 `windows\stop-guest.bat` | `docker compose stop` |
 | **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
 | **打通 / 刷新宿主机 SSH 互通（`hostrun`）** | 终端运行 `box-hostrun-setup` | 双击 `mac/hostrun.command` | 双击 `windows\hostrun.bat` | `docker compose exec -u abc desktop box-hostrun-setup` |
-| **升级本仓库的 Windows 桌面和启动器** | — | — | 双击 `Start-GoldCage.cmd`，有更新时输入 `Y` | 在项目根目录执行 `.\Start-GoldCage.cmd` |
+| **升级本仓库的 Windows 桌面和启动器** | — | — | 双击 `Start-GoldCage.cmd`，选 1 或 3，有更新时输入 `Y` | 在项目根目录执行 `.\Start-GoldCage.cmd` |
 | **更新 T3 Code、Claude 和 Chrome** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
 | 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
 | 修改数据目录 / 共享目录 / 互通开关 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
@@ -258,7 +293,7 @@ docker volume rm desktop-work_config
 rm -r instances/work
 ```
 
-Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式。每个账号都需要遵守 Anthropic 的使用条款。
+Windows 启动器支持一个个人桌面和一个[独立访客桌面](#windows-个人与访客桌面)。如需更多个人实例，请用上面的命令行方式。每个账号都需要遵守 Anthropic 的使用条款。
 
 ---
 
@@ -273,7 +308,7 @@ Windows 脚本暂时只管理默认实例，多开请用上面的命令行方式
 
 ## 宿主机互通：大脑在笼子，身体在真机（`hostrun`）
 
-GoldCage 内置并深度集成了 `claude-vm-hostrun`（跨机 SSH 算力、工具与 Skill 调度方案），**安装启动后默认即为打通状态**，支持 **macOS** 与 **Windows 10/11（测试版 / Beta）** 宿主机。
+以下互通设置仅适用于个人桌面。GoldCage 内置并深度集成了 `claude-vm-hostrun`（跨机 SSH 算力、工具与 Skill 调度方案），**安装启动后默认即为打通状态**，支持 **macOS** 与 **Windows 10/11（测试版 / Beta）** 宿主机。
 
 ### 1. 设计思想：为什么把“大脑”和“身体”拆开？
 
