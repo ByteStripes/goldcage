@@ -1,4 +1,4 @@
-﻿# claude-vm-hostrun Windows 宿主机任务执行与管理引擎（PowerShell 5.1+ 原生实现，无需 tmux / WSL）
+# claude-vm-hostrun Windows 宿主机任务执行与管理引擎（PowerShell 5.1+ 原生实现，无需 tmux / WSL）
 # 由 setup-host.ps1 部署到 $HOME\.config\claude-vm-hostrun\hostjob.ps1，供容器内 hostrun 通过 SSH 调用。
 param(
     [string]$Action = '',
@@ -10,6 +10,7 @@ param(
     [string]$Arg7   = ''
 )
 
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Continue'
 $utf8NoBom = New-Object Text.UTF8Encoding($false)
 $utf8Bom   = New-Object Text.UTF8Encoding($true)
@@ -46,7 +47,7 @@ function Refresh-HostPath {
     ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
     $parts = New-Object System.Collections.Generic.List[string]
     $seen = @{}
-    foreach ($p in ((@($u, $m) + $extra + @($env:Path)) -join ';' -split ';')) {
+    foreach ($p in ((@($m, $u) + $extra + @($env:Path)) -join ';' -split ';')) {
         $t = $p.Trim()
         if ($t -and -not $seen.ContainsKey($t.ToLowerInvariant())) {
             $seen[$t.ToLowerInvariant()] = $true
@@ -211,6 +212,189 @@ function Stop-JobTree([string]$n) {
 }
 
 switch ($Action) {
+    '_worker' {
+        $mode     = $Arg3
+        $cwdWin   = Dec $Arg4
+        $pipeName = if ($Arg5 -and $Arg5 -ne '-' -and $Arg5 -ne 'NONE') { $Arg5 } else { '' }
+
+        $selfProc = Get-Process -Id $PID -ErrorAction SilentlyContinue
+        $ticks = if ($selfProc) { $selfProc.StartTime.Ticks } else { 0 }
+        [IO.File]::WriteAllText((Join-Path $J "$Name.pid"), "$PID|$ticks", $utf8NoBom)
+
+        Refresh-HostPath
+        $env:MSYS_NO_PATHCONV = '1'
+        $env:PYTHONUTF8       = '1'
+        $env:PYTHONIOENCODING = 'utf-8'
+
+        $cmdFile = Join-Path $J "$Name.cmd.txt"
+        $cmdText = [IO.File]::ReadAllText($cmdFile, $utf8NoBom)
+        $rc = 1
+
+        try {
+            Set-Location -LiteralPath $cwdWin -ErrorAction Stop
+        } catch {
+            [IO.File]::WriteAllText((Join-Path $J "$Name.exit"), "97`n", $utf8NoBom)
+            exit 97
+        }
+
+        $pwsh = (Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source
+        $gitBash = @(
+            "$env:ProgramFiles\Git\bin\bash.exe",
+            "${env:ProgramFiles(x86)}\Git\bin\bash.exe",
+            "$env:LOCALAPPDATA\Programs\Git\bin\bash.exe"
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+
+        $fileName  = ''
+        $arguments = ''
+        $subScript  = Join-Path $J "$Name.sub.ps1"
+        $userScript = Join-Path $J "$Name.user.ps1"
+        $subSh      = Join-Path $J "$Name.sub.sh"
+        $subBat     = Join-Path $J "$Name.sub.cmd"
+
+        if ($cmdText.StartsWith("__ARGV__`n")) {
+            $staticArgvRunner = @'
+param([string]$CmdPath)
+$ProgressPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Continue'
+$u8 = New-Object Text.UTF8Encoding($false)
+[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = $u8
+$raw = [IO.File]::ReadAllText($CmdPath, $u8)
+$argv = @(($raw.Substring(9) -split "`n") | Where-Object { $_ -ne '' } | ForEach-Object { $u8.GetString([Convert]::FromBase64String($_)) })
+$exe = $argv[0]
+$rest = if ($argv.Count -gt 1) { $argv[1..($argv.Count - 1)] } else { @() }
+$global:LASTEXITCODE = 0
+& $exe @rest
+if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+elseif (-not $?) { exit 1 }
+else { exit 0 }
+'@
+            [IO.File]::WriteAllText($subScript, $staticArgvRunner, $utf8Bom)
+            $shellExe  = if ($pwsh) { $pwsh } else { "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
+            $fileName  = $shellExe
+            $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -File `"$subScript`" `"$cmdFile`""
+        } else {
+            $tokens = $null; $parseErrs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseInput($cmdText, [ref]$tokens, [ref]$parseErrs)
+            $usePosixFallback = ($parseErrs -and $parseErrs.Count -gt 0 -and -not $pwsh)
+            if ($usePosixFallback -and $gitBash) {
+                [IO.File]::WriteAllText($subSh, ($cmdText -replace "`r`n", "`n"), $utf8NoBom)
+                $fileName  = $gitBash
+                $arguments = "`"$subSh`""
+            } elseif ($usePosixFallback) {
+                [IO.File]::WriteAllText($subBat, "@echo off`r`nchcp 65001 >nul`r`n$cmdText`r`n", $utf8NoBom)
+                $fileName  = "$env:SystemRoot\System32\cmd.exe"
+                $arguments = "/d /c `"$subBat`""
+            } else {
+                [IO.File]::WriteAllText($userScript, $cmdText, $utf8Bom)
+                $staticPsRunner = @'
+param([string]$UserPs1)
+$ProgressPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Continue'
+$u8 = New-Object Text.UTF8Encoding($false)
+[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = $u8
+$global:LASTEXITCODE = 0
+& $UserPs1
+if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+elseif (-not $?) { exit 1 }
+else { exit 0 }
+'@
+                [IO.File]::WriteAllText($subScript, $staticPsRunner, $utf8Bom)
+                $shellExe  = if ($pwsh) { $pwsh } else { "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
+                $fileName  = $shellExe
+                $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -File `"$subScript`" `"$userScript`""
+            }
+        }
+
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName               = $fileName
+        $psi.Arguments              = $arguments
+        $psi.WorkingDirectory       = $cwdWin
+        $psi.UseShellExecute        = $false
+        $psi.CreateNoWindow         = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError  = $true
+        $psi.RedirectStandardInput  = [bool]$pipeName
+
+        $proc = New-Object Diagnostics.Process
+        $proc.StartInfo = $psi
+
+        $pumpCode = {
+            param([IO.Stream]$src, [IO.Stream]$dst, [object]$sync)
+            $b = New-Object byte[] 4096
+            try {
+                while (($r = $src.Read($b, 0, $b.Length)) -gt 0) {
+                    if ($sync) {
+                        [Threading.Monitor]::Enter($sync)
+                        try { $dst.Write($b, 0, $r); $dst.Flush() } finally { [Threading.Monitor]::Exit($sync) }
+                    } else {
+                        $dst.Write($b, 0, $r); $dst.Flush()
+                    }
+                }
+            } catch { }
+        }
+
+        $fsOut = $null; $fsErr = $null; $pipeSrv = $null
+        $ps1 = $null; $ps2 = $null; $psIn = $null
+        try {
+            $pipeSrv = if ($pipeName) { New-Object IO.Pipes.NamedPipeServerStream($pipeName, [IO.Pipes.PipeDirection]::In, 1) } else { $null }
+            [void]$proc.Start()
+            [IO.File]::WriteAllText((Join-Path $J "$Name.childpid"), "$($proc.Id)", $utf8NoBom)
+
+            $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+            if ($mode -eq 'bg') {
+                $fsOut = New-Object IO.FileStream((Join-Path $J "$Name.log"), [IO.FileMode]::Append, [IO.FileAccess]::Write, $share)
+                $syncObj = New-Object Object
+                $ps1 = [PowerShell]::Create().AddScript($pumpCode).AddArgument($proc.StandardOutput.BaseStream).AddArgument($fsOut).AddArgument($syncObj)
+                $ps2 = [PowerShell]::Create().AddScript($pumpCode).AddArgument($proc.StandardError.BaseStream).AddArgument($fsOut).AddArgument($syncObj)
+            } else {
+                $fsOut = New-Object IO.FileStream((Join-Path $J "$Name.out"), [IO.FileMode]::Append, [IO.FileAccess]::Write, $share)
+                $fsErr = New-Object IO.FileStream((Join-Path $J "$Name.err"), [IO.FileMode]::Append, [IO.FileAccess]::Write, $share)
+                $ps1 = [PowerShell]::Create().AddScript($pumpCode).AddArgument($proc.StandardOutput.BaseStream).AddArgument($fsOut).AddArgument($null)
+                $ps2 = [PowerShell]::Create().AddScript($pumpCode).AddArgument($proc.StandardError.BaseStream).AddArgument($fsErr).AddArgument($null)
+            }
+            $h1 = $ps1.BeginInvoke()
+            $h2 = $ps2.BeginInvoke()
+
+            if ($pipeSrv) {
+                $inCode = {
+                    param([IO.Pipes.NamedPipeServerStream]$srv, [IO.Stream]$dst)
+                    try {
+                        $srv.WaitForConnection()
+                        $b = New-Object byte[] 4096
+                        while (($r = $srv.Read($b, 0, $b.Length)) -gt 0) {
+                            $dst.Write($b, 0, $r); $dst.Flush()
+                        }
+                    } catch { } finally {
+                        try { $dst.Close() } catch { }
+                        try { $srv.Dispose() } catch { }
+                    }
+                }
+                $psIn = [PowerShell]::Create().AddScript($inCode).AddArgument($pipeSrv).AddArgument($proc.StandardInput.BaseStream)
+                $null = $psIn.BeginInvoke()
+            }
+
+            $proc.WaitForExit()
+            while (-not $h1.IsCompleted -or -not $h2.IsCompleted) { Start-Sleep -Milliseconds 20 }
+            $rc = $proc.ExitCode
+            if ($mode -eq 'bg' -and $fsOut) {
+                $tailBytes = $utf8NoBom.GetBytes("EXIT=$rc`n")
+                $fsOut.Write($tailBytes, 0, $tailBytes.Length)
+                $fsOut.Flush()
+            }
+        } catch {
+            $rc = 1
+        } finally {
+            if ($ps1)   { $ps1.Dispose() }
+            if ($ps2)   { $ps2.Dispose() }
+            if ($psIn)  { $psIn.Dispose() }
+            if ($fsOut) { $fsOut.Dispose() }
+            if ($fsErr) { $fsErr.Dispose() }
+            Remove-Item -LiteralPath $subScript, $userScript, $subSh, $subBat -Force -ErrorAction SilentlyContinue
+            [IO.File]::WriteAllText((Join-Path $J "$Name.exit"), "$rc`n", $utf8NoBom)
+        }
+        exit $rc
+    }
+
     'run' {
         $mode     = $Arg3
         $cwd      = Dec $Arg4
@@ -231,16 +415,13 @@ switch ($Action) {
         Prune-Jobs
         Drop-Job $Name
 
-        $cmdFile    = Join-Path $J "$Name.cmd.txt"
-        $metaFile   = Join-Path $J "$Name.meta"
-        $pidFile    = Join-Path $J "$Name.pid"
-        $childFile  = Join-Path $J "$Name.childpid"
-        $exitFile   = Join-Path $J "$Name.exit"
-        $runnerFile = Join-Path $J "$Name.runner.ps1"
-        $outFile    = Join-Path $J "$Name.out"
-        $errFile    = Join-Path $J "$Name.err"
-        $logFile    = Join-Path $J "$Name.log"
-        $pipeName   = "vmjobs-$Name-$PID"
+        $cmdFile  = Join-Path $J "$Name.cmd.txt"
+        $metaFile = Join-Path $J "$Name.meta"
+        $pidFile  = Join-Path $J "$Name.pid"
+        $outFile  = Join-Path $J "$Name.out"
+        $errFile  = Join-Path $J "$Name.err"
+        $logFile  = Join-Path $J "$Name.log"
+        $pipeArg  = if ($useStdin) { "vmjobs-$Name-$PID" } else { 'NONE' }
 
         [IO.File]::WriteAllText($cmdFile, $cmd, $utf8NoBom)
         $summary = ($cmd -replace "[\r\n]+", ' ; ')
@@ -261,216 +442,12 @@ switch ($Action) {
             [IO.File]::WriteAllBytes($errFile, [byte[]]@())
         }
 
-        $qJ       = $J.Replace("'", "''")
-        $qName    = $Name.Replace("'", "''")
-        $qCwd     = $cwdWin.Replace("'", "''")
-        $qMode    = $mode.Replace("'", "''")
-        $qPipe    = if ($useStdin) { $pipeName.Replace("'", "''") } else { '' }
-
-        # 只在这里展开任务参数。后面的脚本模板保留原文，由运行器生成子脚本。
-        $runnerSrc = @"
-`$ErrorActionPreference = 'Continue'
-`$utf8NoBom = New-Object Text.UTF8Encoding(`$false)
-[Console]::InputEncoding  = `$utf8NoBom
-[Console]::OutputEncoding = `$utf8NoBom
-`$OutputEncoding           = `$utf8NoBom
-
-`$J    = '$qJ'
-`$Name = '$qName'
-`$Cwd  = '$qCwd'
-`$Mode = '$qMode'
-`$Pipe = '$qPipe'
-"@ + [Environment]::NewLine + @'
-$selfProc = Get-Process -Id $PID -ErrorAction SilentlyContinue
-$ticks = if ($selfProc) { $selfProc.StartTime.Ticks } else { 0 }
-[IO.File]::WriteAllText((Join-Path $J "$Name.pid"), "$PID|$ticks", $utf8NoBom)
-
-$m = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-$u = [Environment]::GetEnvironmentVariable('Path', 'User')
-$extra = @(
-    "$HOME\.local\bin", "$HOME\scoop\shims", "$HOME\.cargo\bin", "$HOME\go\bin",
-    "$env:APPDATA\npm", "$env:LOCALAPPDATA\Microsoft\WinGet\Links",
-    "$env:ProgramFiles\Git\cmd", "$env:ProgramFiles\Git\bin"
-) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
-$parts = New-Object System.Collections.Generic.List[string]
-$seen = @{}
-foreach ($p in ((@($u, $m) + $extra + @($env:Path)) -join ';' -split ';')) {
-    $t = $p.Trim()
-    if ($t -and -not $seen.ContainsKey($t.ToLowerInvariant())) {
-        $seen[$t.ToLowerInvariant()] = $true
-        $parts.Add($t)
-    }
-}
-$env:Path = $parts -join ';'
-$env:MSYS_NO_PATHCONV = '1'
-
-$cmdText = [IO.File]::ReadAllText((Join-Path $J "$Name.cmd.txt"), $utf8NoBom)
-$rc = 1
-
-try {
-    Set-Location -LiteralPath $Cwd -ErrorAction Stop
-} catch {
-    [IO.File]::WriteAllText((Join-Path $J "$Name.exit"), "97`n", $utf8NoBom)
-    exit 97
-}
-
-# 选择执行器：优先 pwsh（PowerShell 7）；若是 Windows PowerShell 5.1 且命令包含 && / || 等 PS 5.1 不支持的语法，
-# 自动交给 Git Bash（已安装时）或 cmd.exe 执行，保证跨平台命令和原生 PowerShell 命令都能跑。
-$pwsh = (Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source
-$gitBash = @(
-    "$env:ProgramFiles\Git\bin\bash.exe",
-    "${env:ProgramFiles(x86)}\Git\bin\bash.exe",
-    "$env:LOCALAPPDATA\Programs\Git\bin\bash.exe"
-) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-
-$fileName = ''
-$arguments = ''
-$subScript = Join-Path $J "$Name.sub.ps1"
-
-if ($cmdText.StartsWith("__ARGV__`n")) {
-    # 多参数直传模式：逐项还原参数，避免二次 shell 转义问题
-    $argLines = ($cmdText.Substring(9) -split "`n") | Where-Object { $_ -ne '' } | ForEach-Object {
-        $utf8NoBom.GetString([Convert]::FromBase64String($_))
-    }
-    $wrapper = @"
-`$ErrorActionPreference = 'Continue'
-[Console]::InputEncoding = [Console]::OutputEncoding = `$OutputEncoding = New-Object Text.UTF8Encoding(`$false)
-`$argv = @($(($argLines | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ', '))
-`$exe = `$argv[0]
-`$rest = @(if (`$argv.Count -gt 1) { `$argv[1..(`$argv.Count - 1)] })
-`$global:LASTEXITCODE = 0
-& `$exe @rest
-if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
-elseif (-not `$?) { exit 1 }
-else { exit 0 }
-"@
-    [IO.File]::WriteAllText($subScript, $wrapper, (New-Object Text.UTF8Encoding($true)))
-    $shellExe = if ($pwsh) { $pwsh } else { "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
-    $fileName = $shellExe
-    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$subScript`""
-} else {
-    $tokens = $null; $parseErrs = $null
-    [void][System.Management.Automation.Language.Parser]::ParseInput($cmdText, [ref]$tokens, [ref]$parseErrs)
-    $usePosixFallback = ($parseErrs -and $parseErrs.Count -gt 0 -and -not $pwsh)
-    if ($usePosixFallback -and $gitBash) {
-        $subSh = Join-Path $J "$Name.sub.sh"
-        [IO.File]::WriteAllText($subSh, ($cmdText -replace "`r`n", "`n"), $utf8NoBom)
-        $fileName = $gitBash
-        $arguments = "`"$subSh`""
-    } elseif ($usePosixFallback) {
-        $fileName = "$env:SystemRoot\System32\cmd.exe"
-        $arguments = "/d /s /c `"$cmdText`""
-    } else {
-        $wrapper = @"
-`$ErrorActionPreference = 'Continue'
-[Console]::InputEncoding = [Console]::OutputEncoding = `$OutputEncoding = New-Object Text.UTF8Encoding(`$false)
-`$global:LASTEXITCODE = 0
-$cmdText
-if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
-elseif (-not `$?) { exit 1 }
-else { exit 0 }
-"@
-        [IO.File]::WriteAllText($subScript, $wrapper, (New-Object Text.UTF8Encoding($true)))
-        $shellExe = if ($pwsh) { $pwsh } else { "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
-        $fileName = $shellExe
-        $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$subScript`""
-    }
-}
-
-$psi = New-Object Diagnostics.ProcessStartInfo
-$psi.FileName = $fileName
-$psi.Arguments = $arguments
-$psi.WorkingDirectory = $Cwd
-$psi.UseShellExecute = $false
-$psi.CreateNoWindow = $true
-$psi.RedirectStandardOutput = $true
-$psi.RedirectStandardError  = $true
-$psi.RedirectStandardInput  = [bool]$Pipe
-
-$proc = New-Object Diagnostics.Process
-$proc.StartInfo = $psi
-
-$pumpCode = {
-    param([IO.Stream]$src, [IO.Stream]$dst, [object]$sync)
-    $b = New-Object byte[] 4096
-    try {
-        while (($r = $src.Read($b, 0, $b.Length)) -gt 0) {
-            if ($sync) {
-                [Threading.Monitor]::Enter($sync)
-                try { $dst.Write($b, 0, $r); $dst.Flush() } finally { [Threading.Monitor]::Exit($sync) }
-            } else {
-                $dst.Write($b, 0, $r); $dst.Flush()
-            }
-        }
-    } catch { }
-}
-
-$fsOut = $null; $fsErr = $null; $pipeSrv = $null
-$ps1 = $null; $ps2 = $null; $psIn = $null
-try {
-    $pipeSrv = if ($Pipe) { New-Object IO.Pipes.NamedPipeServerStream($Pipe, [IO.Pipes.PipeDirection]::In, 1) } else { $null }
-    [void]$proc.Start()
-    [IO.File]::WriteAllText((Join-Path $J "$Name.childpid"), "$($proc.Id)", $utf8NoBom)
-
-    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
-    if ($Mode -eq 'bg') {
-        $fsOut = New-Object IO.FileStream((Join-Path $J "$Name.log"), [IO.FileMode]::Append, [IO.FileAccess]::Write, $share)
-        $syncObj = New-Object Object
-        $ps1 = [PowerShell]::Create().AddScript($pumpCode).AddArgument($proc.StandardOutput.BaseStream).AddArgument($fsOut).AddArgument($syncObj)
-        $ps2 = [PowerShell]::Create().AddScript($pumpCode).AddArgument($proc.StandardError.BaseStream).AddArgument($fsOut).AddArgument($syncObj)
-    } else {
-        $fsOut = New-Object IO.FileStream((Join-Path $J "$Name.out"), [IO.FileMode]::Append, [IO.FileAccess]::Write, $share)
-        $fsErr = New-Object IO.FileStream((Join-Path $J "$Name.err"), [IO.FileMode]::Append, [IO.FileAccess]::Write, $share)
-        $ps1 = [PowerShell]::Create().AddScript($pumpCode).AddArgument($proc.StandardOutput.BaseStream).AddArgument($fsOut).AddArgument($null)
-        $ps2 = [PowerShell]::Create().AddScript($pumpCode).AddArgument($proc.StandardError.BaseStream).AddArgument($fsErr).AddArgument($null)
-    }
-    $h1 = $ps1.BeginInvoke()
-    $h2 = $ps2.BeginInvoke()
-
-    if ($pipeSrv) {
-        $inCode = {
-            param([IO.Pipes.NamedPipeServerStream]$srv, [IO.Stream]$dst)
-            try {
-                $srv.WaitForConnection()
-                $b = New-Object byte[] 4096
-                while (($r = $srv.Read($b, 0, $b.Length)) -gt 0) {
-                    $dst.Write($b, 0, $r); $dst.Flush()
-                }
-            } catch { } finally {
-                try { $dst.Close() } catch { }
-                try { $srv.Dispose() } catch { }
-            }
-        }
-        $psIn = [PowerShell]::Create().AddScript($inCode).AddArgument($pipeSrv).AddArgument($proc.StandardInput.BaseStream)
-        $null = $psIn.BeginInvoke()
-    }
-
-    $proc.WaitForExit()
-    while (-not $h1.IsCompleted -or -not $h2.IsCompleted) { Start-Sleep -Milliseconds 20 }
-    $rc = $proc.ExitCode
-    if ($Mode -eq 'bg' -and $fsOut) {
-        $tailBytes = $utf8NoBom.GetBytes("EXIT=$rc`n")
-        $fsOut.Write($tailBytes, 0, $tailBytes.Length)
-        $fsOut.Flush()
-    }
-} catch {
-    $rc = 1
-} finally {
-    if ($ps1)  { $ps1.Dispose() }
-    if ($ps2)  { $ps2.Dispose() }
-    if ($psIn) { $psIn.Dispose() }
-    if ($fsOut) { $fsOut.Dispose() }
-    if ($fsErr) { $fsErr.Dispose() }
-    Remove-Item -LiteralPath $subScript, (Join-Path $J "$Name.sub.sh") -Force -ErrorAction SilentlyContinue
-    [IO.File]::WriteAllText((Join-Path $J "$Name.exit"), "$rc`n", $utf8NoBom)
-}
-exit $rc
-'@
-        [IO.File]::WriteAllText($runnerFile, $runnerSrc, $utf8Bom)
+        $cwdWinB64 = [Convert]::ToBase64String($utf8NoBom.GetBytes($cwdWin))
+        $psExe     = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $selfPath  = $PSCommandPath
+        $cmdLine   = "`"$psExe`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -WindowStyle Hidden -File `"$selfPath`" _worker `"$Name`" `"$mode`" `"$cwdWinB64`" `"$pipeArg`""
 
         # 通过 WMI 创建独立于 sshd 会话的后台进程（SSH 超时或断开后任务依然继续运行）；WMI 不可用时退回 Start-Process
-        $psExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $cmdLine = "`"$psExe`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runnerFile`""
         $spawnedPid = 0
         try {
             $wmi = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
@@ -481,7 +458,7 @@ exit $rc
         } catch { }
         if ($spawnedPid -le 0) {
             try {
-                $sp = Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy Bypass', '-WindowStyle', 'Hidden', '-File', $runnerFile) -WorkingDirectory $cwdWin -PassThru -ErrorAction Stop
+                $sp = Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-OutputFormat', 'Text', '-WindowStyle', 'Hidden', '-File', $selfPath, '_worker', $Name, $mode, $cwdWinB64, $pipeArg) -WorkingDirectory $cwdWin -PassThru -ErrorAction Stop
                 $spawnedPid = $sp.Id
             } catch {
                 Drop-Job $Name
@@ -509,17 +486,20 @@ exit $rc
                 try {
                     $cli = New-Object IO.Pipes.NamedPipeClientStream('.', $pName, [IO.Pipes.PipeDirection]::Out)
                     $cli.Connect(5000)
-                    $inStream = [Console]::OpenStandardInput()
-                    $b = New-Object byte[] 4096
-                    while (($r = $inStream.Read($b, 0, $b.Length)) -gt 0) {
-                        $cli.Write($b, 0, $r)
-                        $cli.Flush()
+                    while ($true) {
+                        $line = [Console]::In.ReadLine()
+                        if ($null -eq $line -or $line -eq '__EOF__') { break }
+                        if ($line.Length -gt 0) {
+                            $bytes = [Convert]::FromBase64String($line)
+                            $cli.Write($bytes, 0, $bytes.Length)
+                            $cli.Flush()
+                        }
                     }
                 } catch { } finally {
                     if ($cli) { try { $cli.Dispose() } catch { } }
                 }
             }
-            $stdinPs = [PowerShell]::Create().AddScript($feedCode).AddArgument($pipeName)
+            $stdinPs = [PowerShell]::Create().AddScript($feedCode).AddArgument($pipeArg)
             $null = $stdinPs.BeginInvoke()
         }
 

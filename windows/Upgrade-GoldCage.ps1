@@ -227,7 +227,7 @@ function Get-GcTree([string]$Sha) {
     $entries = @{}
     foreach ($entry in $listing.tree) {
         $name = [string]$entry.path
-        if ($name -notmatch '^(desktop|windows)(/|$)|^compose(\.dmi)?\.yaml$|^proxy$|^(Start-GoldCage\.cmd|Upgrade-Existing\.cmd|README\.md)$') { continue }
+        if ($name -notmatch '^(desktop|windows|launcher|proxy)(/|$)|^(\.env\.example|compose\.custom\.yaml\.example|LICENSE(-NO-AI-TRAINING)?)$|^compose(\.dmi)?\.yaml$|^proxy$|^(Start-GoldCage\.cmd|Upgrade-Existing\.cmd|README\.md)$') { continue }
         if ($entries.ContainsKey($name) -or $entry.sha -cnotmatch '^[a-f0-9]{40}$' -or
             $name -match '(^|/)\.{1,2}(/|$)|[\x00-\x1f\\:*?"<>|]|[. ](/|$)|^/|//') {
             throw '文件清单中有重复或不兼容的路径，未继续。'
@@ -348,7 +348,39 @@ $knownWin['README.md'] = @($knownWin['README.md']) + @('02D37F581B7ECFCD3917D950
 $knownWin['windows/goldcage.ps1'] = @($knownWin['windows/goldcage.ps1']) + @('44F1404FE5FFD8E172850A1ED04D6FB167E775F75B751FEDC8D3861E48A5220E')
 $knownWin['windows/Upgrade-GoldCage.ps1'] = @($knownWin['windows/Upgrade-GoldCage.ps1']) + @('51211CD97C815FA426E0E4F5030352AB74CBF17F6FB689BA99002F542AF8A72A')
 $knownWin['README.md'] = @($knownWin['README.md']) + @('5DCC6D04DFF4DF06D4B78DA0684A4BE9FBDF5F4C108250D711372BB413933FF2')
+# Known unmodified files from the last release before the panel was added.
+$previousClient = @{
+    '.env.example' = '0566988ffbdec61577a8e052199fdcceb6600cea'
+    'LICENSE' = 'ed199bd49085032be52a4ccee55b1ef31ebedf5f'
+    'README.md' = 'a5737f68f6d1d6f8743d6a15e0b94c28a7d5c1ec'
+    'proxy/sing-box.json.example' = '8226c1cb48f4877ab28e1c8d5bb6822bf15a9bb5'
+    'windows/GoldCage.Guest.ps1' = 'e74473d180fdfeb985910545f50461b88ead66e1'
+    'windows/GoldCage.Version.ps1' = '80f8621dc4417e37388ac31d834fa7d72d4342a3'
+    'windows/Upgrade-GoldCage.ps1' = 'd0ec966077b6448efbd514af038c5c06c4c2c78f'
+    'windows/check.bat' = 'b8d293b2db4ad586eeddcd8b01a7b48b53d117e9'
+    'windows/config.bat' = 'b08774675e2f9dd1e180a0df28ffb4d41d9a93d8'
+    'windows/goldcage.ps1' = 'a9d01636f8f3d23352eb6d916c838633d3affef5'
+    'windows/guest.bat' = 'f8958c24a9de3d3fcb33476de16efbb8fc569575'
+    'windows/hostrun.bat' = 'b0906506eeb2a3bb7ce8f45b1ff568107d04a602'
+    'windows/rebuild.bat' = '468b3b160dfb400ae88f97f5b7bbfd24ab348e9a'
+    'windows/start.bat' = '829391e976ae45361cfe988fd05c5c98be399c00'
+    'windows/stop-guest.bat' = '5e3b59fcb8141bbd47220d196fa7e10b1da0e8ca'
+    'windows/stop.bat' = 'd358699f1c40f7e5c2687f31700dd295f86948e1'
+    'windows/update.bat' = '860a7c4c254cfa9a5b9fdf0cc9265979e42f5d35'
+}
+function Assert-GcClientParent([string]$Name) {
+    $parts = $Name.Split('/')
+    $dir = $root
+    for ($j = 0; $j -lt $parts.Length - 1; $j++) {
+        $dir = Join-Path $dir $parts[$j]
+        $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+        if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "客户端目录不是普通目录，已停止同步  $Name"
+        }
+    }
+}
 function Get-GcWinStatus([string]$Name,[switch]$UseManifest) {
+    Assert-GcClientParent $Name
     $folder = Join-Path $root 'windows'
     $dirItem = Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
     if (-not $dirItem) { return 'no-folder' }
@@ -362,6 +394,7 @@ function Get-GcWinStatus([string]$Name,[switch]$UseManifest) {
     if ($item.Length -gt 4MB) { return 'unknown' }
     try {
         if ($UseManifest -and (Get-GcBlobId $path) -cin @($baseTree[$Name].sha,$targetTree[$Name].sha)) { return 'verified' }
+        if ($previousClient.ContainsKey($Name) -and (Get-GcBlobId $path) -ceq $previousClient[$Name]) { return 'older' }
         $hash = Get-GcWinHash $path
         if ($hash -eq $releaseWin[$Name]) { return 'match' }
         if ($hash -in $knownWin[$Name]) { return 'older' }
@@ -383,6 +416,7 @@ $winStatusText = @{
 
 function Install-GcClientFiles {
     foreach ($name in $winFiles) {
+        Assert-GcClientParent $name
         $src = Join-Path $tree $name
         $dst = Join-Path $root $name
         $expected = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
@@ -392,6 +426,8 @@ function Install-GcClientFiles {
             }
             if ($expected -ceq $protectedFiles[$dst]) { continue }
         }
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dst))
+        Assert-GcClientParent $name
         # Write a complete file beside the destination before the atomic rename.
         $temp = "$dst.$([guid]::NewGuid().ToString('N')).tmp"
         try {
@@ -532,7 +568,7 @@ if ($baseTree['compose.yaml'].sha -cne $targetTree['compose.yaml'].sha -or
 }
 $manifest = @{}
 foreach ($name in $targetTree.Keys) {
-    if ($targetTree[$name].type -eq 'blob' -and $name -cmatch '^(desktop/|windows/[^/]+\.(bat|cmd|ps1|psm1|psd1)$|Start-GoldCage\.cmd$|Upgrade-Existing\.cmd$|README\.md$)') {
+    if ($targetTree[$name].type -eq 'blob' -and $name -cmatch '^(desktop/|launcher/(server\.ps1|ui/index\.html)$|proxy/(render-singbox\.ps1|net-entrypoint\.sh|sing-box\.json\.example)$|\.env\.example$|compose\.custom\.yaml\.example$|LICENSE(-NO-AI-TRAINING)?$|windows/[^/]+\.(bat|cmd|ps1|psm1|psd1)$|Start-GoldCage\.cmd$|Upgrade-Existing\.cmd$|README\.md$)') {
         $manifest[$name] = $targetTree[$name]
     }
 }
@@ -564,8 +600,8 @@ foreach ($name in $winFiles) {
         $missingWindows += $path
     } elseif ($status -in 'verified','match','older') {
         $protectedFiles[$path] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-    } elseif ($name -ceq 'README.md') {
-        Write-Warning '已保留本地修改过的 README.md。'
+    } elseif ($name -ceq 'README.md' -or $name.EndsWith('.example')) {
+        Write-Warning "已保留本地修改过的 $name。"
         continue
     } else {
         throw "已保留 $name，$($winStatusText[$status])。请核对本地启动脚本后重试。"
@@ -639,7 +675,11 @@ for ($i=1; $i -lt $configFiles.Count; $i++) {
 $null = New-Item -ItemType Directory -Path (Join-Path $backup 'windows')
 foreach ($name in $winFiles) {
     $path = Join-Path $root $name
-    if (Test-Path -LiteralPath $path -PathType Leaf) { Copy-Item -LiteralPath $path -Destination (Join-Path $backup $name) }
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $backupFile = Join-Path $backup $name
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($backupFile))
+        Copy-Item -LiteralPath $path -Destination $backupFile
+    }
 }
 Write-Host "本地备份目录  $backup"
 Write-Host '备份可能包含登录资料和代理凭据，请保存在本机。'

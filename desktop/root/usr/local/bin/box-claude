@@ -1,0 +1,54 @@
+#!/bin/bash
+# 在容器内以干净的桌面会话环境启动官方 Claude Code CLI（或 --shell 进入交互式 bash）。
+# 清理规则与 /defaults/startwm.sh 保持一致：清掉容器初始化、Selkies 画面参数与底座内部变量，
+# 让本机终端直连（docker exec）或自定义工具启动的进程看到与桌面内一致的干净 Linux 环境。
+set -uo pipefail
+
+if [ "$(id -u)" = 0 ]; then
+  exec s6-setuidgid abc "$0" "$@"
+fi
+
+for v in $(compgen -e); do
+  case "$v" in
+    SELKIES_*|BOX_*|HOST_*|TITLE|LICENSE_KEY|LSIO_*|S6_*|VIRTUAL_ENV|PUID|PGID|START_DOCKER|DISABLE_DRI3|NVIDIA_*|FAKE_UDEV_LIB)
+      unset "$v" ;;
+  esac
+done
+
+export HOME=/config
+export USER=abc
+export LOGNAME=abc
+LANG="en_US.UTF-8"
+LC_ALL="en_US.UTF-8"
+LANGUAGE="en_US:en"
+# shellcheck disable=SC1091
+[ -r /etc/default/locale ] && . /etc/default/locale
+TZ="$(cat /etc/timezone 2>/dev/null || true)"
+export LANG="${LANG:-en_US.UTF-8}"
+export LC_ALL="${LC_ALL:-$LANG}"
+export LANGUAGE="${LANGUAGE:-en_US:en}"
+export TZ="${TZ:-America/Los_Angeles}"
+export TERM="${TERM:-xterm-256color}"
+
+clean=""
+IFS=: read -r -a parts <<<"${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+for p in "${parts[@]}"; do
+  case "$p" in /lsiopy/bin|/command|/config/.local/bin|"") continue ;; esac
+  clean="${clean:+$clean:}$p"
+done
+export PATH="/config/.local/bin${clean:+:$clean}"
+
+if [ "${1:-}" = "--shell" ]; then
+  shift
+  exec /bin/bash -il "$@"
+fi
+
+if [ ! -x /config/.local/bin/claude ]; then
+  echo "[GoldCage] 首次运行正在安装官方 Claude Code..." >&2
+  curl -fsSL https://claude.ai/install.sh | bash || {
+    echo "[GoldCage] Claude Code 安装失败，请检查代理连通性后重试" >&2
+    exit 1
+  }
+fi
+
+exec /config/.local/bin/claude "$@"

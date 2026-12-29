@@ -41,7 +41,7 @@ echo "  PCI 设备数: $(ls /sys/bus/pci/devices 2>/dev/null | wc -l)   USB 设�
 echo "  CPU: $(grep -m1 -E 'model name|Hardware|CPU part' /proc/cpuinfo | cut -d: -f2- | xargs)  （CPU 型号可见属正常）"
 echo "  内核: $(uname -r)"
 
-hdr "4. 挂载路径（不应出现真机用户名）"
+hdr "4. 挂载路径（开启宿主机互通时显示共享目录属正常；纯隔离模式下不出现真机路径）"
 awk '{print $4" -> "$5}' /proc/self/mountinfo | grep -vE '^/ -> /(proc|sys|dev)|^/ -> /$' \
   | grep -E '/Users/|/home/|[A-Za-z]:|/mnt/|/run/host' | sed 's/^/  /' || true
 grep -E ' /(workspace/|skills )' /proc/self/mountinfo | awk '{print "  "$5" 来源: "$4}' || true
@@ -52,22 +52,73 @@ bnd=$(( 16#$(awk '/^CapBnd/{print $2}' /proc/self/status) ))
 if umount /sys/devices/virtual/dmi/id 2>/dev/null; then warn "竟然能卸载 DMI 覆盖层！"; else ok "卸载 DMI 覆盖层失败（符合预期）"; fi
 
 hdr "6. 时间 / 地区 / 语言"
-echo "  TZ               ${TZ:-（未设置）}"
-echo "  /etc/timezone    $(cat /etc/timezone 2>/dev/null || echo '(无)')"
+cur_tz="$(cat /etc/timezone 2>/dev/null || echo '')"
+[ -r /etc/default/locale ] && . /etc/default/locale
+[ -r /etc/default/locale-region ] && . /etc/default/locale-region
+region_read_saved /config/.region || true
+export TZ="${cur_tz:-${TZ:-}}"
+echo "  定位城市 / 地区  ${REG_CITY:-${SAVED_CITY:-（按时区匹配）}} (${REG_COUNTRY:-（未记录）})"
+echo "  城市时区 (TZ)    ${TZ:-（未设置）}"
+echo "  /etc/timezone    ${cur_tz:-（无）}"
 echo "  date             $(date)"
 echo "  LANG / LC_ALL    ${LANG:-（未设置）} / ${LC_ALL:-（未设置）}"
+echo "  Chrome 语言策略  ${REG_APP_LOCALE:-en-US} (${REG_ACCEPT_LANGS:-en-US,en})"
 
-hdr "7. 网络与透明代理"
+hdr "7. 网络、全局隧道与断网防漏（Kill-Switch）"
+. /usr/local/lib/region.sh 2>/dev/null || true
+SAVED_IP=""; [ -r /config/.region ] && . /config/.region
 echo "  DNS              $(grep -E '^nameserver' /etc/resolv.conf 2>/dev/null | awk '{print $2}' | paste -sd ', ' -)"
 echo "  明文代理变量     ${HTTP_PROXY:-（无，纯透明网关模式）}"
+if ip -4 addr show dev tun0 >/dev/null 2>&1 && ip -4 rule show 2>/dev/null | grep -q 'lookup 2022'; then
+  ok "TUN 全局隧道 (tun0 + strict_route 策略路由表 2022) 已接管全流量"
+else
+  warn "未检测到 tun0 全局策略路由！"
+fi
+if nft list ruleset >/dev/null 2>&1; then
+  warn "容器内竟能读取/修改 nftables 防火墙（检查是否误开了 NET_ADMIN）"
+else
+  ok "容器无 NET_ADMIN 权限：内部进程与 root 均无法卸载网关层的 nftables 硬件断流防火墙"
+fi
+[ -n "$SAVED_IP" ] && echo "  锁定出口 IP      $SAVED_IP"
 ipinfo="$(curl -s -m 8 https://ipinfo.io/json 2>/dev/null || true)"
+ip_addr=""
 if [ -n "$ipinfo" ]; then
   ok "国外出口: $(echo "$ipinfo" | jq -r '"\(.ip) | \(.city), \(.region), \(.country) | \(.timezone)"' 2>/dev/null || echo "$ipinfo")"
+  ip_addr="$(echo "$ipinfo" | jq -r '.ip // empty' 2>/dev/null || true)"
+  ip_cc="$(echo "$ipinfo" | jq -r '.country // empty' 2>/dev/null || true)"
+  ip_tz="$(echo "$ipinfo" | jq -r '.timezone // empty' 2>/dev/null || true)"
+  if [ -n "$ip_cc" ] && declare -F region_is_claude_unsupported >/dev/null 2>&1 && region_is_claude_unsupported "$ip_cc"; then
+    warn "严重警告：当前出口地区 $ip_cc（$(region_country_cn_name "$ip_cc")）属于 Claude 官方不支持地区！"
+  fi
+  if [ -n "$SAVED_IP" ] && [ -n "$ip_addr" ]; then
+    if [ "$ip_addr" = "$SAVED_IP" ]; then
+      ok "出口 IP 与锁定记录一致：$ip_addr"
+    else
+      warn "出口 IP 已变动：锁定记录为 $SAVED_IP，当前为 $ip_addr（容器内环境保持锁定未改动）"
+    fi
+  fi
+  if [ -n "$ip_tz" ] && [ -n "$cur_tz" ]; then
+    if [ "$ip_tz" = "$cur_tz" ]; then
+      ok "城市时区与出口 IP 一致：$cur_tz"
+    else
+      warn "出口 IP 城市时区 ($ip_tz) 与容器锁定环境时区 ($cur_tz) 不一致"
+    fi
+  fi
 else
   warn "无法访问 ipinfo.io"
 fi
-cnip="$(curl -s -m 8 https://myip.ipip.net 2>/dev/null || true)"
-[ -n "$cnip" ] && ok "国内测速出口: $cnip" || warn "无法访问 myip.ipip.net"
+cnip="$(curl -s -m 8 https://myip.ipip.net 2>/dev/null | tr -d '\r\n' || true)"
+if [ -n "$cnip" ]; then
+  if [ -n "$ip_addr" ] && printf '%s' "$cnip" | grep -qF "$ip_addr"; then
+    ok "全局无分流校验通过（访问国内探测点同样走代理出口 $ip_addr，无直连分流泄漏）"
+  elif printf '%s' "$cnip" | grep -q '中国'; then
+    warn "分流警告：国内探测点返回「$cnip」—— 若使用本机代理端口模式，请把本机代理切为「全局（Global）模式」，或双击 config 改用独立 VPN 节点链接直连模式！"
+  else
+    ok "国内探测点出口: $cnip"
+  fi
+else
+  echo "  [i] 国内测速点 myip.ipip.net 超时（海外节点屏蔽该测速站属正常，不影响使用）"
+fi
 
 hdr "8. 身份与特征（不应出现开源后人人都知道的默认值或项目名）"
 bad=0

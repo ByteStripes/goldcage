@@ -1,0 +1,17 @@
+# 可选自定义 Compose 扩展模板（复制为 compose.custom.yaml 后按需修改；多开实例也可放到 instances/<实例名>/compose.custom.yaml）
+# 启动脚本（mac/*.command 与 windows\*.bat）会自动叠加此文件，不会与 DMI 硬件伪造用的 compose.override.yaml 冲突。
+#
+# 典型用途：在容器内自行运行纯终端编排工具（如 T3 Code / code-server / sshd）或调试端口，并仅向宿主机 127.0.0.1 暴露。
+# 注意：
+#   1. desktop 容器共用 net 容器网络（network_mode: "service:net"），因此所有端口映射必须写在 net.ports 下，
+#      且务必绑定 127.0.0.1:端口:端口，避免暴露到局域网。
+#   2. 容器内自定义服务启动 Claude Code 时，请通过 /usr/local/bin/box-claude 启动（自动清洗 SELKIES_* / LSIO_* 等容器变量）。
+#   3. 账号安全提示：若使用 Claude Pro / Max 订阅（OAuth 登录），建议优先使用官方 mac/claude.command（或 windows\claude.bat）
+#      本机原生终端直连，或底层走真实伪终端（PTY）的工具；慎用基于 Claude Agent SDK 包装的第三方 Harness 挂载订阅 OAuth 凭证。
+
+services:
+  net:
+    ports:
+      # 示例：将容器内的 3777 端口仅映射到本机回环地址
+      # - "127.0.0.1:3777:3777"
+      []

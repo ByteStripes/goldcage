@@ -8,7 +8,15 @@ log() { [ "$QUIET" = 1 ] || echo "[update] $*"; }
 if [ "$(id -u)" != 0 ]; then exec sudo -E "$0" "$@"; fi
 
 EXT_ID="fcoeoabgfenejglbffodgkkbkcdhcgfn"
-EXT_POLICY='{"ApplicationLocaleValue":"en-US","ForcedLanguages":["en-US","en"],"SpellcheckLanguage":["en-US"],"SyncTypesListDisabled":["preferences"],"ExtensionInstallForcelist":["fcoeoabgfenejglbffodgkkbkcdhcgfn;https://clients2.google.com/service/update2/crx"]}'
+if [ -r /usr/local/lib/region.sh ]; then
+  # shellcheck disable=SC1091
+  . /usr/local/lib/region.sh
+  # shellcheck disable=SC1091
+  [ -r /etc/default/locale-region ] && . /etc/default/locale-region
+  EXT_POLICY="$(region_build_chrome_policy)"
+else
+  EXT_POLICY='{"ApplicationLocaleValue":"en-US","ForcedLanguages":["en-US","en"],"SpellcheckLanguage":["en-US"],"SyncTypesListDisabled":["preferences"],"ExtensionInstallForcelist":["fcoeoabgfenejglbffodgkkbkcdhcgfn;https://clients2.google.com/service/update2/crx"]}'
+fi
 
 # The desktop update and host update shortcuts share this explicit action.
 # Never run the installer from desktop initialization or kill an active session.

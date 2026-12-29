@@ -94,7 +94,7 @@ function Test-GcCurrentFiles([string]$Directory,[string]$Revision) {
     $seen = @{}
     foreach ($entry in $tree.tree) {
         $name = [string]$entry.path
-        if ($entry.type -ne 'blob' -or $name -cnotmatch '^(desktop/|windows/[^/]+\.(bat|cmd|ps1|psm1|psd1)$|Start-GoldCage\.cmd$|Upgrade-Existing\.cmd$|README\.md$)') { continue }
+        if ($entry.type -ne 'blob' -or $name -cnotmatch '^(desktop/|launcher/(server\.ps1|ui/index\.html)$|proxy/(render-singbox\.ps1|net-entrypoint\.sh|sing-box\.json\.example)$|\.env\.example$|compose\.custom\.yaml\.example$|LICENSE(-NO-AI-TRAINING)?$|windows/[^/]+\.(bat|cmd|ps1|psm1|psd1)$|Start-GoldCage\.cmd$|Upgrade-Existing\.cmd$|README\.md$)') { continue }
         if ($name -match '(^|/)\.{1,2}(/|$)|[\\:<>?"*|]|[. ](/|$)' -or $seen.ContainsKey($name)) { throw '不支持的源码路径。' }
         $seen[$name] = $true
         $file = Join-Path $Directory $name

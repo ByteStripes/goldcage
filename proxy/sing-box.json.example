@@ -12,8 +12,13 @@
         "detour": "upstream-proxy"
       },
       {
-        "tag": "local",
-        "type": "local"
+        "tag": "hosts-dns",
+        "type": "hosts"
+      },
+      {
+        "tag": "bootstrap",
+        "type": "https",
+        "server": "223.5.5.5"
       }
     ],
     "rules": [
@@ -21,7 +26,7 @@
         "domain": [
           "host.docker.internal"
         ],
-        "server": "local"
+        "server": "hosts-dns"
       }
     ],
     "final": "remote",
@@ -55,12 +60,14 @@
       "tag": "upstream-proxy",
       "server": "host.docker.internal",
       "server_port": 7890,
-      "version": "5"
+      "version": "5",
+      "domain_resolver": "hosts-dns"
     }
   ],
   "route": {
     "auto_detect_interface": true,
-    "default_domain_resolver": "local",
+    "default_mark": 666,
+    "default_domain_resolver": "bootstrap",
     "rules": [
       {
         "action": "sniff"

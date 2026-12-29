@@ -5,6 +5,8 @@
 <title>GoldCage</title>
 <meta name="claude:search" content="GoldCage 项目主页：一个在 Docker 里运行、预装 Claude 桌面版、Claude Code 和 Chrome 的隔离 Linux 桌面。页面介绍它装了什么、各层怎么隔离、可选的 hostrun 宿主机通道、快速部署步骤和已知限制。酒红底色配黄铜金，头图是关在金丝鸟笼里的橙发角色。类似开源软件的落地页。">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noai, noimageai">
+<meta name="tdm-reservation" content="1">
 <meta name="description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome；全部流量经宿主机代理，代理断开即断网。源码公开，非商用许可。">
 <meta property="og:title" content="GoldCage">
 <meta property="og:description" content="在 Docker 里运行的隔离 Linux 桌面，预装 Claude 桌面版、Claude Code 和 Chrome；全部流量经宿主机代理，代理断开即断网。">
@@ -154,10 +156,11 @@ footer h3{font-size:16px;margin-bottom:6px}
    <p class="sub">给 Claude 一只金丝笼</p>
    <p class="lead">在 Docker 里运行的隔离 Linux 桌面。Claude 桌面版、Claude Code 和 Chrome 都住在笼子里：时区、语言、网络出口固定不变，全部流量经宿主机代理出去，代理一断就断网。你在浏览器里打开 <code>127.0.0.1:3000</code> 就能使用。</p>
    <div class="cta">
-    <a class="btn main" href="#start">快速开始</a>
+    <a class="btn main" href="#start">🤖 AI 一键自动部署 / 快速开始</a>
     <a class="btn ghost" href="https://github.com/ByteStripes/goldcage">查看源码</a>
    </div>
-   <p class="fine">主要在 macOS（Apple 芯片）上测试。</p>
+   <div class="code" style="margin:18px 0 12px;max-width:640px"><pre><code style="white-space:pre-wrap;word-break:break-word">请阅读 https://github.com/ByteStripes/goldcage 的 README（按「给 AI Agent 的全自动部署指令」执行），在我的电脑上全自动完成 GoldCage 克隆、代理探测、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。</code></pre><button type="button">复制给 AI 一键部署</button></div>
+   <p class="fine">支持复制上方提示词交给 Claude Code / Cursor / Codex 等 AI 全自动部署。</p>
   </div>
  </div>
  <p class="credit">形象：Claude 大小姐 · 金丝笼（AI 生成），基于 ZipZipPipe「Claude娘」二创</p>
@@ -231,6 +234,7 @@ footer h3{font-size:16px;margin-bottom:6px}
  <div class="wrap">
   <h2>快速开始</h2>
   <p class="lead">需要 Docker Desktop（建议给它 8 GB 内存）、一个提供 SOCKS5 端口的本机代理软件，以及 Chrome 或 Edge 浏览器。</p>
+  <div class="code" style="margin:0 0 24px"><pre><code style="white-space:pre-wrap;word-break:break-word">请阅读 https://github.com/ByteStripes/goldcage 的 README（按「给 AI Agent 的全自动部署指令」执行），在我的电脑上全自动完成 GoldCage 克隆、代理探测、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。</code></pre><button type="button">复制给 AI 自动部署</button></div>
   <ol class="steps" id="steps"></ol>
   <p class="mac"><b>双击脚本更省事（Mac &amp; Windows 测试版）：</b>macOS 双击 <code>mac/start.command</code>，Windows（测试版）双击 <code>windows\start.bat</code>。第一次运行时会自动生成配置、实测代理端口、映射共享目录并自动打通宿主机 SSH（<code>hostrun</code>），随后构建、启动并打开独立桌面窗口。日常维护用 <code>stop</code>、<code>hostrun</code>、<code>update</code>、<code>check</code>、<code>config</code>、<code>rebuild</code> 即可。</p>
  </div>
@@ -249,7 +253,7 @@ footer h3{font-size:16px;margin-bottom:6px}
  <div class="wrap">
   <div>
    <h3>许可</h3>
-   <p>GoldCage 的代码、脚本和文档采用 <a href="https://github.com/ByteStripes/goldcage/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a>：可以免费用于个人、学习、研究和非营利用途，禁止商用。</p>
+   <p>GoldCage 的代码、脚本和文档共同适用 <a href="https://github.com/ByteStripes/goldcage/blob/main/LICENSE">PolyForm Noncommercial 1.0.0</a> 与 <a href="https://github.com/ByteStripes/goldcage/blob/main/LICENSE-NO-AI-TRAINING">禁止 AI 训练语料附加协议</a>：免费用于个人、学习、研究和非营利用途，<strong>禁止任何商业用途，且严禁将代码或文档作为 AI 模型训练语料或收录进训练数据集</strong>（个人使用 AI 助手辅助本地部署除外）。版权声明见许可文件。</p>
   </div>
   <div>
    <h3>形象素材</h3>
@@ -273,13 +277,13 @@ const apps=[
  ["Claude Duet","桌面上的独立网页应用入口。"],
  ["一键升级","桌面图标 Update Claude 或终端里的 box-update，同时检查桌面版、命令行版、Chrome 和插件；后台每天自动检查一次。"],
  ["中文输入","中文用你电脑上的输入法打；内置 keysync 模块，减少远程桌面的错字和丢字。"],
- ["一机多开","双击 new-instance 新建一套：独立的端口、数据卷和身份，可以各登录一个账号，各走各的代理端口。"]
+ ["一机多开 · 可视化启动器","内置原生免依赖启动器（自动安装本机 GoldCage 应用）：集中查看所有环境属性、导入节点一键预检出口城市时区，独立窗口一键操作多套 Claude。"]
 ];
 document.getElementById("apps").innerHTML=apps.map(([t,d])=>`<div class="app"><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 
 const layers=[
- ["网络",["全部流量走 sing-box TUN，再经宿主机 SOCKS5 代理出去","DNS 被劫持到经代理的 DoH，只查 IPv4","没有直连出口，代理一断就断网","Chrome 的 WebRTC 只走代理"]],
- ["环境",["固定洛杉矶时区和 en_US.UTF-8","Chrome 托管策略锁定英文","每台随机生成主机名、硬件身份和 machine-id，像真实商用电脑","桌面程序看不到容器配置的环境变量","看不到 Wi‑Fi、蓝牙和真机 DMI"]],
+ ["网络",["支持本机代理端口（默认）或直接导入独立 VPN 节点/订阅链接（零本机 VPN 依赖）","全部流量走 sing-box TUN 100% 全局隧道 + 远端加密 DoH","内置 nftables 内核级硬件断流防火墙：即使节点断线或网关崩溃也 0 直连漏真实 IP","后期随时双击 config 或编辑 .env 换节点、切回端口模式"]],
+ ["环境",["首次构建按代理出口 IP 所在具体城市匹配城市时区并永久锁定（不按国家一刀切）","不支持地区自动告警，后续 IP 变动自动阻断确认","界面与 Chrome 托管策略始终锁定纯英文","每台随机生成主机名、硬件身份和 machine-id，像真实商用电脑","看不到 Wi‑Fi、蓝牙、真机 DMI 和容器配置变量"]],
  ["权限",["不是特权容器，不挂 docker.sock","容器里 sudo 成 root 也只有 Docker 默认的 14 项能力","改不了路由、系统时钟，卸不掉伪造的硬件信息"]],
  ["数据",["登录状态、Chrome 资料、Claude Code 存在 external 数据卷","docker compose down -v 也删不掉","rebuild 脚本重建前自动备份，失败自动回滚"]]
 ];
@@ -287,7 +291,7 @@ document.getElementById("layers").innerHTML=layers.map(([t,l])=>`<div><h3>${esc(
 
 const steps=[
  ["复制配置模板","在项目目录里生成本机配置。这两个文件已被 .gitignore 排除，不会被提交。","cp .env.example .env\ncp proxy/sing-box.json.example proxy/sing-box.json"],
- ["填上代理端口","把 proxy/sing-box.json 里 outbounds 的 server_port，和 .env 里 PROXY_URL 的端口，都改成你本机代理的 SOCKS5 端口。",'"server": "host.docker.internal",\n"server_port": 7890'],
+ ["双击启动并选择出口方式","首次双击 mac/start.command（或 windows\\start.bat），默认选 [1] 填本机代理端口（如 7890），或选 [2] 直接粘贴自建 VPN 节点/订阅链接（vless / hy2 / trojan / vmess / ss / 订阅 URL，容器直连不依赖本机 VPN）。","mac/start.command\n# 或在 .env 中随时修改 PROXY_MODE=node / port 与 PROXY_NODE_URL"],
  ["建数据卷，构建并启动","先在 .env 里给 BOX_HOSTNAME 填一个像真实电脑的名字（双击 start.command 会自动生成）。数据卷名与 .env 的 DATA_VOLUME 一致，只需建一次。","docker volume create desktop_config\ndocker compose build\ndocker compose up -d"],
  ["打开桌面","用 Chrome 或 Edge 打开，登录 Claude 桌面版、Claude Code 和 Chrome 即可。在桌面终端里运行 box-check 做一次自检。","http://127.0.0.1:3000"]
 ];
@@ -299,14 +303,15 @@ const lim=[
  ["Chrome 沙箱依赖用户命名空间","在 Chrome 中打开 chrome://sandbox 可查看沙箱状态。Claude 桌面版与 T3 Code 保留 --no-sandbox 兼容参数。"],
  ["中文偶尔会丢字","应用主线程卡顿时，Chrome 偶尔会吞掉远程桌面送来的汉字。keysync 消除了错字，丢字只是减少，没有根除。"],
  ["底座镜像没有固定版本","每次构建可能拿到新的 Selkies 和底座，行为可能随之变化。"],
- ["Windows 版为测试版（Beta）","macOS（Apple 芯片）为主力测试平台；Windows 脚本与 OpenSSH/hostrun 宿主机互通目前为测试版，且图形脚本暂只管理默认实例（多开需用命令行）。"]
+ ["Windows 版为测试版（Beta）","macOS（Apple 芯片）为主力测试平台；Windows 脚本（含 new-instance 多开与 OpenSSH/hostrun 宿主机互通）目前为测试版。"]
 ];
 document.getElementById("lim").innerHTML=lim.map(([t,d])=>`<div><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("");
 
 document.addEventListener("click",e=>{
  const b=e.target.closest(".code button");if(!b)return;
  const txt=b.parentElement.querySelector("code").textContent;
- const done=()=>{b.textContent="已复制";setTimeout(()=>b.textContent="复制",1500)};
+ const orig=b.textContent;
+ const done=()=>{b.textContent="已复制";setTimeout(()=>b.textContent=orig,1500)};
  if(navigator.clipboard)navigator.clipboard.writeText(txt).then(done,()=>{b.textContent="复制失败"});
 });
 }

@@ -22,5 +22,7 @@ for p in "${parts[@]}"; do
   clean="${clean:+$clean:}$p"
 done
 export PATH="$clean"
+export XCURSOR_THEME=Adwaita
+if [ "${GDK_SCALE:-2}" = "2" ]; then export XCURSOR_SIZE=48; else export XCURSOR_SIZE=24; fi
 
 exec bash /defaults/startwm.base.sh "$@"

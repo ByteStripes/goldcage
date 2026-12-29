@@ -1,8 +1,15 @@
 # 本机个人配置与代理端口（开源时请勿提交，使用 .example 模板）
 .env
 .env.local
+.launcher-state
+.launcher-token
+.launcher-tasks/
+launcher/goldcage.ico
+launcher/GoldCageApp.vbs
 proxy/sing-box.json
+proxy/.proxy-applied
 compose.override.yaml
+compose.custom.yaml
 instances/
 /作者版/
 

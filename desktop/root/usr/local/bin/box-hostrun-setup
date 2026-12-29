@@ -139,6 +139,7 @@ add_map_if_missing() {
 # Docker 命名占位卷（scratch-*、/var/lib/docker/volumes/*、/docker/*）自动排除。
 host_path_of() {
   local vm_p="$1" line root src opts drv rest
+  [ -r /proc/self/mountinfo ] || return 0
   line="$(awk -v mp="$vm_p" '$5 == mp { print; exit }' /proc/self/mountinfo)"
   [ -n "$line" ] || return 0
   root="$(printf '%s\n' "$line" | awk '{ print $4 }')"
@@ -288,9 +289,9 @@ if ! SSH_ERR=$(ssh -n -o BatchMode=yes -o ConnectTimeout=6 "$ALIAS" "echo ok" 2>
   printf '\n   宿主机尚未信任此容器公钥（用户名 %s；%s）。\n' "$HOST_USER" "${SSH_ERR:-Permission denied}"
   printf '   最省事做法：直接在宿主机双击 mac/hostrun.command（Mac）或 windows\\hostrun.bat（Windows）自动完成授权。\n\n'
   printf '   手动做法（macOS / Linux 宿主机终端）：\n'
-  printf "     mkdir -p ~/.ssh && chmod 700 ~/.ssh && { echo; echo '%s'; } >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys\n\n" "$PUB"
+  printf '     mkdir -p ~/.ssh && chmod 700 ~/.ssh && { echo; echo '\''%s'\''; } >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys\n\n' "$PUB"
   printf '   手动做法（Windows 管理员 PowerShell）：\n'
-  printf "     \$k = '%s'; New-Item -ItemType Directory -Force \"\$HOME\\.ssh\" | Out-Null; Add-Content \"\$HOME\\.ssh\\authorized_keys\" \$k; Add-Content 'C:\\ProgramData\\ssh\\administrators_authorized_keys' \$k; icacls.exe 'C:\\ProgramData\\ssh\\administrators_authorized_keys' /inheritance:r /grant '*S-1-5-18:F' /grant '*S-1-5-32-544:F'\n\n" "$PUB"
+  printf '     $k = '\''%s'\''; New-Item -ItemType Directory -Force "$HOME\.ssh" | Out-Null; Add-Content "$HOME\.ssh\authorized_keys" $k; Add-Content '\''C:\ProgramData\ssh\administrators_authorized_keys'\'' $k; icacls.exe '\''C:\ProgramData\ssh\administrators_authorized_keys'\'' /inheritance:r /grant '\''*S-1-5-18:F'\'' /grant '\''*S-1-5-32-544:F'\''\n\n' "$PUB"
   exit 2
 fi
 ok "ssh ${ALIAS} 免密登录成功"
@@ -302,22 +303,40 @@ case "$UNAME_OUT" in
   Linux*)  HOST_OS="linux" ;;
   MINGW*|MSYS*|CYGWIN*|Windows_NT*) HOST_OS="windows" ;;
 esac
+ps_enc() {
+  perl -MEncode -MMIME::Base64 -e 'local $/; my $s = <STDIN>; print encode_base64(Encode::encode("UTF-16LE", $s), "");'
+}
+
 if [ -z "$HOST_OS" ]; then
-  WIN_OUT=$(ssh -n -o BatchMode=yes "$ALIAS" "powershell.exe -NoProfile -NonInteractive -Command \"Write-Output Win32NT\"" 2>/dev/null | tr -d '\r' || true)
+  PROBE_ENC=$(printf '%s' "\$ProgressPreference='SilentlyContinue'; Write-Output Win32NT" | ps_enc)
+  WIN_OUT=$(ssh -n -o BatchMode=yes "$ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $PROBE_ENC" 2>/dev/null | tr -d '\r' || true)
   case "$WIN_OUT" in
     *Win32NT*) HOST_OS="windows" ;;
     *) die 1 "无法识别宿主机操作系统（uname=${UNAME_OUT:-空}）" ;;
   esac
 fi
-ok "识别宿主机系统：${HOST_OS}"
+HOST_LOGIN_SHELL="cmd"
+if [ "$HOST_OS" = "windows" ]; then
+  LOGIN_PROBE=$(ssh -n -o BatchMode=yes "$ALIAS" 'echo $PSVersionTable' 2>/dev/null | tr -d '\r' || true)
+  case "$LOGIN_PROBE" in
+    *PSVersion*|*Hashtable*) HOST_LOGIN_SHELL="powershell" ;;
+  esac
+fi
+if [ "$HOST_OS" = "windows" ]; then
+  ok "识别宿主机系统：${HOST_OS}（SSH 登录 Shell: ${HOST_LOGIN_SHELL}）"
+else
+  ok "识别宿主机系统：${HOST_OS}"
+fi
 
 HOST_SHELL=""
 if [ "$HOST_OS" = "windows" ]; then
   step "配置 Windows 宿主机环境（PowerShell 后台任务引擎 / 目录 / 硬件规格）"
   HJ_B64=$(base64 < "$REPO/scripts/hostjob.ps1" | tr -d '\n')
-  PS_PAYLOAD=$(printf "\$HostJobB64 = '%s'\n" "$HJ_B64"; cat "$REPO/scripts/setup-host.ps1")
-  # Windows OpenSSH 在 cmd.exe / PowerShell 下长度受 8191 限制，因此通过标准输入喂给 Invoke-Expression
-  HOST_OUT=$(printf '%s' "$PS_PAYLOAD" | ssh "$ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"Invoke-Expression ([Console]::In.ReadToEnd())\"" | tr -d '\r') || {
+  PS_PAYLOAD_B64=$({ printf "\$HostJobB64 = '%s'\n" "$HJ_B64"; cat "$REPO/scripts/setup-host.ps1"; } | base64 | tr -d '\n')
+  # 注意：Win32-OpenSSH（尤其 DefaultShell=powershell.exe 时）不会向孙进程传递 stdin EOF，ReadToEnd() 会死锁；
+  # 改为发送单行 Base64 + 换行，用 ReadLine() 立即读完并解码执行，彻底规避 EOF 死锁与 8191 长度限制。
+  BOOT_ENC=$(printf '%s' "\$ProgressPreference='SilentlyContinue'; [Console]::InputEncoding=[Console]::OutputEncoding=New-Object Text.UTF8Encoding(\$false); \$l=[Console]::In.ReadLine(); if(\$l){Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\$l)).Replace([string][char]0xFEFF,''))}" | ps_enc)
+  HOST_OUT=$(set -o pipefail; printf '%s\n' "$PS_PAYLOAD_B64" | ssh "$ALIAS" "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $BOOT_ENC" | tr -d '\r') || {
     printf '%s\n' "$HOST_OUT" | sed 's/^/   /'
     die 1 "Windows 宿主机端配置失败"
   }
@@ -351,6 +370,7 @@ ln -sf /usr/local/bin/hostrun "$HOME/.local/bin/hostrun"
 {
   printf 'HOST_ALIAS=%q\n' "$ALIAS"
   printf 'HOST_OS=%q\n' "$HOST_OS"
+  printf 'HOST_LOGIN_SHELL=%q\n' "$HOST_LOGIN_SHELL"
   printf 'HOST_SHELL=%q\n' "$HOST_SHELL"
   printf 'HOST_IP=%q\n' "$HOST_IP"
   printf 'HOST_USER=%q\n' "$HOST_USER"
@@ -431,11 +451,13 @@ fi
 step "同步宿主机清单与端到端自检"
 hostrun --sync 2>&1 | sed 's/^/   /' || true
 if [ "$HOST_OS" = "windows" ]; then
-  OUT=$(hostrun -n -H 'Write-Output ("$env:USERNAME | Windows " + [Environment]::OSVersion.Version.ToString())' | tr -d '\r') || die 1 "hostrun Windows 宿主机执行测试失败"
+  OUT=$(set -o pipefail; hostrun -n -H 'Write-Output ("$env:USERNAME | Windows " + [Environment]::OSVersion.Version.ToString())' | LC_ALL=C tr -d '\r') || die 1 "hostrun Windows 宿主机执行测试失败"
+  [ -n "$OUT" ] || die 1 "hostrun Windows 宿主机执行返回为空"
   ok "hostrun -H 实测通过：${OUT}"
   if [ "${#MAPS[@]}" -gt 0 ]; then
     FIRST_VM="${MAPS[0]%%=*}"
-    HP=$(cd "$FIRST_VM" && hostrun -n 'Write-Output (($PWD.Path -replace "\\","/").TrimEnd("/"))' | tr -d '\r') || die 1 "${FIRST_VM} 路径换算测试失败"
+    HP=$(set -o pipefail; cd "$FIRST_VM" && hostrun -n 'Write-Output (($PWD.Path -replace "\\","/").TrimEnd("/"))' | LC_ALL=C tr -d '\r') || die 1 "${FIRST_VM} 路径换算测试失败"
+    [ -n "$HP" ] || die 1 "${FIRST_VM} 路径换算返回为空"
     ok "共享目录换算实测通过：${FIRST_VM} → ${HP}"
   fi
 else

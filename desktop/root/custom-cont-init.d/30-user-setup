@@ -64,32 +64,73 @@ EOF
 # 移除后台 fcitx5 自启动（避免东亚输入法进程特征；Mac 宿主机输入法可直接经 Selkies 输入中文）
 rm -f "$H/.config/autostart/org.fcitx.Fcitx5.desktop"
 
-# 5) 按 GDK_SCALE（由 .env 的 BOX_SCALE 传入）统一设置 XFCE 原生 HiDPI 缩放（2=Retina 锐利 2x，1=普通 1080p 1x）
+# 5) 按 GDK_SCALE（由 .env 的 BOX_SCALE 传入）统一设置 XFCE 原生 HiDPI 缩放与光标大小（2=Retina 锐利 2x / 48px 光标，1=普通 1080p 1x / 24px 光标）
 SCALE="${GDK_SCALE:-2}"
+CUR_SZ=24; [ "$SCALE" = "2" ] && CUR_SZ=48
 XSETTINGS="$H/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
 XFWM4="$H/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
 if [ -f "$XSETTINGS" ]; then
-  CUR_SZ=24; [ "$SCALE" = "2" ] && CUR_SZ=48
   sed -i -E \
-    -e 's/(name="DPI" type="int" value=)"[0-9]+"/\1"96"/' \
-    -e "s/(name=\"CursorThemeSize\" type=\"int\" value=)\"[0-9]+\"/\1\"${CUR_SZ}\"/" \
+    -e "s|<property name=\"DPI\"[^>]*/>|<property name=\"DPI\" type=\"int\" value=\"96\"/>|" \
+    -e "s|<property name=\"CursorThemeName\"[^>]*/>|<property name=\"CursorThemeName\" type=\"string\" value=\"Adwaita\"/>|" \
+    -e "s|<property name=\"CursorThemeSize\"[^>]*/>|<property name=\"CursorThemeSize\" type=\"int\" value=\"${CUR_SZ}\"/>|" \
     -e "s|<property name=\"WindowScalingFactor\"[^>]*/>|<property name=\"WindowScalingFactor\" type=\"int\" value=\"${SCALE}\"/>|" \
     "$XSETTINGS"
 fi
+cat > "$H/.Xresources" <<EOF
+Xcursor.theme: Adwaita
+Xcursor.size: ${CUR_SZ}
+EOF
+cat > "$H/.config/autostart/x11-cursor-scale.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Cursor Scale
+Exec=sh -c '[ -f /config/.Xresources ] && xrdb -merge /config/.Xresources 2>/dev/null; xsetroot -cursor_name left_ptr 2>/dev/null || true'
+X-GNOME-Autostart-enabled=true
+EOF
 if [ -f "$XFWM4" ]; then
   WM_THEME="Default"; [ "$SCALE" = "2" ] && WM_THEME="Default-xhdpi"
   sed -i -E "s|(name=\"theme\" type=\"string\" value=)\"[^\"]+\"|\1\"${WM_THEME}\"|" "$XFWM4"
 fi
 
-# 5b) 锁定 Chrome Accept-Language 为 en-US,en，清除账号同步带进来的 zh-CN 语言项
+# 5b) 按当前地区配置锁定 Chrome Accept-Language（始终纯英文，如 en-US,en / en-GB,en / en-SG,en-GB,en），清除账号同步带进来的中文项
 CHROME_PREFS="$H/.config/google-chrome/Default/Preferences"
 if [ -f "$CHROME_PREFS" ] && command -v jq >/dev/null 2>&1; then
+  REG_ACCEPT_LANGS="en-US,en"
+  REG_SPELLCHECK="en-US"
+  # shellcheck disable=SC1091
+  [ -r /etc/default/locale-region ] && . /etc/default/locale-region
   tmp_prefs="$(mktemp)"
-  if jq '.intl.accept_languages = "en-US,en" | .intl.selected_languages = "en-US,en" | .spellcheck.dictionaries = ["en-US"] | del(.account_values.intl, .account_values.translate_recent_target, .account_values.translate_recent_targets, .translate_blocked_languages, .translate_recent_target)' "$CHROME_PREFS" > "$tmp_prefs" 2>/dev/null; then
+  if jq --arg al "$REG_ACCEPT_LANGS" --arg sp "$REG_SPELLCHECK" \
+       '.intl.accept_languages = $al | .intl.selected_languages = $al | .spellcheck.dictionaries = [$sp] | del(.account_values.intl, .account_values.translate_recent_target, .account_values.translate_recent_targets, .translate_blocked_languages, .translate_recent_target)' \
+       "$CHROME_PREFS" > "$tmp_prefs" 2>/dev/null; then
     mv "$tmp_prefs" "$CHROME_PREFS"
   else
     rm -f "$tmp_prefs"
   fi
 fi
 
-chown -R "$U:$U" "$H/.config" "$H/.local" "$H/.bashrc" "$H/Desktop" 2>/dev/null || true
+# 5c) 优化 xfce4-terminal（含 Claude Code 终端）复制粘贴体验：
+#     - MiscCopyOnSelect=TRUE：鼠标选中文字即自动复制并同步到宿主机剪贴板（避免误按 Ctrl+C 中断进程）
+#     - MiscShowUnsafePasteDialog=FALSE：粘贴多行文本/代码不再弹出 Unsafe Paste 确认框
+#     - accels.scm 绑定 paste-alt 为 <Primary>v：支持直接按 Ctrl+V（Mac 上 Cmd+V）粘贴，同时保留 Ctrl+Shift+V
+TERM_DIR="$H/.config/xfce4/terminal"
+TERM_RC="$TERM_DIR/terminalrc"
+TERM_ACCELS="$TERM_DIR/accels.scm"
+mkdir -p "$TERM_DIR"
+if [ ! -f "$TERM_RC" ]; then
+  printf '[Configuration]\nMiscCopyOnSelect=TRUE\nMiscShowUnsafePasteDialog=FALSE\n' > "$TERM_RC"
+else
+  grep -q '^MiscCopyOnSelect=' "$TERM_RC" || printf '\nMiscCopyOnSelect=TRUE\n' >> "$TERM_RC"
+  grep -q '^MiscShowUnsafePasteDialog=' "$TERM_RC" || printf 'MiscShowUnsafePasteDialog=FALSE\n' >> "$TERM_RC"
+fi
+if [ ! -f "$TERM_ACCELS" ]; then
+  cat > "$TERM_ACCELS" <<'EOF'
+(gtk_accel_path "<Actions>/terminal-window/paste" "<Primary><Shift>v")
+(gtk_accel_path "<Actions>/terminal-window/paste-alt" "<Primary>v")
+EOF
+elif ! grep -q 'terminal-window/paste-alt' "$TERM_ACCELS"; then
+  printf '\n(gtk_accel_path "<Actions>/terminal-window/paste-alt" "<Primary>v")\n' >> "$TERM_ACCELS"
+fi
+
+chown -R "$U:$U" "$H/.config" "$H/.local" "$H/.bashrc" "$H/.Xresources" "$H/Desktop" 2>/dev/null || true

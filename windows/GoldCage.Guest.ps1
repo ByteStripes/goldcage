@@ -61,6 +61,9 @@ services:
       PGID: "1000"
       TITLE: "Guest Desktop"
       TZ: America/Los_Angeles
+      BOX_TZ: America/Los_Angeles
+      BOX_COUNTRY: US
+      BOX_LANG: en_US.UTF-8
       GDK_SCALE: "1"
       QT_SCALE_FACTOR: "1"
       START_DOCKER: "false"

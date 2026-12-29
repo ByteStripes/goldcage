@@ -5,9 +5,32 @@
 #   -Action hostrun：一键开启/修复 Windows OpenSSH Server、授权容器公钥并刷新 hostrun（由 hostrun.bat 调用）
 #   修订：qGfMmHo-LjKCFXmV22SXjxnX
 param(
-    [ValidateSet('start', 'config', 'rebuild', 'hostrun')][string]$Action = 'start',
-    [ValidateSet('menu','personal','guest','both','stopGuest')][string]$Desktop = 'menu'
+    [ValidateSet('start', 'new-instance', 'config', 'rebuild', 'hostrun', 'claude', 'shell', 'stop', 'check')][string]$Action = 'start',
+    [ValidateSet('menu','personal','guest','both','stopGuest','panel')][string]$Desktop = 'menu',
+    [string]$Instance = '',
+    [switch]$Auto,
+    [string]$Proxy = '',
+    [string]$Node = '',
+    [string]$SubNode = '',
+    [switch]$PureIsolation,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$PassArgs = @()
 )
+
+# The original launcher owns the two persistent desktops. Commands with an
+# explicit instance or outlet use the upstream multi-instance implementation.
+$manager = Join-Path $PSScriptRoot 'GoldCage.Instances.ps1'
+$renderer = Join-Path $PSScriptRoot '../proxy/render-singbox.ps1'
+if ($Instance -or $Auto -or $Proxy -or $Node -or $SubNode -or $PureIsolation -or
+    $Action -in 'new-instance','claude','shell','stop','check' -or
+    ($Action -eq 'config' -and (Test-Path -LiteralPath $renderer -PathType Leaf))) {
+    if ($Desktop -notin 'menu','personal') { throw '多实例命令不适用于访客桌面。' }
+    $forward = @{}
+    foreach ($key in $PSBoundParameters.Keys) {
+        if ($key -ne 'Desktop') { $forward[$key] = $PSBoundParameters[$key] }
+    }
+    & $manager @forward
+    exit $LASTEXITCODE
+}
 
 $ErrorActionPreference = 'Continue'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -618,6 +641,9 @@ function New-GcProxyConfig([string]$Path, [string]$Server, [int]$Port) {
     if ($upstream.Count -ne 1 -or $upstream[0].type -ne 'socks') { throw '代理模板缺少唯一的 SOCKS 上游。' }
     $upstream[0].server = $Server
     $upstream[0].server_port = $Port
+    if ($Server -ne 'host.docker.internal' -and $upstream[0].PSObject.Properties['domain_resolver']) {
+        $upstream[0].domain_resolver = 'bootstrap'
+    }
     $json = ($config | ConvertTo-Json -Depth 32).Replace("`r`n","`n")
     $tmp = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
     try {
@@ -709,11 +735,15 @@ function Initialize-GcConfig {
         if (Test-PortLocal $port) { Fail '3000 至 3010 端口均已占用，请先释放一个端口。' }
         if ($port -ne 3000) { Write-Host "3000 已占用，本机新桌面将使用 $port。" }
         $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
-        $scale = if ($dpi -ge 192) { '2' } else { '1' }
+        $scale = if ($dpi -ge 115) { '2' } else { '1' }
         $text = [IO.File]::ReadAllText($Example).Replace("`r`n","`n")
         $text = $text.Replace('BOX_SCALE=2',"BOX_SCALE=$scale").Replace('DESKTOP_PORT=3000',"DESKTOP_PORT=$port")
         $text = $text.Replace('#DATA_DIR=', 'DATA_DIR=')
-        if ($selected) { $text = $text.Replace('PROXY_URL=http://host.docker.internal:7890',"PROXY_URL=http://$($selected.Server):$($selected.Port)") }
+        if ($selected) {
+            $address = if ($selected.Server -eq 'host.docker.internal') { [string]$selected.Port } else { "$($selected.Server):$($selected.Port)" }
+            $text = $text.Replace('PROXY_PORT=7890',"PROXY_PORT=$address")
+            $text = $text.Replace('PROXY_URL=http://host.docker.internal:7890',"PROXY_URL=http://$($selected.Server):$($selected.Port)")
+        }
         [IO.File]::WriteAllText($EnvFile,$text,[Text.UTF8Encoding]::new($false))
     }
     if ($selected) {
@@ -813,6 +843,16 @@ function Wait-GcDesktop([int]$Port,[bool]$OpenBrowser,[bool]$AfterUpdate = $fals
     }
 }
 
+function Get-GcComposeFiles {
+    if (Test-Path -LiteralPath (Join-Path $Root 'compose.custom.yaml') -PathType Leaf) {
+        '-f'; 'compose.yaml'
+        foreach ($file in 'compose.override.yaml','compose.override.yml') {
+            if (Test-Path -LiteralPath (Join-Path $Root $file) -PathType Leaf) { '-f'; $file; break }
+        }
+        '-f'; 'compose.custom.yaml'
+    }
+}
+
 function Start-Box([bool]$OpenBrowser = $true) {
     $port = Get-GcDesktopPort
     $script:WasRunning = (Test-GcRunning $existing.net) -and (Test-GcRunning $existing.desktop)
@@ -834,7 +874,8 @@ function Start-Box([bool]$OpenBrowser = $true) {
     }
     if ($Action -notin 'config','hostrun') { Setup-Dirs $false }
     Ensure-Identity
-    & docker compose config --quiet
+    $files = @(Get-GcComposeFiles)
+    & docker compose @files config --quiet
     if ($LASTEXITCODE -ne 0) { Fail 'Compose 配置校验失败，请核对 .env、数据目录和自定义配置。' }
     $img = Get-EnvValue 'DESKTOP_IMAGE'
     if (-not $img) { $img = 'goldcage-desktop:latest' }
@@ -856,9 +897,9 @@ function Start-Box([bool]$OpenBrowser = $true) {
                 $script:BuiltFrom = Get-GcSourceRevision $Root
             }
         } catch { Write-Warning '无法确认本地源码版本，构建后将按文件核对。' }
-        $buildArgs = @('compose','--progress','plain','build','--build-arg',"T3_CODE_REFRESH=$([guid]::NewGuid().ToString())")
+        $buildArgs = @('compose','--progress','plain') + $files + @('build','--build-arg',"T3_CODE_REFRESH=$([guid]::NewGuid().ToString())")
         if ($Action -eq 'rebuild') {
-            & docker compose pull --ignore-buildable
+            & docker compose @files pull --ignore-buildable
             if ($LASTEXITCODE -ne 0) { Fail '拉取网关镜像失败，原容器未切换。' }
             $buildArgs += '--pull'
         }
@@ -872,7 +913,8 @@ function Start-Box([bool]$OpenBrowser = $true) {
         & docker run --rm --pull never --network none --read-only --cap-drop=ALL --entrypoint /usr/bin/test $img -d /sys/devices/virtual/dmi/id *> $null
         if ($LASTEXITCODE -eq 0) { [IO.File]::Copy((Join-Path $Root 'compose.dmi.yaml'),$override,$false) }
     }
-    & docker compose up -d --no-build
+    $files = @(Get-GcComposeFiles)
+    & docker compose @files up -d --no-build
     if ($LASTEXITCODE -ne 0) { Fail '启动失败。请检查 Docker 输出，保留当前目录和数据卷后重试。' }
     Wait-GcDesktop $port $OpenBrowser
 }
@@ -882,9 +924,10 @@ function Select-GcDesktop {
     Write-Host '  2   访客桌面（独立数据卷，不共享 Windows 目录）'
     Write-Host '  3   同时启动个人和访客桌面'
     Write-Host '  4   只停止访客桌面，保留访客数据'
+    Write-Host '  5   可视化多环境控制面板（个人实例）'
     Write-Host '  Q   退出'
     while ($true) {
-        $choice = Read-Host '请选择 [1/2/3/4/Q]'
+        $choice = Read-Host '请选择 [1/2/3/4/5/Q]'
         if ($null -eq $choice) { return 'quit' }
         switch ($choice.Trim()) {
             ''  { return 'personal' }
@@ -892,8 +935,9 @@ function Select-GcDesktop {
             '2' { return 'guest' }
             '3' { return 'both' }
             '4' { return 'stopGuest' }
+            '5' { return 'panel' }
             'q' { return 'quit' }
-            default { Write-Host '请输入 1、2、3、4 或 Q。' -ForegroundColor Yellow }
+            default { Write-Host '请输入 1、2、3、4、5 或 Q。' -ForegroundColor Yellow }
         }
     }
 }
@@ -914,6 +958,17 @@ try {
         $picked = Select-GcDesktop
         if ($picked -eq 'quit') { exit 0 }
         $Desktop = $picked
+    }
+    if ($Desktop -eq 'panel') {
+        $panel = Join-Path $Root 'launcher/server.ps1'
+        if (-not (Test-Path -LiteralPath $panel -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $renderer -PathType Leaf)) {
+            Fail '缺少面板文件，请从最新 ZIP 运行 Upgrade-Existing.cmd 补齐。'
+        }
+        $lock.ReleaseMutex()
+        $locked = $false
+        & $panel
+        exit 0
     }
     Ensure-Docker
     if (($env:COMPOSE_PROJECT_NAME -and $env:COMPOSE_PROJECT_NAME -ne 'goldcage') -or
@@ -936,6 +991,9 @@ try {
     }
     $existing = Get-GcProject
     Initialize-GcConfig
+    if ((Get-EnvValue 'DATA_VOLUME') -eq 'goldcage_guest_profile' -or (Get-EnvValue 'DESKTOP_PORT') -eq '13001') {
+        Fail '个人桌面不可使用访客数据卷或访客专用端口。'
+    }
     if ($Action -eq 'config') {
         Setup-Dirs $true
         Write-Host '更换用户数据目录不会搬迁旧数据，应用设置可能重建桌面。请先保存工作。'
@@ -950,6 +1008,10 @@ try {
         Ensure-Hostrun $true
         Read-Host '按回车关闭' | Out-Null
     } else {
+        if ($Action -eq 'start' -and ((Get-EnvValue 'BOX_LOCKED_IP') -or (Get-EnvValue 'BOX_TZ'))) {
+            & $manager -Action verify-outlet
+            if ($LASTEXITCODE -ne 0) { Fail '出口核对未完成，未继续启动个人桌面。' }
+        }
         Start-Box $true
         if ($Desktop -eq 'both') { Invoke-GcGuest -SkipUpdateCheck }
         if ($script:NetworkWarning) { Read-Host '请确认网络提示，按回车关闭此窗口' | Out-Null }

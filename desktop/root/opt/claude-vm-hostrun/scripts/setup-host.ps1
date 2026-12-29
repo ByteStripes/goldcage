@@ -1,10 +1,5 @@
-﻿# claude-vm-hostrun Windows 宿主机端初始化脚本（由容器内 box-hostrun-setup 通过 SSH 自动执行）
-# 做三件事，可重复运行：
-#   1. 创建任务日志目录 ~/.cache/vmjobs、配置与清单目录 ~/.config/claude-vm-hostrun、共用 skill 库 ~/.agents/skills
-#   2. 部署/更新 Windows 原生任务执行器 ~/.config/claude-vm-hostrun/hostjob.ps1（支持前后台守护、断线接回、进程树终止）
-#   3. 采集物理宿主机硬件规格（CPU、核数、内存、独立显卡型号）与可用 Shell，回传给容器写入 CLAUDE.md
-param([string]$HostJobB64 = '')
-
+# claude-vm-hostrun Windows 宿主机端初始化脚本（由容器内 box-hostrun-setup 通过 SSH 自动执行，执行前已注入 $HostJobB64）
+$ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
 $utf8NoBom = New-Object Text.UTF8Encoding($false)
 $utf8Bom   = New-Object Text.UTF8Encoding($true)
@@ -27,7 +22,7 @@ if (-not (Test-Path -LiteralPath $manifest)) {
 }
 
 if ($HostJobB64) {
-    $hjText = $utf8NoBom.GetString([Convert]::FromBase64String($HostJobB64))
+    $hjText = $utf8NoBom.GetString([Convert]::FromBase64String($HostJobB64)).TrimStart([char]0xFEFF)
     $hjPath = Join-Path $confDir 'hostjob.ps1'
     [IO.File]::WriteAllText($hjPath, $hjText, $utf8Bom)
     Log "已部署 Windows 任务执行引擎：$hjPath"

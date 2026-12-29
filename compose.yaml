@@ -11,9 +11,10 @@
 name: goldcage
 
 services:
-  # 透明代理网关：通过 TUN 强制把 desktop 的全部流量（TCP/UDP/DNS、含忽略 HTTP_PROXY 的程序）
-  # 转发到宿主机上游 SOCKS5 代理（端口在 proxy/sing-box.json 中配置）。
-  # desktop 容器本身仍无 NET_ADMIN / SYS_ADMIN / SYS_TIME 权限。
+  # 透明代理网关：通过 TUN + nftables 内核级硬件断流开关（Hardware Kill-Switch）强制把 desktop 的全部流量
+  # （TCP/UDP/DNS、含忽略 HTTP_PROXY 的程序）100% 全局转发到指定出口（支持直连独立 VPN 节点/订阅，或本机代理端口）。
+  # 即使远端节点断连或 sing-box 自身异常重启，内核防火墙也会死死阻断 eth0 公网裸连，绝不退回真机直连；
+  # desktop 容器本身仍无 NET_ADMIN / SYS_ADMIN / SYS_TIME 权限，root 也无法卸载断流规则。
   net:
     image: ghcr.io/sagernet/sing-box:latest
     # 每套各不相同、看起来像真实电脑的主机名；由启动脚本首次运行时随机生成写进 env 文件
@@ -27,6 +28,8 @@ services:
     volumes:
       - ${SINGBOX_CONFIG:-./proxy/sing-box.json}:/etc/sing-box/config.json:ro
       - ./proxy/resolv.conf:/etc/resolv.conf:ro
+      - ./proxy/net-entrypoint.sh:/usr/local/bin/net-entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "-c", "tr -d '\\r' </usr/local/bin/net-entrypoint.sh >/tmp/net-entry.sh && exec /bin/sh /tmp/net-entry.sh \"$$@\"", "net-entrypoint"]
     command: ["run", "-c", "/etc/sing-box/config.json"]
     ports:
       # 只绑定本机回环地址，局域网其他设备连不上这个桌面
@@ -43,6 +46,9 @@ services:
         https_proxy: ${PROXY_URL:-}
         NO_PROXY: localhost,127.0.0.1,::1
         no_proxy: localhost,127.0.0.1,::1
+        BOX_COUNTRY: ${BOX_COUNTRY:-auto}
+        BOX_TZ: ${BOX_TZ:-auto}
+        BOX_LANG: ${BOX_LANG:-auto}
     image: ${DESKTOP_IMAGE:-goldcage-desktop:latest}
     network_mode: "service:net"
     depends_on:
@@ -50,7 +56,13 @@ services:
     environment:
       PUID: "1000"
       PGID: "1000"
-      # 固定为美国洛杉矶时间、地区、语言，禁止变动
+      # 时区与地区语言：默认首次启动按代理出口 IP 自动匹配（界面语言保持纯英文），由 05-locale-proxy 全链路同步到系统、s6 会话与 Chrome 策略；
+      # startwm.sh 会在进入桌面会话前清理 BOX_* 变量，仅对应用保留标准 TZ / LANG / LC_ALL / LANGUAGE
+      BOX_COUNTRY: ${BOX_COUNTRY:-auto}
+      BOX_CITY: ${BOX_CITY:-}
+      BOX_TZ: ${BOX_TZ:-auto}
+      BOX_LANG: ${BOX_LANG:-auto}
+      BOX_LOCKED_IP: ${BOX_LOCKED_IP:-}
       TZ: America/Los_Angeles
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
@@ -61,18 +73,26 @@ services:
       SELKIES_SCALING_DPI: "96"
       GDK_SCALE: ${BOX_SCALE:-2}
       QT_SCALE_FACTOR: ${BOX_SCALE:-2}
-      # 本机回环低延迟 + 2x Retina 流畅滚动优化：
-      # 原生浏览器光标（0ms跟手）+ 多线程 x264（支持垂直滚动帧间运动补偿，大幅降低 3K 屏滚动卡顿）+ 4:4:4 锐利文字 + 60fps
+      # 本机回环低延迟 + 流畅滚动与锐利文字兼顾：
+      # - 原生浏览器光标（0ms 跟手）+ 多线程 x264 60fps
+      # - 默认 BOX_FULLCOLOR=false（H.264 4:2:0）：让宿主机 Chrome / Edge 直接走 GPU 硬件解码，避免无 4:4:4 硬解的电脑退回纯 CPU 软解或 MJPEG 导致卡顿；
+      # - 开启 PAINTOVER（CRF 12）：滚动/输入停下的瞬间自动补发极清静止帧，兼顾动态丝滑与静态文字锐利（高配机可在侧边栏或 .env 设 BOX_FULLCOLOR=true）
+      # - 无缝双向剪贴板（含文字与截图图片）+ Mac Control+左键映射为右键
       SELKIES_USE_BROWSER_CURSORS: "true"
       SELKIES_ENCODER: "h264enc,jpeg"
-      SELKIES_VIDEO_CRF: "20,5-50"
-      SELKIES_VIDEO_PAINTOVER_CRF: "12,5-50"
-      SELKIES_VIDEO_FULLCOLOR: "true"
-      SELKIES_JPEG_QUALITY: "92,1-100"
+      SELKIES_VIDEO_CRF: "${BOX_VIDEO_CRF:-18},5-50"
+      SELKIES_VIDEO_PAINTOVER_CRF: "10,5-50"
+      SELKIES_USE_PAINT_OVER_QUALITY: "true"
+      SELKIES_VIDEO_FULLCOLOR: "${BOX_FULLCOLOR:-false}"
+      SELKIES_JPEG_QUALITY: "90,1-100"
       SELKIES_PAINT_OVER_JPEG_QUALITY: "100,1-100"
       SELKIES_CPU_ENCODE_THREADING: "true"
-      SELKIES_FRAMERATE: "60,8-120"
+      SELKIES_FRAMERATE: "${BOX_FPS:-60},8-120"
+      SELKIES_ENABLE_CLIPBOARD: "true"
+      SELKIES_CLIPBOARD_SEAMLESS: "true"
+      SELKIES_ENABLE_BINARY_CLIPBOARD: "true"
       SELKIES_MAC_CMD_AS_CTRL: "true"
+      SELKIES_MAC_CTRL_CLICK_AS_RIGHT_CLICK: "true"
       # 浏览器标签页标题和"安装为 App"时的名字。容器里的进程也能读到它，所以默认用通用名字
       TITLE: ${UI_TITLE:-Desktop}
       # 硬件身份（DMI）、machine-id 不再通过环境变量传入：由 10-identity 首次启动时随机生成，存在数据卷里

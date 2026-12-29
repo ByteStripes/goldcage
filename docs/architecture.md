@@ -5,7 +5,7 @@
 ## 1. 设计目标
 
 - **把 Claude 关进一个干净的桌面。** Claude 桌面版、Claude Code、Chrome 都运行在 Docker 容器里的 Linux 桌面中，用户在本机浏览器里操作这个桌面。
-- **环境统一、可预测。** 时区、语言、浏览器语言、网络出口在容器里固定下来，不随宿主机变化。
+- **环境随出口 IP 初始构建并永久锁定 + 变动阻断。** 首次构建/启动或新建多开实例时，自动根据代理出口 IP 所在国家与城市匹配时区与地区格式（界面语言始终锁定纯英文），写入实例 `.env` 与数据卷 `/config/.region` 后**永久锁定不再变动**；若检测到 Claude 不支持地区（如 `CN` / `HK` / `MO` / `RU` 等）或后续启动时发现出口 IP 变动，自动先阻断启动并告警，仅在用户确认接受风险后才打开。
 - **网络只走代理。** 容器的全部流量都经宿主机的代理出去，代理断了就断网，不会退回直连。
 - **重活交回宿主机（默认打通，可一键切纯隔离）。** 默认通过 `hostrun` 把编译、硬件转码、全局工具与共用 Skill 库交给物理宿主机（macOS 或 Windows）原生执行（"大脑在容器，身体在宿主机"）。这一项会改变隔离边界，见第 9、10 节。
 
@@ -78,7 +78,7 @@
 
 | 项目 | 做法 | 位置 |
 |---|---|---|
-| 时区 / 语言 | 固定 `America/Los_Angeles`、`en_US.UTF-8`，写进 `/etc/timezone`、`/etc/default/locale`（只读）和 `/etc/environment` | `compose.yaml`、`Dockerfile`、`05-locale-proxy` |
+| 时区 / 地区 / 语言 | 首次构建/初始化时按代理出口 IP 自动探测国家与 IANA 时区（如 `Asia/Singapore` + `en_SG.UTF-8`、`Europe/London` + `en_GB.UTF-8`、`Europe/Vienna` + `en_GB.UTF-8`、`America/Los_Angeles` + `en_US.UTF-8`），界面语言始终保持纯英文；一旦写入 `/config/.region` 与 `.env` 即**永久锁定不再变动**。每次启动校验 `BOX_LOCKED_IP` 与受支持地区，发现 IP 变化或不支持地区先阻断告警 | `region.sh`、`05-locale-proxy`、`mac/lib-instance.sh`、`windows/goldcage.ps1` |
 | machine-id | 每台安装首次启动随机生成，存为 `/config/.machine-id`，每次启动复制到 `/etc/machine-id` | `10-identity` |
 | 主机名 | 启动脚本首次运行时随机生成（常见英文名加常见后缀，例如 `maya-desktop`），写进 env 文件的 `BOX_HOSTNAME`，之后不再变。容器没有改主机名的权限，所以必须在宿主机上、容器创建前定下来 | `mac/lib-instance.sh`、`compose.yaml` |
 | 硬件身份 | 容器首次启动时，从常见商用机型（Dell OptiPlex、联想 ThinkCentre、惠普 EliteDesk / ProDesk、华硕 PN 等）里随机选一款，按该厂商真实的格式生成序列号，UUID 随机，存进 `/config/.identity`（仅 root 可读），之后每次启动沿用 | `10-identity` |
@@ -87,8 +87,8 @@
 | 卷名与占位目录 | 卷名会出现在 `/proc/self/mountinfo` 里，新安装用通用名字；未设置的共享目录挂空的命名卷（`scratch-*`），不挂宿主机路径 | `compose.yaml` |
 | 网页标题 | `UI_TITLE`（默认 `Desktop`），也是 Chrome"安装为应用"时的默认名字。它也会出现在 Selkies 进程的环境里，所以默认不用项目名；安装时可以在 Chrome 的对话框里改名 | `compose.yaml` |
 | 硬件可见性 | 容器看到的是 Docker 虚拟机：CPU 没有型号，核数和内存是虚拟机分配的；没有 Wi‑Fi、蓝牙设备 | Docker Desktop |
-| Chrome 语言与同步 | 托管策略：`ApplicationLocaleValue=en-US`、`ForcedLanguages`、`SpellcheckLanguage`，禁止同步 `preferences` | `desktop/root/etc/opt/chrome/policies/managed/` |
-| Chrome 首选语言 | 每次启动把 `Preferences` 里的 `accept_languages` 改回 `en-US,en`，并清掉同步带进来的中文项 | `30-user-setup` |
+| Chrome 语言与同步 | 托管策略按当前地区自动匹配纯英文 `ApplicationLocaleValue`（`en-US` 或 `en-GB`）、`ForcedLanguages`（如 `["en-SG","en-GB","en"]`）与 `SpellcheckLanguage`，禁止同步 `preferences` | `region.sh`、`05-locale-proxy`、`box-update` |
+| Chrome 首选语言 | 每次启动按 `/etc/default/locale-region` 同步 `Preferences` 里的 `accept_languages`（纯英文）并清掉账号同步带进来的中文项 | `30-user-setup` |
 | 输入法 | 容器里不运行任何输入法进程（fcitx5 已安装，但默认不启动）。中文由宿主机的输入法组字，经 Selkies 送进来 | `30-user-setup`、第 7 节 |
 
 **为什么这样随机。** 代码一开源，所有人都知道默认值和生成规则。所以要求是三条：
@@ -109,8 +109,8 @@
 
 ## 6. 桌面与串流层（Selkies）
 
-- 底座镜像用 [Selkies](https://github.com/selkies-project) 把桌面串流到浏览器：`Xvfb :1` 上运行 XFCE，Selkies 抓取画面，用 x264 编码（4:4:4、60 帧、多线程），通过 WebSocket 推给浏览器；键盘鼠标事件反方向送回，用 XTEST 注入 X。
-- 画面参数都在 `compose.yaml` 里，以 `SELKIES_*` 开头。`BOX_SCALE=2` 时，桌面按 2 倍 HiDPI 渲染，适合 Retina 屏。
+- 底座镜像用 [Selkies](https://github.com/selkies-project) 把桌面串流到浏览器：`Xvfb :1` 上运行 XFCE，Selkies 抓取画面，用 x264 多线程 60 帧编码并通过 WebSocket 推给浏览器（默认动态画面走 4:2:0 以启用宿主机浏览器 WebCodecs GPU 硬件解码，画面静止瞬间通过 `PAINTOVER` `CRF 12` 自动补发极清文字帧；高配机器可通过 `BOX_FULLCOLOR=true` 开启全程 4:4:4）；键盘鼠标事件反方向送回，用 XTEST 注入 X；剪贴板开启双向无缝同步与二进制图片传输（`SELKIES_ENABLE_BINARY_CLIPBOARD=true`）。
+- 画面参数都在 `compose.yaml` 里，以 `SELKIES_*` 开头。`BOX_SCALE=2` 时，桌面按 2 倍 HiDPI 渲染，适合 Mac Retina 屏与 Windows 2K/4K（125%–200%+ 缩放）高分屏。
 - **固定像素密度**：Selkies 的网页客户端默认用"浏览器窗口尺寸 × 显示器像素密度"作为远程分辨率。浏览器在 Retina 屏（密度 2）和普通屏（密度 1）之间拖动时，分辨率会在 3024×1820 和 1512×910 之间来回跳；桌面程序的缩放倍率是固定的，所以界面会忽大忽小，分辨率变大后旧窗口也不会跟着变，多出来的区域是黑的。现在的做法是：
   - 镜像构建 `web-fixed` 网页客户端，在页面开头把 `devicePixelRatio` 固定为桌面缩放倍率（`GDK_SCALE`，来自 `BOX_SCALE`）。
   - `40-desktop` 启动时把 `web-fixed` 写进 `SELKIES_WEB_ROOT`。
@@ -186,6 +186,7 @@ GoldCage 防的是：Claude 和它打开的网页通过常见途径读到宿主�
 | 脚本 | 作用 |
 |---|---|
 | `start` | 已经在运行就检查一次 `hostrun` 并直接打开桌面窗口。否则：首次运行时从模板生成 `.env` 和 `sing-box.json`，询问代理（本机代理只填端口，局域网代理填 `IP:端口`，填完当场实测连通）、数据目录与宿主机互通目录（默认开启） → 必要时启动 Docker Desktop → 有多套时让你选一套或全部 → 补齐主机名和卷名 → 只有本机还没有镜像时才构建 → 检测 DMI → `docker compose up -d` → **自动完成宿主机 SSH 免密授权与 `box-hostrun-setup` 对接** → 打开浏览器 → 第一次成功后在桌面放「GoldCage 金丝笼」图标 |
+| `claude` | 在本机原生终端直接进入容器内清洗过环境变量的官方 `claude` CLI（或 `--shell` 进入交互式 `bash`）；容器未运行时自动后台拉起且不打开浏览器，宿主机当前目录位于共享目录内时自动换算到容器 `/workspace/*` |
 | `hostrun` | 一键打通、修复或刷新宿主机 SSH 互通（Mac 自动写 `~/.ssh/authorized_keys` 并刷新 `zsh` 环境快照；Windows 自动安装启动 `OpenSSH.Server`、配置 `administrators_authorized_keys` 严格 ACL 并部署 PowerShell 任务引擎），同时同步宿主机共用 Skill 清单 |
 | `new-instance`（仅 Mac） | 新建一套：生成 `instances/<名字>/` 下的 env 和 sing-box 配置（新端口、随机主机名、独立数据卷、可选不同的代理）→ 启动并自动接上宿主机的 `hostrun`、工具与共用 Skill 库 |
 | `stop` | `docker compose stop`，数据保留；有多套时可以选一套或全部 |
@@ -214,4 +215,5 @@ Mac 脚本都可以在终端里带实例名运行，例如 `mac/start.command wo
 - `instances/` 已被 `.gitignore` 排除。
 - 每套的 sing-box 配置可以指向宿主机上不同的 SOCKS5 端口。
 - DMI 覆盖层（`compose.override.yaml`）对所有实例一起生效。
+- 如需自定义扩展（例如在 `net.ports` 下向 `127.0.0.1` 额外映射本地工具端口），可创建 `compose.custom.yaml`（或针对单套实例创建 `instances/<名字>/compose.custom.yaml`，参考 `compose.custom.yaml.example`），启动脚本会自动叠加加载，不会被 `compose.override.yaml` 覆盖。容器内通过 `docker exec` 或自定义服务调用 Claude Code 时，应通过 `/usr/local/bin/box-claude` 启动以执行与 `startwm.sh` 一致的环境变量清洗。
 - 命令行操作某一套时，带上项目名和 env 文件：`docker compose -p goldcage-work --env-file instances/work/.env up -d`。

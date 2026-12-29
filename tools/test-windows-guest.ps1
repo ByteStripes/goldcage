@@ -8,10 +8,15 @@ $tokens = $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $Root 'windows/goldcage.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0].Message }
+foreach ($scriptPath in 'windows/GoldCage.Instances.ps1','launcher/server.ps1','proxy/render-singbox.ps1') {
+    $null = [Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $Root $scriptPath), [ref]$tokens, [ref]$errors)
+    if ($errors.Count) { throw "$scriptPath  $($errors[0].Message)" }
+}
 $menu = $ast.EndBlock.Statements | Where-Object { $_.Name -eq 'Select-GcDesktop' }
 . ([scriptblock]::Create($menu.Extent.Text))
 function Read-Host { return $script:answer }
-$choices = @{ '1'='personal'; '2'='guest'; '3'='both'; '4'='stopGuest'; 'Q'='quit'; ''='personal' }
+$choices = @{ '1'='personal'; '2'='guest'; '3'='both'; '4'='stopGuest'; '5'='panel'; 'Q'='quit'; ''='personal' }
 foreach ($answer in $choices.Keys) {
     if ((Select-GcDesktop) -cne $choices[$answer]) { throw "Unexpected menu action for '$answer'" }
 }

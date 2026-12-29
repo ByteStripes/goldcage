@@ -21,7 +21,7 @@ FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.title="GoldCage" \
       org.opencontainers.image.description="GoldCage Debian XFCE desktop with T3 Code" \
       org.opencontainers.image.source="https://github.com/ByteStripes/goldcage" \
-      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
+      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0 AND LicenseRef-GoldCage-No-AI-Training-1.0"
 
 ARG CLAUDE_KEY_FPR=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 
@@ -100,8 +100,13 @@ RUN set -eux; \
 RUN test -f /defaults/startwm.sh && mv /defaults/startwm.sh /defaults/startwm.base.sh
 
 COPY root/ /
-RUN find /custom-cont-init.d /usr/local/bin /defaults/startwm.sh /opt/claude-vm-hostrun/scripts -type f \
-        -exec sed -i 's/\r$//' {} + -exec chmod 755 {} +
+RUN find /custom-cont-init.d /usr/local/bin /usr/local/lib/region.sh /defaults/startwm.sh /opt/claude-vm-hostrun/scripts -type f \
+        -exec sed -i 's/\r$//' {} + -exec chmod 755 {} + && \
+    chmod 644 /usr/local/lib/*.sh && \
+    for loc in en_US.UTF-8 en_GB.UTF-8 en_SG.UTF-8 en_AU.UTF-8 en_CA.UTF-8 en_HK.UTF-8 en_IE.UTF-8 en_NZ.UTF-8; do \
+        sed -i -E "s/^# *(${loc} UTF-8)/\1/" /etc/locale.gen; \
+    done && \
+    locale-gen
 
 # Keep fixed pixel density for the Selkies client when moving between displays.
 RUN set -eux; \
@@ -109,3 +114,9 @@ RUN set -eux; \
     perl -0pi -e 'BEGIN { local $/; open my $f, "<", "/usr/local/share/desktop/dpr-snippet.html" or die; $s = <$f> } s#<head>#<head>$s#' \
         /usr/share/selkies/web-fixed/index.html; \
     grep -q '/\*dpr\*/' /usr/share/selkies/web-fixed/index.html
+
+# 构建阶段同步默认地区/时区（宿主机脚本首次构建时已按代理出口 IP 探测传入；运行期多开不同地区时由 05-locale-proxy 动态覆盖）
+ARG BOX_COUNTRY=auto
+ARG BOX_TZ=auto
+ARG BOX_LANG=auto
+RUN /bin/bash -ec '. /usr/local/lib/region.sh && region_compute_profile "$BOX_COUNTRY" "$BOX_TZ" "$BOX_LANG" && region_apply_system'

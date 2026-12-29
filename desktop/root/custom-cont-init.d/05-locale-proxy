@@ -1,34 +1,80 @@
 #!/usr/bin/with-contenv bash
-# 1. 强制锁定容器内时区、地区、语言为美国洛杉矶（America/Los_Angeles / en_US.UTF-8）
-#    （地区参数对照表 zbrmKtVdhVjgT5zXcMFrEhIm）
-ln -snf /usr/share/zoneinfo/America/Los_Angeles /etc/localtime
-printf 'America/Los_Angeles\n' > /etc/timezone
-cat > /etc/default/locale <<'EOF'
-LANG=en_US.UTF-8
-LC_ALL=en_US.UTF-8
-LANGUAGE=en_US:en
-EOF
-chmod 444 /etc/timezone /etc/default/locale
+# 1. 首次创建数据卷时，按构建/首次启动探测到的代理出口 IP 所在国家与时区同步全链路时区、地区与浏览器纯英文配置，
+#    并永久锁定在 /config/.region 中；后续重启、重建或更换节点时，容器内部环境保持锁定绝不自动篡改。
+. /usr/local/lib/region.sh
 
-# 2. 写入全局环境（全流量由 net/sing-box TUN 透明接管，不暴露明文 HTTP_PROXY 环境变量）
-rm -f /etc/profile.d/99-claudebox-env.sh   # 旧版本的文件名
-cat > /etc/profile.d/99-locale.sh <<'EOF'
-export TZ="America/Los_Angeles"
-export LANG="en_US.UTF-8"
-export LC_ALL="en_US.UTF-8"
-export LANGUAGE="en_US:en"
-EOF
-chmod 644 /etc/profile.d/99-locale.sh
+SAVED_REGION="/config/.region"
+DETECT_NOTE=""
 
-cat > /etc/environment <<'EOF'
-TZ="America/Los_Angeles"
-LANG="en_US.UTF-8"
-LC_ALL="en_US.UTF-8"
-LANGUAGE="en_US:en"
-EOF
-chmod 644 /etc/environment
+if [ -s "$SAVED_REGION" ] && region_read_saved "$SAVED_REGION"; then
+  # 已初始化过的环境永久锁定，绝不随后续环境变量或代理波动而改动时区/地区
+  REG_CITY="${SAVED_CITY:-${BOX_CITY:-}}"
+  region_compute_profile "${SAVED_COUNTRY:-US}" "${SAVED_TZ:-America/Los_Angeles}" "${SAVED_LANG:-en_US.UTF-8}"
+  DETECT_NOTE="环境已锁定（保持初始构建配置 ${REG_CITY:+${REG_CITY}, }${REG_COUNTRY} / ${REG_TZ}）"
+else
+  WANT_COUNTRY="${BOX_COUNTRY:-auto}"
+  WANT_CITY="${BOX_CITY:-}"
+  WANT_TZ="${BOX_TZ:-auto}"
+  WANT_LANG="${BOX_LANG:-auto}"
+  LOCK_IP="${BOX_LOCKED_IP:-}"
 
-# 清理旧的 apt 代理配置（流量已由 TUN 透明转发）
+  if [ "$WANT_TZ" = "auto" ] || [ -z "$WANT_TZ" ]; then
+    geo=""
+    for _ in 1 2 3; do
+      geo="$(region_detect_geoip || true)"
+      [ -n "$geo" ] && break
+      sleep 1
+    done
+    if [ -n "$geo" ]; then
+      IFS='|' read -r det_ip det_cc det_tz det_city <<<"$geo"
+      if region_is_claude_unsupported "$det_cc"; then
+        echo "[init] [严重警告] 检测到出口 IP ${det_ip} 位于 Claude 官方不支持的地区：${det_cc}（$(region_country_cn_name "$det_cc")）！请切换至受支持地区节点！" >&2
+      fi
+      REG_CITY="$det_city"
+      region_compute_profile "$det_cc" "$det_tz" "$WANT_LANG"
+      LOCK_IP="$det_ip"
+      if [ -d /config ]; then
+        region_tmp="$(mktemp /config/.region.XXXXXX)" || exit 1
+        cat > "$region_tmp" <<EOF
+SAVED_COUNTRY="${REG_COUNTRY}"
+SAVED_CITY="$(region_clean_label "${REG_CITY}")"
+SAVED_TZ="${REG_TZ}"
+SAVED_LANG="${REG_LANG}"
+SAVED_IP="${LOCK_IP}"
+EOF
+        chmod 644 "$region_tmp" && mv -fT -- "$region_tmp" "$SAVED_REGION" || exit 1
+      fi
+      DETECT_NOTE="首次按出口 IP 所在城市 ${det_ip}${det_city:+ ($det_city)} 自动构建并永久锁定"
+    else
+      # 网络暂未通时不写入 /config/.region，待代理恢复后首次成功探测再锁定
+      REG_CITY=""
+      region_compute_profile "US" "America/Los_Angeles" "en_US.UTF-8"
+      DETECT_NOTE="未能探测出口 IP，临时回退默认美区（未写入永久锁定）"
+    fi
+  else
+    if [ -n "$WANT_COUNTRY" ] && [ "$WANT_COUNTRY" != "auto" ] && region_is_claude_unsupported "$WANT_COUNTRY"; then
+      echo "[init] [严重警告] 当前配置的地区 ${WANT_COUNTRY}（$(region_country_cn_name "$WANT_COUNTRY")）不在 Claude 官方支持列表内！" >&2
+    fi
+    REG_CITY="$(region_clean_label "$WANT_CITY")"
+    region_compute_profile "$WANT_COUNTRY" "$WANT_TZ" "$WANT_LANG"
+    if [ -d /config ]; then
+      region_tmp="$(mktemp /config/.region.XXXXXX)" || exit 1
+      cat > "$region_tmp" <<EOF
+SAVED_COUNTRY="${REG_COUNTRY}"
+SAVED_CITY="${REG_CITY}"
+SAVED_TZ="${REG_TZ}"
+SAVED_LANG="${REG_LANG}"
+SAVED_IP="${LOCK_IP}"
+EOF
+      chmod 644 "$region_tmp" && mv -fT -- "$region_tmp" "$SAVED_REGION" || exit 1
+    fi
+    DETECT_NOTE="首次按实例城市时区配置${REG_CITY:+ ($REG_CITY)}构建并永久锁定"
+  fi
+fi
+
+region_apply_system
+
+# 清理旧的 apt 代理配置（流量已由 net/sing-box TUN 透明转发）
 rm -f /etc/apt/apt.conf.d/99proxy
 
-echo "[init] 已锁定美国洛杉矶时区/语言 (America/Los_Angeles / en_US.UTF-8)，网络由透明代理网关接管"
+echo "[init] 地区/城市时区已就绪（${DETECT_NOTE}）：城市=${REG_CITY:-未知} 国家=${REG_COUNTRY} 时区=${REG_TZ} 语言=${REG_LANG} 浏览器=${REG_ACCEPT_LANGS}"

@@ -11,6 +11,10 @@ web=/usr/share/selkies/web-fixed
 dpr="${GDK_SCALE:-2}"
 [[ "$dpr" =~ ^[0-9]+([.][0-9]+)?$ ]] || dpr=2
 sed -i -E "s#/\*dpr\*/[0-9.]+/\*/dpr\*/#/*dpr*/${dpr}/*/dpr*/#" "$web/index.html"
+# Do not trigger clipboard permission prompts for guest or legacy sessions.
+clip=0
+if [ "${SELKIES_ENABLE_CLIPBOARD:-false}" = true ]; then clip=1; fi
+sed -i -E "s#/\*gc_clip\*/[01]/\*/gc_clip\*/#/*gc_clip*/${clip}/*/gc_clip*/#" "$web/index.html"
 for file in manifest.json favicon.ico icon.png icon-512.png; do
   if [ -f "/usr/share/selkies/web/$file" ]; then
     cp -f "/usr/share/selkies/web/$file" "$web/$file"

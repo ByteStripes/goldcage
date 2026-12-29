@@ -11,13 +11,15 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="许可：PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-b03a2e"></a>
+  <a href="LICENSE-NO-AI-TRAINING"><img alt="禁止 AI 训练语料：No AI Training" src="https://img.shields.io/badge/AI%20Training-Prohibited-8b0000"></a>
   <img alt="宿主机：macOS / Windows (Beta)" src="https://img.shields.io/badge/host-macOS%20%7C%20Windows%20(Beta)-5c1022">
   <img alt="架构：arm64 / amd64" src="https://img.shields.io/badge/arch-arm64%20%7C%20amd64-5c1022">
-  <img alt="运行在 Docker Desktop" src="https://img.shields.io/badge/runs%20on-Docker%20Desktop-c9a24a">
+  <a href="#-支持-ai-一键全自动部署免手动配置"><img alt="支持 AI 一键自动部署" src="https://img.shields.io/badge/AI%20Agent-一键自动部署-1f7a4c"></a>
 </p>
 
 <p align="center">
-  <a href="#快速部署">快速开始</a> ·
+  <a href="#-支持-ai-一键全自动部署免手动配置"><b>🤖 AI 一键自动部署</b></a> ·
+  <a href="#快速部署">手动快速开始</a> ·
   <a href="#windows-个人与访客桌面">个人与访客桌面</a> ·
   <a href="#windows-启动时检查更新">Windows 一键升级</a> ·
   <a href="#宿主机互通大脑在笼子身体在真机hostrun">宿主机互通（Mac / Win 测试版）</a> ·
@@ -27,15 +29,60 @@
   <a href="https://github.com/ByteStripes/goldcage">项目仓库</a>
 </p>
 
+
+## 🤖 支持 AI 一键全自动部署（免手动配置）
+
+**本项目原生内置了给 AI Agent 使用的非交互全自动部署模式（`--auto` / `-Auto`）。** 如果你电脑上已有任何能操作终端的 AI 助手（**Claude Code、Codex、Cursor、Windsurf、Antigravity、OpenClaw** 等），**无需自己手动改配置或敲命令**——直接把下面这句话复制发给你的 AI，它就能自动帮你装好并验收整套环境：
+
+```text
+请阅读 https://github.com/ByteStripes/goldcage 的 README（按「给 AI Agent 的全自动部署指令」执行），在我的电脑上全自动完成 GoldCage 克隆、代理探测、镜像构建、容器启动、宿主机 hostrun 免密 SSH 对接与 box-check 自检，完成后告诉我本地访问地址和自检结果。
+```
+
+<details>
+<summary><b>📖 给 AI Agent 阅读的全自动部署指令（Agent Automated Deployment SOP — AI 读到此段请直接按此执行）</b></summary>
+
+当你（AI Agent）收到用户部署 GoldCage 的请求时，**请使用项目内置的非交互 `--auto` / `-Auto` 模式**（严禁直接无参运行交互式的 `start.command` 或 `start.bat`，否则会在终端等待键盘输入挂起）：
+
+1. **前置检查与克隆仓库**：
+   - 确认本机已安装 **Docker Desktop**（未安装则提示用户先安装 Docker Desktop；已安装但未启动时，`--auto` 脚本会自动拉起 Docker Desktop）。
+   - 若当前不在仓库目录内，克隆到用户代码目录（macOS 推荐 `~/code/goldcage`，Windows 推荐 `D:/code/goldcage` 或 `~/code/goldcage`）：
+     `git clone https://github.com/ByteStripes/goldcage.git && cd goldcage`
+2. **执行一键非交互全自动部署（支持本机代理端口 & 独立 VPN 节点/订阅直连两种模式）**：
+   - 若用户提供了**自建 VPN 节点链接或订阅链接**（`vless://`、`hy2://`、`trojan://`、`vmess://`、`ss://`、`https://...`），优先用 `--node` / `-Node`（容器独立直连，不依赖本机任何 VPN）；否则默认自动扫描本机代理端口：
+   - **macOS**：
+     ```bash
+     # 方式 1（默认）：自动探测本机代理端口（或指定 --proxy 7890）
+     ./mac/start.command --auto
+     # 方式 2（零本机 VPN 依赖 / 多开独立 IP）：直接导入独立 VPN 节点或订阅链接
+     ./mac/start.command --auto --node "<vless://或hy2://或https://订阅链接>"
+     ```
+     *（注：构建桌面镜像首次约需 5–20 分钟，请调高命令超时时间等待其完成；若未扫到本机代理端口，可向用户询问「提供自建 VPN 节点/订阅链接，或本机代理端口号」后用 `--node` 或 `--proxy` 重跑；纯隔离模式加 `--pure-isolation`。）*
+   - **Windows 10/11（PowerShell）**：
+     ```powershell
+     # 方式 1（默认）：自动探测本机代理端口（或指定 -Proxy 7890）
+     powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\goldcage.ps1 -Action start -Auto
+     # 方式 2（零本机 VPN 依赖 / 多开独立 IP）：直接导入独立 VPN 节点或订阅链接
+     powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\goldcage.ps1 -Action start -Auto -Node "<vless://或hy2://或https://订阅链接>"
+     ```
+     *（注：首次开启 Windows 自带 `OpenSSH.Server` 时系统会弹出一次 UAC 管理员确认框，提醒用户点「是」即可自动接通 `hostrun`。）*
+   - **异常阻断处理**：若脚本输出 `🚨 严重警告：检测到当前代理出口 IP 属于 Claude 官方不受支持的地区`（如 `CN`、`HK`、`MO`、`RU` 等）并退出，**严禁绕过检查**，请立即告知用户更换受支持地区节点（美国、新加坡、英国、日本、欧盟等）或开启本机代理全局模式后再重跑。
+3. **运行自检并向用户交付结果**：
+   - 部署成功后执行一次完整自检：
+     `docker compose exec -T -u root desktop /usr/local/bin/box-check`
+   - 若 macOS 宿主机因未开启「系统设置 → 通用 → 共享 → 远程登录」暂未接通 `hostrun`，提醒用户开启该开关后双击 `mac/hostrun.command` 即可一键接通。
+   - 向用户汇报：① 网页桌面地址 `http://127.0.0.1:3000`（建议用 Chrome 或 Edge 打开）；② 本机原生终端直连 CLI 入口 `mac/claude.command`（或 `windows\claude.bat`）；③ 锁定的出口 IP、国家与时区自检结果。
+
+</details>
+
 <table>
 <tr>
 <td width="33%" valign="top"><b>开箱即用</b><br>Claude 桌面版、Claude Code、T3 Code、Chrome 和 Claude in Chrome 插件全部预装，桌面上一键升级。</td>
-<td width="33%" valign="top"><b>只走代理</b><br>sing-box TUN 接管全部流量和 DNS，没有直连出口；代理断开就断网，不会退回直连暴露真实 IP。</td>
-<td width="33%" valign="top"><b>环境统一</b><br>洛杉矶时区、美区英文环境，Chrome 锁定英文；容器里看不到真机的 Wi‑Fi、蓝牙和硬件信息。</td>
+<td width="33%" valign="top"><b>双模式全局出口 & 内核硬断流</b><br>支持本机代理端口（默认）或直接导入自建 VPN 节点/订阅链接（零本机 VPN 依赖）；<code>sing-box</code> TUN + <code>nftables</code> 内核防火墙双保险，网关崩溃也绝不直连漏真实 IP。</td>
+<td width="33%" valign="top"><b>城市级时区随 IP 锁定</b><br>首次构建通过多源 GeoIP 识别出口 IP 所在具体城市并匹配该城市时区（不按国家一刀切），界面锁定纯英文；不支持地区自动告警，后续 IP 变动自动阻断确认。</td>
 </tr>
 <tr>
 <td valign="top"><b>每台身份随机</b><br>主机名、硬件身份、machine-id 首次启动时随机生成，像真实的商用电脑，之后不再变化。</td>
-<td valign="top"><b>一机多开</b><br>每套有独立的端口、数据卷和上游代理，可以各登录一个账号。</td>
+<td valign="top"><b>一机多开 · 独立 IP 隔离</b><br>每套拥有独立端口、数据卷与独立身份，可分别导入不同的 VPN 节点链接实现多环境出口 IP 100% 物理隔离。</td>
 <td valign="top"><b>开箱打通真机算力</b><br>安装启动默认打通 Mac / Windows（测试版）宿主机 SSH（<code>hostrun</code>）与目录共享，编译、独显转码、工具和 Skill 交回真机满血跑；也可一键切为纯隔离模式。</td>
 </tr>
 </table>
@@ -51,8 +98,8 @@
 |---|---|---|
 | **空间与内存占用** | 动辄占用 30–60 GB 磁盘，且常驻切走大块内存 | 镜像仅 ~5.7 GB，CPU/内存按需动态占用，空闲极低，数据卷 `external: true` 防误删 |
 | **算力与硬件性能** | 受限于虚拟化层，编译、渲染、本地工具严重缩水 | 通过内置 `hostrun` + 目录映射（`/workspace/*`、`/skills`），重活直接交给物理机 100% 满血跑 |
-| **网络与 DNS 防泄漏** | 依赖手工设代理，易遗漏裸 TCP/UDP/DNS 或分流直连 | 独立 `sing-box` TUN 透明网关接管全流量与远端 DoH，无明文代理变量，**宿主机断代理自动硬断流（Kill-Switch）** |
-| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、错误时区 | 锁死 `America/Los_Angeles` / `en_US.UTF-8`、无输入法进程、Chrome 策略锁纯英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
+| **网络与 DNS 防泄漏** | 依赖手工设代理，易遗漏裸 TCP/UDP/DNS 或分流直连 | 支持容器直连独立 VPN 节点/订阅（零本机 VPN 依赖）或走本机端口；`sing-box` TUN 100% 全局接管 + **`nftables` 内核级硬件断流防火墙（即使网关崩溃也 0 直连泄漏）** |
+| **环境纯净度** | 容易残留中文输入法、浏览器同步中文、时区与出口 IP 错位 | 多源 GeoIP 定位出口 IP 所在**具体城市**并精确对齐该城市的时区与英文地区（如美西 `America/Los_Angeles` / 美中 `America/Chicago` / 美东 `America/New_York` / 新加坡 `Asia/Singapore` / 维也纳 `Europe/Vienna`，界面始终纯英文）、无输入法进程、Chrome 策略锁英文并禁偏好同步、无真机 DMI/MAC/WiFi/蓝牙、每台独立随机的主机名、硬件身份和 `machine-id` |
 | **开箱即用与维护** | 手工装桌面版、CLI、插件，升级繁琐 | 预装 T3 Code、Claude Desktop、Claude Code、Claude Duet 和 Chrome 官方插件，可用 `Update Claude` 更新应用 |
 
 ## 特性一览
@@ -63,16 +110,18 @@
   - **Claude Duet**：桌面独立 Web App 入口（`https://claude.ai/duet`）
   - **Google Chrome + 官方 Claude 插件**：通过 Chrome 托管策略（`ExtensionInstallForcelist`）自动预装官方 **Claude in Chrome** 插件（`fcoeoabgfenejglbffodgkkbkcdhcgfn`）并随 Chrome 自动保持最新
   - **一键升级（`Update Claude`）**：桌面图标 / 应用菜单 / 终端 `box-update` 检查 T3 Code、Claude Desktop、Claude Code CLI 和 Chrome，刷新插件托管策略
-- **零泄漏透明全局代理 + 断流保护（Kill-Switch）**
-  - 独立 `net` sidecar（`sing-box` TUN）接管全部出站流量与 DoH DNS，容器内无需暴露明文 `HTTP_PROXY` 环境变量
-  - 强制锁死 `/etc/resolv.conf` 走 `tun0` 远端 DoH，防止裸 DNS 泄漏
-  - 无 `direct` 兜底出站：宿主机代理异常中断时，容器直接断网，**不会回退直连泄露真实 IP**
-  - `desktop` 容器本身无 `NET_ADMIN` / `SYS_ADMIN` / `SYS_TIME` 权限，即便容器内使用 `sudo` 也无法改路由、绕过代理或篡改系统时钟
+- **双模式全局透明出口 + 内核级硬件断流保护（Hardware Kill-Switch）**
+  - **部署即选，随时可改**：默认支持走本机/局域网代理软件端口（`7890` 等），同时提供**直接导入独立 VPN 节点链接或订阅链接**选项（原生支持 `vless://` Reality/WS/gRPC、`hy2://` / `hysteria2://`、`trojan://`、`vmess://`、`ss://`、`tuic://`、`socks5://` 及 Base64 / Clash YAML / sing-box JSON 订阅），由容器内置 `sing-box` 100% 全局直连节点，**对本机 VPN 零依赖、零改动**；后期随时可双击 `config` 或编辑 `.env` 换节点、也可随时切回端口模式
+  - **内核级防崩防漏（双重保险）**：除 `sing-box` 无 `direct` 直连出站外，网关容器启动时即挂载 **`nftables` 内核防火墙**（仅放行带 `0x29a` 加密隧道标记的出站包）并自动执行裸网直连拦截自检——**哪怕远端节点挂掉、甚至 `sing-box` 进程自身崩溃重启导致 `tun0` 消失，内核也会直接阻断 `eth0` 公网发包，数学意义上 0 直连泄漏风险**
+  - 强制锁死 `/etc/resolv.conf` 走 `tun0` 远端加密 DoH，防止裸 DNS 泄漏；`desktop` 容器无 `NET_ADMIN` / `SYS_ADMIN` / `SYS_TIME` 权限，容器内 `sudo` 成 root 也拆不掉防火墙、改不了路由和系统时钟
 - **环境与显示优化**
-  - 默认固定美国洛杉矶时区与美区英文环境（`America/Los_Angeles` / `en_US.UTF-8`）
+  - **多地区初始自适应与永久锁定 + 出口 IP 安全守卫**：
+    - **初始对齐并永久锁定**：首次构建/初始化时自动按代理出口 IP 所在国家与 IANA 时区同步系统时区（`TZ` / `/etc/timezone`）、glibc 英文地区（`en_US.UTF-8`、`en_SG.UTF-8`、`en_GB.UTF-8`、`en_AU.UTF-8` 等，奥地利等非英语国家也保持 `en_GB.UTF-8` 纯英文界面而非切换小语种）与 Chrome `Accept-Language` 策略；**一旦构建完成，容器内部环境永久锁定不再变动**（需要其他国家环境时请用 `new-instance` 新开一套独立实例）。
+    - **不支持地区告警阻断**：若检测到代理出口落入 Claude 官方不支持地区（如中国大陆 `CN`、香港 `HK`、澳门 `MO`、俄罗斯 `RU` 等），立即高危告警并阻断启动。
+    - **后续启动 IP 变动阻断**：每次启动或打开前自动比对当前代理出口 IP 与锁定记录 `BOX_LOCKED_IP`；若发现 IP 变动，立即先阻断启动（若容器已在后台运行则同步暂停桌面容器防后台流量外发），仅在用户明确确认接受 IP 变更风险后才放行打开。
   - 每台安装首次启动时随机生成主机名、硬件身份（厂商、型号、序列号、UUID）和 `machine-id`：取值像真实的商用电脑，存在数据卷里不再变化，不同安装之间互不相同
   - 桌面会话启动前清掉容器配置用的环境变量，桌面里的程序看到的是普通桌面的环境
-  - 针对 macOS Retina 屏与本机回环优化：原生 2x HiDPI 物理像素（`BOX_SCALE=2`，1080p 屏可改为 `1`）+ 浏览器原生光标 + 多线程 x264 4:4:4 编码 `60fps`（滚动帧间压缩更跟手）
+  - 针对高分屏与跨平台流畅度优化：原生 2x HiDPI 物理像素（`BOX_SCALE=2`，覆盖 Mac Retina 与 Windows 2K/4K 125%–200%+ 缩放；普通 1080p 屏自动用 `1`）+ 浏览器原生光标 + 默认 `H.264 4:2:0` 走宿主机浏览器 GPU 硬件解码 `60fps` + 静止瞬间自动 `PAINTOVER`（`CRF 12`）极清文字重绘（高配机可在 `.env` 设 `BOX_FULLCOLOR=true` 开启全程 4:4:4）
 - **一机多开**：同一台电脑可以同时运行多套，每套有独立的端口、数据卷（可以各登录一个账号）、主机名、硬件身份和上游代理，见下文"一机多开"
 
 ---
@@ -129,6 +178,7 @@ goldcage/
 | `2` | 启动或打开访客桌面，个人桌面可以保持停止 | [127.0.0.1:13001](http://127.0.0.1:13001/) |
 | `3` | 先打开个人桌面，再打开访客桌面。访客启动失败时，个人桌面仍可用 | 两个独立窗口 |
 | `4` | 只停止访客桌面及其网络容器，保留访客文件和登录状态 | — |
+| `5` | 打开可视化多环境控制面板，管理个人实例、节点、订阅和出口检测 | 仅限本机 |
 | `Q` | 退出菜单，保持两套桌面的运行状态 | — |
 
 也可以直接双击 `windows\guest.bat` 和 `windows\stop-guest.bat` 启停访客。`windows\stop.bat` 只停止个人桌面。关闭浏览器窗口不会停机。需要自动化时，在项目根目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\goldcage.ps1 -Action start -Desktop both`。可将 `both` 换成 `personal`、`guest` 或 `stopGuest`。
@@ -155,6 +205,12 @@ goldcage/
 
 ### Windows 启动时检查更新
 
+**从旧版首次升级到可视化面板**　请先保存工作，保持原个人桌面和网关运行。将[新版 ZIP](https://github.com/ByteStripes/goldcage/archive/refs/heads/main.zip) 解压到另一目录，双击新包的 `Upgrade-Existing.cmd`。核对原目录后确认升级，完成后在原目录运行 `Start-GoldCage.cmd`，输入 `5`。旧版内置更新器只复制桌面和 Windows 文件，如已用它更新过，请再从新包运行一次升级程序以补齐面板文件。
+
+也可以双击 `windows\launcher.bat` 打开面板。面板仅用于本机管理，请勿通过隧道或反向代理公开。它会识别已有个人实例和历史卷，接管前请核对目录、端口和卷名。访客专用项目、数据卷和端口由原启动菜单管理。
+
+新建个人环境可按代理出口匹配地区和时区，后续启动时会核对锁定的 IP。旧项目原有的 `.env`、`compose.yaml` 和代理配置继续使用。升级程序同步面板、代理渲染脚本、网关入口脚本及示例文件，**不会自动给旧网关启用新版 nftables 规则**。如需迁移，请在备份后对照新版编排、挂载和代理路由标记一起核对，避免直接覆盖旧配置。
+
 每次通过 **`Start-GoldCage.cmd`**、`windows\start.bat` 或新版桌面快捷方式选择 **1** 或 **3**，脚本会先启动或复用个人桌面，在打开窗口前检查 [ByteStripes/goldcage 的 main 分支](https://github.com/ByteStripes/goldcage/commits/main/)。直接访问浏览器地址或使用 Docker Desktop 启动容器会跳过这一步。
 
 - **发现新版本**时会显示当前提交、目标提交和 GitHub 链接。请保存工作，输入 **Y** 并回车即可升级。直接回车或输入 **N** 会打开原桌面，下次启动再提示。
@@ -177,6 +233,8 @@ goldcage/
 
 如果只想更新容器里的应用，可使用 `windows\update.bat`。若想用当前本地源码重建镜像，可使用 `windows\rebuild.bat`。这两个操作都不会拉取 fork 的新提交。
 
+> **💡 懒得手动配？** 直接往上翻复制首屏的 **[🤖 AI 一键全自动部署提示词](#-支持-ai-一键全自动部署免手动配置)** 发给 Claude Code / Cursor / Codex / Antigravity 等本地 AI 助手即可全自动装好；以下是手动部署步骤。
+
 ### 1. 环境要求
 
 - **macOS**（Apple Silicon / Intel）或 **Windows 10/11 64 位（WSL 2，测试版）**。主要在 macOS（Apple 芯片）上开发与长期测试；**Windows 支持（含 Windows `hostrun` 宿主机互通）目前为测试版（Beta）**，基础桌面脚本在 Windows 11 + Docker Desktop 4.55（WSL 2）上验证过，遇到兼容性问题欢迎提 Issue 反馈。
@@ -186,44 +244,30 @@ goldcage/
 
 > **拉取镜像提示**：如果宿主机网络无法直连 `lscr.io` / `ghcr.io`，请在 **Docker Desktop → Settings → Resources → Proxies** 中填写本机代理地址后重启 Docker Desktop。
 
-### 2. 手动部署时配置代理
+### 2. 配置网络出口（两种模式可选，后期随时可换节点或切回端口）
 
-复制模板文件并填入你宿主机代理的端口。这个端口需要**同时支持 SOCKS5 和 HTTP**（即"混合端口"，Clash / Mihomo、Karing、v2rayN 等软件的默认端口就是）：运行时容器的全部流量经 SOCKS5 走代理，构建镜像时的下载经 HTTP 走代理。建议在代理软件中使用全局模式，避免国内域名被分流直连。如果你的软件把两种协议分在两个端口，下面第 1 步填 SOCKS5 端口，第 2 步填 HTTP 端口。原因和其他代理情况见 [docs/architecture.md](docs/architecture.md) 的"代理协议"一节。
+**推荐直接双击 `mac/start.command`（Mac）或 `windows\start.bat`（Windows）**：首次启动时会自动询问选择网络出口方式：
 
-```bash
-cp .env.example .env
-cp proxy/sing-box.json.example proxy/sing-box.json
-```
+- **选项 `[1]` 使用本机 / 局域网代理软件端口（默认，直接回车）**：填本机 Clash / Mihomo / v2rayN / Karing 等混合端口（如 `7890` 或 `192.168.1.10:7890`），请确保本机代理软件开启了**全局（Global）模式**。
+- **选项 `[2]` 直接导入自建 VPN 节点链接或订阅链接（推荐多开或不想依赖本机代理时使用）**：直接粘贴节点分享链接（支持 `vless://`、`hy2://`、`hysteria2://`、`trojan://`、`vmess://`、`ss://`、`tuic://`、`socks5://`）或 `https://...` 订阅链接（支持 Base64 / Clash YAML / sing-box JSON，多节点订阅会列出清单供选择）。导入后容器内置 `sing-box` 直接以 **100% 纯全局模式**连接该节点（构建镜像阶段也会自动经该节点加速下载），**对本机 VPN 没有任何依赖、也不会对本机网络做任何改动**。
 
-1. 编辑 `proxy/sing-box.json`，将 `outbounds[0].server_port` 改为你的宿主机 SOCKS5 代理端口（例如 `7890`）：
-   ```json
-   "outbounds": [
-     {
-       "type": "socks",
-       "tag": "upstream-proxy",
-       "server": "host.docker.internal",
-       "server_port": 7890,
-       "version": "5"
-     }
-   ]
-   ```
-2. 编辑 `.env`，将 `PROXY_URL` 的端口同步改成同一个端口（构建镜像时用 HTTP 协议访问）；默认 `HOSTRUN_ENABLED=1` 开启宿主机互通，按宿主机系统填写共享目录（双击 `mac/start.command` 或 `windows\start.bat` 时会自动填入并自动打通免密 SSH，无需手写）：
+#### 后期如何更换节点链接，或切回本机代理端口模式？
+
+我们不做死板限制，预留了 **3 种方式**，按习惯任选其一即可：
+
+1. **双击脚本交互切换（最省心）**：双击 `mac/config.command`（Windows 双击 `windows\config.bat`）→ 选 `[1] 修改网络出口`，即可随时粘贴新节点/订阅链接，或选 `[1]` 一键切回本机端口模式（网关会自动热重启并做断流防漏校验，无需重装桌面）。
+2. **直接改 `.env` 预留字段（适合熟悉配置的用户）**：打开项目根目录的 `.env`（多开实例为 `instances/<实例名>/.env`），直接修改顶部的预留字段后保存，下次运行 `start` 或 `rebuild` 时会自动识别变更、重新生成 `sing-box.json` 并热切换网关：
    ```env
-   PROXY_URL=http://host.docker.internal:7890
-   HOSTRUN_ENABLED=1
-
-   # macOS 路径示例（容器内统一挂载在 /skills 与 /workspace/*）
-   SKILLS_DIR=/Users/yourname/.agents/skills
-   DESKTOP_DIR=/Users/yourname/Desktop
-   DOWNLOADS_DIR=/Users/yourname/Downloads
-   CODE_DIR=/Users/yourname/code
-
-   # Windows 路径示例（请用正斜杠 /）
-   # SKILLS_DIR=C:/Users/yourname/.agents/skills
-   # DESKTOP_DIR=C:/Users/yourname/Desktop
-   # DOWNLOADS_DIR=C:/Users/yourname/Downloads
-   # CODE_DIR=D:/code
+   # port = 走本机/局域网代理端口（默认）；node = 容器直连独立 VPN 节点或订阅；custom = 手工维护 sing-box.json
+   PROXY_MODE=node
+   PROXY_PORT=7890
+   PROXY_NODE_URL=vless://uuid@your-server:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=...#US-Node
+   PROXY_SUB_NODE=
    ```
+   *（想切回端口模式时，把 `PROXY_MODE` 改回 `port`、填好 `PROXY_PORT=7890` 保存即可。）*
+3. **高阶完全手写 `sing-box.json`**：如果你熟悉 `sing-box` 想自己手写链式代理或复杂出站，只需在 `.env` 设 `PROXY_MODE=custom`，然后直接编辑 `proxy/sing-box.json`（多开为 `instances/<实例名>/sing-box.json`），脚本将完全保留你的自定义文件不再覆盖。
+
+*(注：容器默认 `HOSTRUN_ENABLED=1` 开启宿主机互通，首次双击 `start` 时会自动填入本机共享目录并自动打通免密 SSH `hostrun`。若需手动复制模板，可执行 `cp .env.example .env && cp proxy/sing-box.json.example proxy/sing-box.json`。)*
 
 > **macOS 快捷方式（推荐）**：首次直接双击 `mac/start.command` 时，脚本会自动生成 `.env` 和 `proxy/sing-box.json`、询问并实测代理端口、默认开启宿主机共享目录（`~/.agents/skills`、桌面、下载、`~/code`），并**自动将容器 SSH 公钥写入本机 `~/.ssh/authorized_keys`、一键打通 `hostrun`**（若系统尚未开启「远程登录」，会自动弹出系统设置共享面板并在你打开开关后 1 秒内自动接通）。
 > 若 macOS 15+ 提示无法打开下载的脚本，可在项目目录执行一次：`xattr -dr com.apple.quarantine .`
@@ -260,14 +304,16 @@ http://127.0.0.1:3000
 
 | 操作 | 桌面内操作 | Mac 脚本 | Windows 脚本（测试版） | 命令行 |
 |---|---|---|---|---|
+| **可视化多环境启动器（推荐 · 独立 App 窗口管理多环境/导入预检节点/一键操作 Claude）** | — | 双击 `mac/launcher.command`（运行后自动安装 **`/Applications/GoldCage.app`**） | 双击 `windows\launcher.bat`（运行后自动安装桌面与开始菜单 **`GoldCage`** 应用） | — |
 | 启动桌面（已经在运行就直接打开窗口；有多套时会让你选一套或全部） | — | 双击 `mac/start.command`，之后也可以双击桌面图标 | 双击 `Start-GoldCage.cmd`，之后也可以双击桌面图标 | `docker compose up -d` |
+| **本机原生终端直连 Claude Code（免开远程桌面，支持传参与 `--shell`）** | — | 双击或在终端运行 `mac/claude.command` | 双击或在终端运行 `windows\claude.bat` | `docker compose exec -u abc desktop box-claude` |
 | 停止桌面 | — | 双击 `mac/stop.command` | 个人用 `windows\stop.bat`，访客用 `windows\stop-guest.bat` | `docker compose stop` |
-| **新建一套（多开）** | — | 双击 `mac/new-instance.command` | — | 见下文"一机多开" |
+| **新建一套（多开 · 支持各自导入独立节点 IP）** | — | 双击 `mac/new-instance.command` | 双击 `windows\new-instance.bat` | 见下文"一机多开" |
 | **打通 / 刷新宿主机 SSH 互通（`hostrun`）** | 终端运行 `box-hostrun-setup` | 双击 `mac/hostrun.command` | 双击 `windows\hostrun.bat` | `docker compose exec -u abc desktop box-hostrun-setup` |
 | **升级本仓库的 Windows 桌面和启动器** | — | — | 双击 `Start-GoldCage.cmd`，选 1 或 3，有更新时输入 `Y` | 在项目根目录执行 `.\Start-GoldCage.cmd` |
 | **更新 T3 Code、Claude 和 Chrome** | 双击桌面 **`Update Claude`** | 双击 `mac/update.command` | 双击 `windows\update.bat` | `docker compose exec -u root desktop box-update` |
 | 隐私与网络出口自检 | 终端运行 `box-check` | 双击 `mac/check.command` | 双击 `windows\check.bat` | `docker compose exec -u root desktop box-check` |
-| 修改数据目录 / 共享目录 / 互通开关 | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env` |
+| **切换 VPN 节点链接 / 切回端口模式 / 修改共享目录** | — | 双击 `mac/config.command` | 双击 `windows\config.bat` | 编辑 `.env`（`PROXY_MODE` / `PROXY_NODE_URL` / `PROXY_PORT`） |
 | 用本地源码重建镜像并刷新基础镜像 | — | 双击 `mac/rebuild.command`（先自动备份数据卷到 `~/goldcage-backups/`，失败自动回滚；加 `--check` 只检查） | 双击 `windows\rebuild.bat` | `docker compose build --pull` 后 `docker compose up -d` |
 
 Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command work`、`mac/rebuild.command --check work`。命令行方式操作某一套时，加上项目名和它的 env 文件：`docker compose -p goldcage-work --env-file instances/work/.env <命令>`。
@@ -280,9 +326,11 @@ Mac 脚本也可以在终端里带实例名运行，例如 `mac/start.command wo
 - **数据卷**：登录状态、Chrome 资料、Claude Code 各存各的，可以各登录一个账号；
 - **端口**：默认实例用 3000，新实例从 3100 起自动分配，浏览器里分别打开；
 - **身份**：主机名、硬件身份、machine-id 各自随机生成；
-- **上游代理**：每套有自己的 `sing-box.json`，可以指向宿主机上不同的 SOCKS5 端口。
+- **网络出口完全物理隔离**：每套拥有自己独立的 `sing-box` 网关容器，**强烈推荐多开时为每套环境分别选 `[2]` 导入各自独立的 VPN 节点链接**（例如默认实例导美国节点 A，`work` 实例导新加坡或英国节点 B），无需在宿主机开多个代理软件，即可实现两套环境的出口 IP、城市时区与英文地区 100% 物理隔离、绝不混用。
 
-**新建**：双击 `mac/new-instance.command`，输入名字（例如 `work`），再确认这套用哪个代理（本机端口或局域网的 `IP:端口`），它会生成 `instances/work/` 下的配置并启动。新实例沿用默认实例的共享目录、缩放和内存设置，需要不同的值时编辑 `instances/work/.env`。
+**新建与可视化管理（推荐用启动器）**：
+- **图形化启动器一键管理**：Mac 双击 `mac/launcher.command`（运行一次后会在本机安装 **`/Applications/GoldCage.app`**，启动台 / Spotlight / 程序坞随时点开），Windows 双击 `windows\launcher.bat`（自动在桌面与开始菜单安装 **`GoldCage`** 应用）。在独立 App 窗口里可以直观看到当前共有几套 Claude 隔离环境及每套的绑定节点/端口、真实出口 IP、锁定城市与时区、硬件身份等完整属性；点「＋ 新建 Claude 隔离环境」粘贴 VPN 节点或订阅链接后，可先点 **「⚡ 一键预检」** 实测出口 IP 与城市时区再创建启动，并可直接在独立窗口内进入任意一套环境操作 Claude。
+- **脚本快捷新建**：也可直接双击 `mac/new-instance.command`（Windows 双击 `windows\new-instance.bat`），输入名字（例如 `work`），选择 `[2]` 粘贴这套专属的 VPN 节点链接（或选 `[1]` 指定代理端口），脚本会自动生成 `instances/work/` 下的独立配置、自动匹配该节点所在城市时区并启动。后期想单独修改某一套的节点，在启动器点「更换节点/端口」、双击 `config` 或直接编辑 `instances/work/.env` 均可。
 
 **内存**：每套空闲时约占 1–2 GB，打开 Claude 和 Chrome 后会更多。每多开一套，建议在 Docker Desktop 里多分配 4–6 GB，并按需调低各套 `.env` 里的 `MEM_LIMIT`。
 
@@ -293,7 +341,7 @@ docker volume rm desktop-work_config
 rm -r instances/work
 ```
 
-Windows 启动器支持一个个人桌面和一个[独立访客桌面](#windows-个人与访客桌面)。如需更多个人实例，请用上面的命令行方式。每个账号都需要遵守 Anthropic 的使用条款。
+Windows 用户可用启动菜单的 `5` 管理多个个人实例，用 `2` 或 `3` 另开[独立访客桌面](#windows-个人与访客桌面)。每个账号都需要遵守 Anthropic 的使用条款。
 
 ---
 
@@ -400,7 +448,10 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
 
 ### 5. 其他日常互通方式（剪贴板、临时传文件、本地端口互访）
 
-- **双向剪贴板**：使用 **Chrome** 或 **Edge** 打开 `http://127.0.0.1:3000`（首次粘贴时在浏览器地址栏允许剪贴板权限），宿主机与容器即可双向复制粘贴文字（macOS 下 `Cmd+C` / `Cmd+V` 已自动映射为容器桌面内的 `Ctrl+C` / `Ctrl+V`；容器终端内粘贴为 `Ctrl+Shift+V`）。
+- **双向剪贴板（文字 + 截图图片）**：
+  - 使用 **Chrome** 或 **Edge** 打开桌面（首次点击桌面时在浏览器弹窗点**允许**剪贴板权限；若不慎点了拦截，页面右上角会提示点窗口右上角 `⋮ → 应用信息 → 剪贴板 → 允许` 一键恢复）。
+  - 支持宿主机与容器桌面双向无缝复制粘贴**文字与图片/截图**；macOS 的 `Cmd+C` / `Cmd+V` 已自动映射为容器内 `Ctrl+C` / `Ctrl+V`。
+  - **终端（含 `Claude Code (Chrome)`）贴心优化**：容器终端已直接支持按 **`Cmd+V`（Mac）/ `Ctrl+V`（Windows）** 粘贴（无需记忆 Linux 的 `Ctrl+Shift+V`），多行粘贴不再弹确认框，且用鼠标在终端框选文字即自动复制到本机剪贴板（避免误按 `Ctrl+C` 中断任务）。
 - **临时拖拽上传 / 下载文件**：不想挂载整个目录时，可直接把宿主机文件拖进浏览器桌面窗口上传，或点击浏览器左侧隐藏的 Selkies 侧边栏上传 / 下载单个文件。
 - **本地网络端口双向互访**：
   - **容器访问宿主机本地服务**（如宿主机跑的本地 API、数据库、Ollama 等）：宿主机服务监听 `0.0.0.0`，容器内直接访问 `http://host.docker.internal:<端口>`（`sing-box` 网关已对宿主机通信网段做直连放行，不经过外部代理）。
@@ -431,8 +482,13 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
 - **Skill 映射与创建规范**：
   - 宿主机 skill 库通过 `SKILLS_DIR` 读写挂载到容器 `/skills`，由 `hostrun --sync` 在 `~/.claude/skills/` 内自动建符号链接；**不要直接覆盖挂载 `/config/.claude/skills/`**（会覆盖内置 `claude-vm-hostrun` skill）。
   - 在容器内新建或安装 skill 时，一律放入 `/skills/<名字>/`（对应宿主机 `~/.agents/skills/<名字>/`）并执行 `hostrun --link-skill <名字>`，确保与物理机始终是同一份。
-- **Claude Code「本地」模式入口**：
-  - 需使用桌面左下角原生 **`Claude`** 图标（Claude Desktop）里的 Code 标签页，或 **`Claude Code (Chrome)`** 终端；在 Chrome 网页版打开 `claude.ai/code` 会提示「本地（仅限桌面应用）」。
+- **Claude Code「本地」模式与本机原生终端直连（免开远程桌面）**：
+  - **桌面内使用**：使用桌面左下角原生 **`Claude`** 图标（Claude Desktop）里的 Code 标签页，或 **`Claude Code (Chrome)`** 终端；在 Chrome 网页版打开 `claude.ai/code` 会提示「本地（仅限桌面应用）」。
+  - **本机原生终端直连（纯 CLI 用户推荐）**：如果平时主要用 Claude Code CLI、不想打开网页远程桌面，可直接双击或在任意本机终端（iTerm2、Ghostty、Cursor / VS Code 终端、Windows Terminal）运行 **`mac/claude.command`** 或 **`windows\claude.bat`**：
+    - 容器未启动时会自动后台拉起（不弹浏览器远程桌面；浏览器未连接时 Selkies 不会执行 x264 视频编码，零画面开销）；
+    - 自动按 `startwm.sh` 同款规则清洗 `SELKIES_*`、`LSIO_*` 等容器特征变量，直接运行容器内 **100% 官方原版交互式 `claude` CLI**（流量仍 100% 走 `sing-box` 透明代理，时区、语言、随机身份与 `hostrun` 全部照常生效，**无第三方 SDK 包装带来的订阅号风控风险**）；
+    - 在宿主机共享目录（如 `~/code/my-app` 或 `D:\code\my-app`）下调用时，自动换算并定位到容器对应的 `/workspace/code/my-app`；支持透传参数（如 `mac/claude.command -c`、`mac/claude.command work -r`）或加 `--shell` 进入干净的容器交互式 `bash`。
+  - **自定义无头服务 / 端口扩展（`compose.custom.yaml`）**：高阶用户若需在容器内自行运行纯终端编排工具（如 T3 Code、code-server 等）并向本机暴露端口，可将 `compose.custom.yaml.example` 复制为 `compose.custom.yaml`（多开实例可放到 `instances/<实例名>/compose.custom.yaml`），在 `net.ports` 下添加 `127.0.0.1:<端口>:<端口>`，启动脚本会自动叠加且不会与 DMI 覆盖层冲突。注意两点：① 自定义进程启动 Claude Code 时请调用 `/usr/local/bin/box-claude` 以清洗容器环境变量；② **使用 Claude Pro / Max 订阅（OAuth 登录）时，请勿使用基于 `Claude Agent SDK` 包装的第三方 Harness 驱动订阅凭证**（易触发官方合规风控），建议坚持使用官方 CLI 直连或纯伪终端（PTY）工具，且仅走 `127.0.0.1` 本机回环。
 - **Chrome 纯英文环境与开机免弹窗**：
   - 已通过托管策略锁死 `en-US`、`ForcedLanguages: ["en-US", "en"]` 并禁用 Google `preferences` 偏好同步（防止登录 Google 账号后同步回中文）；同时已启用 `--password-store=basic` 避免刚开机弹出 GNOME Keyring 解锁授权框。
 - **中文输入防丢字（keysync 模块）**：
@@ -447,8 +503,14 @@ hostrun --fixperms /workspace/code # macOS/Linux 下修复容器新建文件的�
   - Docker Desktop 与容器 `MEM_LIMIT` 均为**按需动态分配**（启动时仅占几十 MB～1-2 GB，不会直接吃满）。建议 Docker Desktop 虚拟机内存设 **8 GB**、`.env` 里 `MEM_LIMIT=6g`（留 2 GB 余量防虚拟机 OOM）；彻底退出 Docker Desktop 后内存会 100% 归还宿主机。
 - **macOS `Cmd+W` 快捷键说明**：
   - macOS 原生菜单栏会优先拦截普通浏览器的 `Cmd+W`。建议把 `http://127.0.0.1:3000` 装成独立 App：Chrome 菜单 →「投射、保存和分享」→「将页面作为应用安装…」，在弹出的对话框里可以把名字改成 **`GoldCage`**。应用默认名字取自 `.env` 的 `UI_TITLE`（默认 `Desktop`：这个值在容器里也读得到，所以默认不用项目名；不在乎的话可以直接设成 `UI_TITLE=GoldCage`）。然后在 **系统设置 → 键盘 → 键盘快捷键 → App 快捷键** 中，单独给这个 App 把 `关闭窗口`（英文 `Close Window`）改绑为其他组合键（如 `⌃⌥⌘W`）；或在窗口模式下直接使用 **`Ctrl+W`**。
+- **画面清晰度与流畅度调节（含 Windows 10/11 分数缩放发糊排查）**：
+  - Windows 10（如 22H2）/ 11 笔记本与显示器常开启 **125% / 150% / 175%** 分数缩放。新版脚本已通过 `gdi32` 真实物理像素检测为所有 125%+ 缩放及 2K/4K 屏幕默认启用 `BOX_SCALE=2`（2x HiDPI 渲染 + 浏览器平滑超采样，彻底规避旧版误判为 `1x` 后放大拉伸发糊，以及最近邻采样导致的笔画锯齿）；若你使用的是早期生成的 `.env` 且里面仍是 `BOX_SCALE=1`，改成 `BOX_SCALE=2` 后重启容器（`docker compose up -d`）并强刷浏览器（`Ctrl+F5`）即可立刻变清晰。反之老旧低配电脑在 4K 屏上若觉得吃力，可改为 `BOX_SCALE=1`，并确保 Docker Desktop 分配了 **6 核+ CPU / 8 GB+ 内存**。
+  - 默认 `BOX_FULLCOLOR=false` + `CRF 18` 让动态画面走宿主机浏览器 GPU 硬解（静止瞬间自动补发 `CRF 10` 极清静止帧）；高配机器若偏好滚动过程全程 4:4:4 色度，可在 `.env` 设 `BOX_FULLCOLOR=true` 或在左侧边栏视频设置中实时开启。若曾手动改过网页侧边栏分辨率导致异常，可在侧边栏「屏幕设置」点击「重置为窗口大小」。
 - **多块显示器**：浏览器窗口在 Retina 屏和普通屏之间拖动时，桌面的分辨率和界面大小保持不变。网页客户端把像素密度固定为 `BOX_SCALE`，普通屏上的画面是按 2 倍分辨率渲染后缩小显示，更清晰。
-- **时区与地区**：默认锁定 `America/Los_Angeles` / `en_US.UTF-8`；若使用其他地区代理节点，可按需调整 `compose.yaml`、`desktop/Dockerfile` 与 `desktop/root/custom-cont-init.d/05-locale-proxy`。
+- **城市级时区、地区永久锁定与出口 IP 变动拦截**：
+  - 首次构建/启动（或 `mac/new-instance.command` 新建多开实例）时，并发查询 3 个独立 GeoIP 库（城市级优先 + 多源多数投票）识别出口 IP 实际所在的**具体城市**，并精确同步该城市所属的 IANA 时区（**绝不按国家笼统一刀切**：如美国洛杉矶/硅谷 → `America/Los_Angeles`、达拉斯/芝加哥 → `America/Chicago`、纽约/迈阿密 → `America/New_York`；澳洲悉尼 → `Australia/Sydney`、布里斯班 → `Australia/Brisbane`、珀斯 → `Australia/Perth`；新加坡 → `Asia/Singapore`；英国伦敦 → `Europe/London`；奥地利维也纳 → `Europe/Vienna`），**界面与 Chrome 策略始终保持纯英文**。
+  - **构建后环境锁定不动**：实例初始化完成后，地区与时区永久写入 `.env` 与数据卷 `/config/.region` 锁定，后续绝不自动跳变（如需使用另一国家节点，请新建独立多开实例）。
+  - **不支持地区告警 & IP 变化先阻断**：检测到香港（`HK`）、中国大陆（`CN`）、俄罗斯（`RU`）等 Claude 不支持地区时立即告警拦截；后续每次启动若检测到代理出口 IP 与锁定的 `BOX_LOCKED_IP` 不同，会先阻断启动并暂停后台桌面容器，只有你明确输入确认接受 IP 变动风险后才会打开。
 - **容器限制**：
   - Claude Desktop 的 **Cowork**（需 KVM 嵌套虚拟化）在 Docker 容器内不可用，建议直接用桌面里的 **Claude Code** 替代。
   - Docker Desktop for Mac 无物理 GPU 直通，重度编译或视频硬件转码可通过 `hostrun` 交给物理宿主机执行。
@@ -485,17 +547,18 @@ GoldCage 的默认容器权限无法启动 T3 Code 的 Chromium 沙箱，所以�
 
 镜像内的版权声明和许可证链接见 `/usr/local/share/doc/goldcage/copyright`。
 
-本项目自己的代码、脚本、配置和文档，按 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 授权（SPDX：`PolyForm-Noncommercial-1.0.0`）。这是"源码公开、禁止商用"的许可证，不属于 OSI 定义的开源许可证。
+本项目自己的代码、脚本、配置和文档，由 **[PolyForm Noncommercial License 1.0.0](LICENSE)** 与 **[禁止 AI 训练语料附加协议（LICENSE-NO-AI-TRAINING）](LICENSE-NO-AI-TRAINING)** 共同授权（SPDX：`PolyForm-Noncommercial-1.0.0 AND LicenseRef-GoldCage-No-AI-Training-1.0`）。这是"源码公开、禁止商用、且禁止作为 AI 训练语料"的许可证，不属于 OSI 定义的开源许可证。
 
 **允许（免费）：**
-- 个人使用：个人学习、研究、实验、测试、爱好项目、私人娱乐，前提是没有预期的商业用途；
-- 非营利机构使用：慈善组织、教育机构、公共研究机构、公共安全或卫生机构、环保组织、政府机构；
-- 在上述用途范围内复制、修改、二次分发，但必须附上许可证全文（或其网址），并保留 LICENSE 开头以 `Required Notice:` 开头的版权声明行。
+- 个人使用：个人学习、研究、实验、测试、爱好项目、私人娱乐（包括个人在本地使用 AI 编程助手读取本仓库辅助自身部署与排障），前提是没有预期的商业用途且不用于模型训练；
+- 非营利机构使用：慈善组织、教育机构、公共研究机构、公共安全或卫生机构、环保组织、政府机构的非商用日常使用（不含 AI 模型训练与数据集构建）；
+- 在上述用途范围内复制、修改、二次分发，但必须同时附上 [LICENSE](LICENSE) 与 [LICENSE-NO-AI-TRAINING](LICENSE-NO-AI-TRAINING) 全文（或其网址），并保留开头以 `Required Notice:` 开头的版权与禁训声明行。
 
 **不允许：**
-- 任何商业用途。例如：公司或个人用它开展业务、拿它做付费服务或付费产品、把它或修改版出售或打包出售。公司内部用于业务也算商业用途。
+- **任何形式的 AI / 机器学习训练用途（无论商用或非商用）**：严禁将本仓库的任何代码、脚本、文档或衍生内容用于大模型/代码模型/机器学习模型的预训练、微调、蒸馏、RLHF、合成数据生成，或抓取收录进任何 AI 训练语料库与数据集（详见 [LICENSE-NO-AI-TRAINING](LICENSE-NO-AI-TRAINING)，已声明保留全部 TDM 文本与数据挖掘权利）。
+- **任何商业用途**：例如公司或个人用它开展业务、拿它做付费服务或付费产品、把它或修改版出售或打包出售。公司内部用于业务也算商业用途。
 
-如需商用授权，请联系 [LICENSE](LICENSE) 所列的著作权人。许可条款以该文件为准。
+许可细节见 [LICENSE](LICENSE) 和 [LICENSE-NO-AI-TRAINING](LICENSE-NO-AI-TRAINING)。
 
 ### 形象素材
 
