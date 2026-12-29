@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$ProjectDir,
+    # Retain the existing parameter name for callers that customize the build log location.
     [string]$BackupRoot = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'GoldCageUpgrade'),
     [switch]$CheckOnly,
     [ValidatePattern('^[a-f0-9]{40}$')][string]$ExpectedRevision,
@@ -348,6 +349,11 @@ $knownWin['README.md'] = @($knownWin['README.md']) + @('02D37F581B7ECFCD3917D950
 $knownWin['windows/goldcage.ps1'] = @($knownWin['windows/goldcage.ps1']) + @('44F1404FE5FFD8E172850A1ED04D6FB167E775F75B751FEDC8D3861E48A5220E')
 $knownWin['windows/Upgrade-GoldCage.ps1'] = @($knownWin['windows/Upgrade-GoldCage.ps1']) + @('51211CD97C815FA426E0E4F5030352AB74CBF17F6FB689BA99002F542AF8A72A')
 $knownWin['README.md'] = @($knownWin['README.md']) + @('5DCC6D04DFF4DF06D4B78DA0684A4BE9FBDF5F4C108250D711372BB413933FF2')
+# Recognize an unstamped checkout of the first panel release (19b3e3e).
+$knownWin['windows/Upgrade-GoldCage.ps1'] = @($knownWin['windows/Upgrade-GoldCage.ps1']) + @('5A82C86F4445EF31160564A2B8530C7E5517A8ED7858972B184085488D3B6C49')
+$knownWin['windows/GoldCage.Version.ps1'] = @($knownWin['windows/GoldCage.Version.ps1']) + @('68FD272C109B0F76F3EBE64C40081FEAC5B29F25C3345D6041B220B528D657E6')
+$knownWin['windows/goldcage.ps1'] = @($knownWin['windows/goldcage.ps1']) + @('E1EABA96AB935FC35E73403083FDF5C0716A05FA4FFDD1E035015986DCEE9692')
+$knownWin['README.md'] = @($knownWin['README.md']) + @('BF616EBDF3E629161A44846A7BC071ADC65E3FC8A960ED615468CD05A36C954D')
 # Known unmodified files from the last release before the panel was added.
 $previousClient = @{
     '.env.example' = '0566988ffbdec61577a8e052199fdcceb6600cea'
@@ -425,6 +431,12 @@ function Install-GcClientFiles {
                 throw '启动文件被其他程序改动，已停止同步。'
             }
             if ($expected -ceq $protectedFiles[$dst]) { continue }
+            # Only files about to be replaced need rollback bytes. Never copy user data.
+            $before = [IO.File]::ReadAllBytes($dst)
+            if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($before)) -cne $protectedFiles[$dst]) {
+                throw '启动文件读取期间发生改动，已停止同步。'
+            }
+            $previousBytes[$name] = $before
         }
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dst))
         Assert-GcClientParent $name
@@ -498,7 +510,7 @@ foreach ($file in $envFiles) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw '找不到当前实例的 .env 文件。' }
     $compose += @('--env-file',$path)
     $envIndex++
-    $configPaths["env-${envIndex}.backup"] = $path
+    $configPaths["env-$envIndex"] = $path
 }
 $deskMounts = @(Get-GcMounts $desk)
 $netMounts = @(Get-GcMounts $net)
@@ -552,7 +564,7 @@ if ($ExpectedRevision -and $revision -cne $ExpectedRevision) {
 }
 $short = $revision.Substring(0,7)
 if ($installed) { Write-Host "当前项目版本  $($installed.Substring(0,7))" }
-else { Write-Host '原镜像没有版本记录，将在备份后迁移到带版本标记的版本。' }
+else { Write-Host '原镜像没有版本记录，本次升级会写入版本标记。' }
 $sameRevision = $installed -ceq $revision
 $baseRev = if ($installed) { $installed } else { $legacyRelease }
 Assert-GcForward $baseRev $revision
@@ -579,8 +591,8 @@ if (-not (Test-Path -LiteralPath $desktopSource -PathType Container) -or
     throw '缺少标准 desktop 源码目录，或该目录是链接。为保护现有资料，已停止。'
 }
 $stamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff')
-$backupBase = [IO.Path]::GetFullPath($BackupRoot)
-$backup = Join-Path $backupBase "goldcage-$stamp"
+$logRoot = [IO.Path]::GetFullPath($BackupRoot)
+$logDirectory = Join-Path $logRoot "goldcage-$stamp"
 $parent = Split-Path -Parent $root
 if (-not $parent) { $parent = $root }
 $stage = Join-Path $parent "goldcage-upgrade-$stamp"
@@ -620,19 +632,19 @@ foreach ($m in @($deskMounts + $netMounts | Where-Object Type -eq 'bind')) {
         ((Test-GcUnderPath $m.Source $windowsDir) -or (Test-GcUnderPath $windowsDir $m.Source))) {
         throw '项目代码位于共享目录中，已停止升级。请检查桌面、下载或代码目录的共享设置。'
     }
-    if ((Test-GcUnderPath $backup $m.Source) -or (Test-GcUnderPath $stage $m.Source)) {
-        throw '暂存或备份目录位于当前数据挂载内。请将 -BackupRoot 设在挂载之外，并核对源码位置。'
+    if ((Test-GcUnderPath $logDirectory $m.Source) -or (Test-GcUnderPath $stage $m.Source)) {
+        throw '暂存或日志目录位于当前数据挂载内。请将 -BackupRoot 设在挂载之外，并核对源码位置。'
     }
 }
-if ((Test-GcUnderPath $backup $desktopSource) -or (Test-GcUnderPath $PSScriptRoot $desktopSource)) {
-    throw '请将升级工具和备份保存在 desktop 源码目录以外。'
+if ((Test-GcUnderPath $logDirectory $desktopSource) -or (Test-GcUnderPath $PSScriptRoot $desktopSource)) {
+    throw '请将升级工具和日志保存在 desktop 源码目录以外。'
 }
 foreach ($file in @($configPaths.Values) + @($protectedFiles.Keys)) {
     if (Test-GcUnderPath $file $desktopSource) { throw 'desktop 源码目录中含有正在使用的配置，已停止。' }
 }
-if ($IsWindows -and (Test-Path -LiteralPath $backupBase -PathType Container)) {
+if ($IsWindows -and (Test-Path -LiteralPath $logRoot -PathType Container)) {
     # Older upgrade tools have no mutex. Their redirected build.log stays open while building.
-    $recent = Get-ChildItem -LiteralPath $backupBase -Directory -Filter 'goldcage-*' | Sort-Object Name -Descending | Select-Object -First 2
+    $recent = Get-ChildItem -LiteralPath $logRoot -Directory -Filter 'goldcage-*' | Sort-Object Name -Descending | Select-Object -First 2
     foreach ($dir in $recent) {
         $oldLog = Join-Path $dir.FullName 'build.log'
         if (Test-Path -LiteralPath $oldLog -PathType Leaf) {
@@ -643,7 +655,7 @@ if ($IsWindows -and (Test-Path -LiteralPath $backupBase -PathType Container)) {
 }
 Write-Host "本次目标  https://github.com/$repo/commit/$revision"
 if ($desktopChanged) {
-    Write-Host '升级会短暂停止桌面并备份 /config。请先保存工作。' -ForegroundColor Yellow
+    Write-Host '请先保存工作。升级会短暂停止桌面，沿用原 /config 挂载，不创建数据备份。' -ForegroundColor Yellow
 } else {
     Write-Host '桌面组件没有变化，只同步启动器、说明和版本记录。'
 }
@@ -652,7 +664,6 @@ if (-not $ExpectedRevision -and -not $CheckOnly) {
     if ($answer -notmatch '^(y|yes)$') { Write-Host '已取消升级。'; return }
 }
 if ($desktopChanged) {
-    $tar = (Get-Command tar -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $t3Target = Get-GcT3Latest
     Assert-GcT3Minimum (Get-GcLiveT3 $deskId)
     $t3InImage = Read-GcDocker @('image','inspect','--format','{{with .Config.Labels}}{{index . `io.bytestripes.goldcage.t3-version`}}{{end}}',$oldImage) '无法读取 T3 Code 版本。'
@@ -660,29 +671,15 @@ if ($desktopChanged) {
 }
 if ($CheckOnly) {
     Assert-GcOriginal
-    Write-Host '有可用更新，预检通过。未下载源码、构建或重启。请在启动提示中选择 Y。'
+    Write-Host '有可用更新，预检通过。未下载源码、构建或重启。请用本版本的升级器继续。'
     return
 }
 if ($originalPlan.build.dockerfile -notin @('Dockerfile',$null,'') -or $originalPlan.build.dockerfile_inline) {
     throw '检测到自定义 Dockerfile，已保留原构建配置。'
 }
-$null = New-Item -ItemType Directory -Path $backup,$stage
-foreach ($name in $configPaths.Keys) { Copy-Item -LiteralPath $configPaths[$name] -Destination (Join-Path $backup $name) }
-[IO.File]::WriteAllBytes((Join-Path $backup 'compose.yaml.before'),$oldComposeBytes)
-for ($i=1; $i -lt $configFiles.Count; $i++) {
-    Copy-Item -LiteralPath (Convert-GcPath $configFiles[$i]) -Destination (Join-Path $backup "compose-$i.before")
-}
-$null = New-Item -ItemType Directory -Path (Join-Path $backup 'windows')
-foreach ($name in $winFiles) {
-    $path = Join-Path $root $name
-    if (Test-Path -LiteralPath $path -PathType Leaf) {
-        $backupFile = Join-Path $backup $name
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($backupFile))
-        Copy-Item -LiteralPath $path -Destination $backupFile
-    }
-}
-Write-Host "本地备份目录  $backup"
-Write-Host '备份可能包含登录资料和代理凭据，请保存在本机。'
+$null = New-Item -ItemType Directory -Path $stage
+if ($desktopChanged) { $null = New-Item -ItemType Directory -Path $logDirectory }
+$previousBytes = @{}
 $oldSource = Join-Path $stage 'previous-desktop'
 $rollbackTag = "goldcage-desktop:before-$stamp"
 $candidateTag = "goldcage-upgrade:desktop-$short-$stamp"
@@ -694,7 +691,7 @@ $desktopStopped = $false
 $cutover = $false
 $recoveryRequired = $false
 $changedWindows = @{}
-$buildLog = Join-Path $backup 'build.log'
+$buildLog = Join-Path $logDirectory 'build.log'
 $hiddenBuildValues = @()
 if ($originalPlan.build.args) {
     $hiddenBuildValues += @($originalPlan.build.args.GetEnumerator() | Where-Object {
@@ -757,16 +754,10 @@ try {
     Assert-GcOriginal
     Assert-GcT3Minimum (Get-GcLiveT3 $deskId)
     Invoke-GcDocker @('image','tag',$oldImage,$rollbackTag) '无法保留升级前的镜像。'
-    Write-Host '[4/5] 暂停原桌面并备份 /config，网关继续运行。资料较多时压缩需要几分钟…'
+    Write-Host '[4/5] 正在停止原桌面，直接复用 /config，跳过备份。网关继续运行。'
     $null = Invoke-GcDocker @('stop','--timeout','30',$deskId) '无法停止旧桌面。'
     $desktopStopped = $true
-    # PowerShell 7.4+ preserves native stdout bytes. Keep stderr separate from the archive.
-    $profileArchive = Join-Path $backup 'config.tar.gz'
-    & docker run --rm --pull never --network none --read-only --volumes-from "${deskId}:ro" --entrypoint /bin/tar $oldImage -C /config -czf - . > $profileArchive
-    if ($LASTEXITCODE -ne 0) { throw '备份 /config 失败。将尝试恢复旧桌面。' }
-    & $tar -tzf $profileArchive *> $null
-    if ($LASTEXITCODE -ne 0) { throw '资料备份无法完整读取。将尝试恢复旧桌面。' }
-    Write-Host ('资料备份已校验，大小 {0:N1} MB' -f ((Get-Item -LiteralPath $profileArchive).Length / 1MB))
+    Write-Host '原桌面已停止，正在核对挂载和代理配置…'
     Assert-GcOriginal
     Move-Item -LiteralPath $desktopSource -Destination $oldSource
     $sourceMoved = $true
@@ -811,7 +802,7 @@ try {
     Assert-GcGateway
     Save-GcVersion $root $newImage $revision
     Write-Host "$short 升级完成。已集成 T3 Code $t3Target。打开 $url" -ForegroundColor Green
-    Write-Host "/config 备份  $(Join-Path $backup 'config.tar.gz')"
+    Write-Host '已核对原 /config 挂载，未生成数据备份。'
     Write-Host "旧镜像  $rollbackTag"
     Write-Host "旧桌面源码  $oldSource"
     # Retire only the extra tag created for this build. Keep the running image and rollback tag.
@@ -829,12 +820,12 @@ try {
                 $dst = Join-Path $root $name
                 if ((Test-Path -LiteralPath $dst -PathType Leaf) -and (Get-FileHash -LiteralPath $dst).Hash -ceq $changedWindows[$name]) {
                     if ($dst -in $missingWindows) { Move-Item -LiteralPath $dst -Destination (Join-Path $stage ('unused-' + [IO.Path]::GetFileName($name))) }
-                    else { [IO.File]::Copy((Join-Path $backup $name),$dst,$true) }
-                } else { Write-Warning '启动文件发生外部改动，未覆盖。请核对本地备份。' }
+                    else { [IO.File]::WriteAllBytes($dst,$previousBytes[$name]) }
+                } else { Write-Warning '启动文件发生外部改动，未覆盖。请核对原项目目录。' }
             }
             if ($composeChanged) {
                 if ((Get-FileHash -LiteralPath $baseCompose).Hash -ceq $patchedHash) { [IO.File]::WriteAllBytes($baseCompose,$oldComposeBytes) }
-                else { Write-Warning 'Compose 文件发生外部改动，未覆盖。请核对本地备份。' }
+                else { Write-Warning 'Compose 文件发生外部改动，未覆盖。请核对原项目目录。' }
             }
             if ($sourceInstalled) { Move-Item -LiteralPath $desktopSource -Destination (Join-Path $stage 'candidate-desktop') }
             if ($sourceMoved) { Move-Item -LiteralPath $oldSource -Destination $desktopSource }
@@ -851,7 +842,7 @@ try {
             }
         } catch {
             $recoveryRequired = $true
-            Write-Warning "自动恢复未完成，请核对本地备份  $backup"
+            Write-Warning "自动恢复未完成。请保留原数据卷，核对项目目录 $root 和暂存目录 $stage"
             if ($imageTagged) { Write-Warning "旧镜像  $rollbackTag" }
         }
     }

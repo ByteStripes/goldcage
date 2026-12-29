@@ -774,10 +774,10 @@ function Invoke-GcConfirmedUpgrade($Offer) {
     }
     if ($result -ne 0) {
         $now = Get-GcProject
-        if (-not $now.desktop -or -not $now.net) { Fail '未找到原桌面或网关，请查看上方备份和恢复提示。' }
+        if (-not $now.desktop -or -not $now.net) { Fail '未找到原桌面或网关，请查看上方恢复提示。' }
         $current = & docker inspect -f '{{.Image}}' $now.desktop 2>$null
         if ($current -cne $Offer.Image -or -not (Test-GcRunning $now.desktop) -or -not (Test-GcRunning $now.net)) {
-            Fail '无法确认原桌面已恢复，请按上方提示核对本地备份。'
+            Fail '无法确认原桌面已恢复，请按上方提示核对原项目目录和数据卷。'
         }
         Write-Warning '升级未完成，保留原版本。'
         Read-Host '按回车打开原桌面' | Out-Null

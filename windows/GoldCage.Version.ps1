@@ -146,10 +146,10 @@ function Get-GcUpgradeOffer([string]$ImageId,[string]$BuiltFrom,[bool]$BuiltNow 
         if (-not (Test-GcNewer $installed $latest)) { return }
         Write-Host "发现项目更新  $($installed.Substring(0,7)) → $short" -ForegroundColor Yellow
     } else {
-        Write-Host "当前镜像没有可核实的版本。可备份并迁移到 $short。" -ForegroundColor Yellow
+        Write-Host "当前镜像没有可核实的版本。可迁移到 $short。" -ForegroundColor Yellow
     }
     Write-Host "https://github.com/ByteStripes/goldcage/commit/$latest"
-    Write-Host '请先保存工作。若需重建，会短暂停止桌面并备份原数据。登录资料、桌面文件和代理沿用原挂载。'
+    Write-Host '请先保存工作。重建会短暂停止桌面，沿用原 /config 挂载和代理配置，不创建数据备份。'
     $choice = Read-Host '输入 Y 并回车升级，直接回车本次跳过 [y/N]'
     if ($choice -notmatch '^\s*(y|yes)\s*$') { Write-Host '已跳过，下次启动再检查。'; return }
     $program = Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
