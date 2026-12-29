@@ -556,19 +556,50 @@ function Ensure-Docker {
     }
 }
 
+function ConvertTo-GcProjectPath([string]$Value) {
+    $value = $Value.Trim().Replace('\','/').TrimEnd('/')
+    # Docker Desktop and WSL may report the same Windows drive under a Linux prefix.
+    return ($value -replace '^/(?:run/desktop/mnt/host|host_mnt|mnt)/([A-Za-z])/', '$1:/')
+}
+
 function Get-GcProject {
-    # Never adopt an unrelated Compose deployment, even if it answers on port 3000.
+    # One snapshot includes stopped services. A short-lived helper cannot disappear
+    # between listing the containers and reading each of its labels.
+    $format = @(
+        '{{.ID}}', '{{.Names}}', '{{.Label `com.docker.compose.service`}}',
+        '{{.Label `com.docker.compose.oneoff`}}', '{{.Label `com.docker.compose.config-hash`}}',
+        '{{.Label `com.docker.compose.container-number`}}', '{{.Label `com.docker.compose.project.working_dir`}}',
+        '{{.Label `com.docker.compose.project.config_files`}}'
+    ) -join '|'
+    $rows = @(& docker ps -a --no-trunc --filter 'label=com.docker.compose.project=goldcage' --format $format 2>$null)
+    if ($LASTEXITCODE -ne 0) { Fail '无法列出本机容器。请检查 Docker Desktop 后重试。' }
+
     $found = @{}
-    $ids = @(& docker ps -aq --no-trunc --filter 'label=com.docker.compose.project=goldcage' 2>$null)
-    if ($LASTEXITCODE -ne 0) { Fail '无法列出本机容器。' }
-    foreach ($id in $ids) {
-        $service = & docker inspect -f '{{index .Config.Labels `com.docker.compose.service`}}' $id 2>$null
-        if ($service -notin 'desktop','net') { continue }
-        $oneoff = & docker inspect -f '{{index .Config.Labels `com.docker.compose.oneoff`}}' $id 2>$null
+    $current = ConvertTo-GcProjectPath $Root
+    foreach ($row in $rows) {
+        $fields = $row -split '\|'
+        if ($fields.Count -ne 8 -or $fields[0] -notmatch '^[0-9a-f]{64}$') {
+            Fail '无法读取 Docker 项目标记。未启动或替换任何容器。'
+        }
+        $id,$name,$service,$oneoff,$hash,$number,$workingDir,$files = $fields
         if ($oneoff -eq 'True') { continue }
-        $path = & docker inspect -f '{{index .Config.Labels `com.docker.compose.project.working_dir`}}' $id 2>$null
-        if (-not $path -or $path.Replace('\','/').TrimEnd('/') -ne $Root.Replace('\','/').TrimEnd('/')) {
-            Fail "检测到其他目录的 GoldCage。请从原目录启动，避免替换原桌面。原目录为 $path"
+        $standard = $name -match '^/?goldcage[-_](desktop|net)[-_]\d+$'
+        if ($standard -and $service -ne $Matches[1]) { Fail "容器 $name 的服务标记异常。未替换现有容器。" }
+        if ($service -notin 'desktop','net') { continue }
+        # Plain docker run inherits project/service labels from a Compose-built
+        # image, but it has none of the service creation labels.
+        if (-not ($standard -or $workingDir -or $files -or $oneoff -or $hash -or $number)) { continue }
+
+        $project = ConvertTo-GcProjectPath $workingDir
+        $config = ConvertTo-GcProjectPath (($files -split ',',2)[0])
+        if ($config -match '^((?:[A-Za-z]:/|/).+)/compose\.yaml$') {
+            $configDir = $Matches[1]
+            if (-not $project) { $project = $configDir }
+            elseif ($project -ne $configDir) { Fail "容器 $name 的工作目录与 compose.yaml 所在目录不一致，未替换原桌面。" }
+        }
+        if (-not $project) { Fail "无法确认容器 $name 的项目目录。Docker 缺少工作目录和有效的 compose.yaml 路径，未替换原桌面。" }
+        if ($project -ne $current) {
+            Fail "当前启动目录为 $Root，容器 $name 属于 $project。请从原目录运行 Start-GoldCage.cmd。"
         }
         if ($found.ContainsKey($service)) { Fail "检测到多个 $service 容器，请检查现有实例。" }
         $found[$service] = $id

@@ -354,6 +354,11 @@ $knownWin['windows/Upgrade-GoldCage.ps1'] = @($knownWin['windows/Upgrade-GoldCag
 $knownWin['windows/GoldCage.Version.ps1'] = @($knownWin['windows/GoldCage.Version.ps1']) + @('68FD272C109B0F76F3EBE64C40081FEAC5B29F25C3345D6041B220B528D657E6')
 $knownWin['windows/goldcage.ps1'] = @($knownWin['windows/goldcage.ps1']) + @('E1EABA96AB935FC35E73403083FDF5C0716A05FA4FFDD1E035015986DCEE9692')
 $knownWin['README.md'] = @($knownWin['README.md']) + @('BF616EBDF3E629161A44846A7BC071ADC65E3FC8A960ED615468CD05A36C954D')
+# Unstamped installs of the no-archive release (ef11bce).
+$knownWin['windows/goldcage.ps1'] = @($knownWin['windows/goldcage.ps1']) + @('2A3F5F41882B6A2424149C1383BEB9F4C43139A45031560C3E13DD78325D294D')
+$knownWin['windows/Upgrade-GoldCage.ps1'] = @($knownWin['windows/Upgrade-GoldCage.ps1']) + @('F9CAF4F4BE5E81B0B8F46F724E3DD0036A0DC2E82334A9770B3635143F696EB9')
+$knownWin['launcher/server.ps1'] = @($knownWin['launcher/server.ps1']) + @('7D73947B8F601ECDC7737B7E695291949733100F44EAB3BF2955949F179EF771')
+$knownWin['README.md'] = @($knownWin['README.md']) + @('FBC66284DD497A34F974C7834592A272803EB25A2FF6B9D5B1CB1C49E25AD50B')
 # Known unmodified files from the last release before the panel was added.
 $previousClient = @{
     '.env.example' = '0566988ffbdec61577a8e052199fdcceb6600cea'
@@ -470,7 +475,7 @@ foreach ($item in @(@{Name=$desk; Service='desktop'},@{Name=$net; Service='net'}
     if ((Get-GcField $item.Name '{{index .Config.Labels `com.docker.compose.project`}}') -ne 'goldcage' -or
         (Get-GcField $item.Name '{{index .Config.Labels `com.docker.compose.service`}}') -ne $item.Service -or
         (Get-GcField $item.Name '{{.State.Running}}') -ne 'true') {
-        throw '请先用当前启动器启动原有的默认 GoldCage 实例。'
+        throw '请确认原来的个人网关和桌面都在运行。若两者均已停止，请在 Docker Desktop 中先启动 goldcage-net-1，再启动 goldcage-desktop-1，然后重新运行升级器。'
     }
 }
 $deskId = Get-GcField $desk '{{.Id}}'

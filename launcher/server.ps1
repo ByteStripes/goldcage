@@ -274,11 +274,11 @@ function Get-LauncherState {
 
     if ($dRun) {
         try {
-            $psLines = @(docker ps -a --format '{{.ID}}|{{.State}}|{{.Label `com.docker.compose.project`}}|{{.Label `com.docker.compose.service`}}|{{.Label `com.docker.compose.project.working_dir`}}' 2>$null)
+            $psLines = @(docker ps -a --filter 'label=com.docker.compose.config-hash' --format '{{.ID}}|{{.State}}|{{.Label `com.docker.compose.oneoff`}}|{{.Label `com.docker.compose.project`}}|{{.Label `com.docker.compose.service`}}|{{.Label `com.docker.compose.project.working_dir`}}' 2>$null)
             foreach ($ln in $psLines) {
-                $sp = $ln -split '\|', 5
-                if ($sp.Count -lt 5) { continue }
-                $cid = $sp[0]; $cst = $sp[1]; $pj = $sp[2]; $svc = $sp[3]; $wd = $sp[4]
+                $sp = $ln -split '\|', 6
+                if ($sp.Count -lt 6 -or $sp[2] -eq 'True') { continue }
+                $cid = $sp[0]; $cst = $sp[1]; $pj = $sp[3]; $svc = $sp[4]; $wd = $sp[5]
                 if ($pj -eq 'goldcage-guest') { continue }
                 if ($pj -notmatch '^(goldcage|claudebox)(-[A-Za-z0-9_\-]+)?$') { continue }
                 if ($svc -notin @('desktop', 'net')) { continue }
